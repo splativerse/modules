@@ -1,16 +1,16 @@
 # Structures
 
-Structures is the home for [Splativerse](https://github.com/splativerse/splativerse) modules that describe what life builds, from a stromatolite to a Dyson sphere. This repository currently contains the design direction. There are no runnable modules yet.
+Structures is a proposed set of [Splativerse](https://github.com/splativerse/splativerse) modules for things that living organisms build, from stromatolites to Dyson spheres. This repository describes the design. It has no runnable modules yet.
 
 ## Place a structure
 
-An author could place the same observatory on a mountain or inside a gallery. Its dimensions, rooms and named viewpoints belong to its local frame. Its attachment determines where it is and how it moves. A viewer needs the geometry and its placement even when the builders are long gone.
+An observatory has the same dimensions, rooms, and viewpoints whether you place it on a mountain or display it in a gallery. Define those features in the observatory’s local coordinate system. Its attachment to a parent frame determines where it sits and how it moves. You can still explore the building long after its builders have gone.
 
 ## Generate a structure
 
 A settlement generator might require suitable terrain, resources and evidence of a population capable of building it. A reef builder would have different requirements. Each module declares the relationships and properties it actually uses. [Bodies](https://github.com/splativerse/bodies) and [Life](https://github.com/splativerse/life) are possible providers.
 
-If a required population property is missing, the generator should explain the missing requirement. The authored observatory remains available. If the property exists and the site has no builders, the generator can explain why it produced no settlement.
+A generator needs to distinguish two cases. If no module supplies population data, it should report the missing requirement. If a survey confirms that no builders live at the site, the generator can explain why it produced no settlement. In either case, you can still visit the observatory you placed by hand.
 
 ## Where the work belongs
 
