@@ -1,0 +1,68 @@
+add_library(looks_of_bodies STATIC looks.cpp sky.cpp crossing.cpp)
+target_include_directories(looks_of_bodies PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_compile_features(looks_of_bodies PUBLIC cxx_std_20)
+target_link_libraries(looks_of_bodies PUBLIC Qt6::Core PRIVATE neighbors)
+add_library(fragment_shapes STATIC fragment_shape.cpp)
+target_link_libraries(fragment_shapes PUBLIC bodies_substrate bodies_lithos)
+target_compile_features(fragment_shapes PUBLIC cxx_std_20)
+add_executable(looks main.cpp sheet.cpp debris.cpp fragments.cpp stream.cpp mineral_regions.cpp)
+target_link_libraries(looks PRIVATE looks_of_bodies substrate_sites surface_adapter fragment_shapes bodies_sheet_patterns)
+
+if(TARGET land_sites)
+    target_sources(looks PRIVATE patch.cpp prototypes.cpp)
+    target_compile_definitions(looks PRIVATE BODIES_HAS_PLACEMENT)
+    target_link_libraries(looks PRIVATE land_sites life_surface)
+endif()
+
+if(TARGET Qt6::Gui)
+    target_link_libraries(looks PRIVATE Qt6::Gui)
+endif()
+
+if(NOT BODIES_TESTS)
+    return()
+endif()
+add_executable(looks_test test.cpp)
+add_executable(fragment_shape_test fragment_shape_test.cpp)
+target_link_libraries(fragment_shape_test PRIVATE fragment_shapes)
+add_test(NAME looks-fragment-shapes COMMAND fragment_shape_test)
+target_link_libraries(looks_test PRIVATE looks_of_bodies neighbors)
+if(TARGET land_sites)
+    add_executable(delivery_test delivery_test.cpp)
+    target_link_libraries(delivery_test PRIVATE life_community)
+    add_test(NAME region-delivery COMMAND delivery_test)
+endif()
+
+add_test(NAME looks-system COMMAND sh -c "$<TARGET_FILE:system> - --with climate < ${CMAKE_CURRENT_SOURCE_DIR}/../system/kept-190.jsonl > kept.jsonl")
+set_tests_properties(looks-system PROPERTIES FIXTURES_SETUP kept)
+add_test(NAME looks COMMAND looks_test ${CMAKE_CURRENT_SOURCE_DIR}/scenes kept.jsonl)
+set_tests_properties(looks PROPERTIES FIXTURES_REQUIRED kept)
+if(Python3_FOUND)
+    add_test(NAME looks-haze COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/haze_test.py
+             $<TARGET_FILE:system> $<TARGET_FILE:sample> $<TARGET_FILE:looks> $<TARGET_FILE:plate>
+             ${CMAKE_CURRENT_SOURCE_DIR}/scenes $<TARGET_EXISTS:Qt6::Gui>)
+    if(TARGET Qt6::Gui)
+        add_test(NAME looks-sheet COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/sheet_test.py
+                 $<TARGET_FILE:system> $<TARGET_FILE:sample> $<TARGET_FILE:looks> $<TARGET_FILE:plate> ${CMAKE_CURRENT_SOURCE_DIR}/scenes)
+        add_test(NAME looks-sheet-preview COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/sheet_preview_test.py
+                 $<TARGET_FILE:system> $<TARGET_FILE:looks> $<TARGET_FILE:plate> ${CMAKE_CURRENT_SOURCE_DIR}/scenes)
+    endif()
+    if(TARGET land_sites)
+        add_test(NAME coastal-placement COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/patch_test.py
+                 $<TARGET_FILE:system> $<TARGET_FILE:looks> ${CMAKE_CURRENT_SOURCE_DIR}/scenes)
+        add_test(NAME looks-stream-replay COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/stream_replay_test.py
+                 $<TARGET_FILE:system> $<TARGET_FILE:looks> ${CMAKE_CURRENT_SOURCE_DIR}/scenes)
+    endif()
+    add_test(NAME looks-fragments COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/fragment_test.py
+             $<TARGET_FILE:system> $<TARGET_FILE:looks> ${CMAKE_CURRENT_SOURCE_DIR}/scenes)
+    add_test(NAME looks-wind COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/wind_test.py $<TARGET_FILE:system> $<TARGET_FILE:looks> ${CMAKE_CURRENT_SOURCE_DIR}/scenes)
+    add_test(NAME looks-seeds COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/seeds.py $<TARGET_FILE:system> $<TARGET_FILE:looks> ${CMAKE_CURRENT_SOURCE_DIR}/scenes)
+    add_test(NAME looks-radius COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/radius_test.py $<TARGET_FILE:system> $<TARGET_FILE:looks> ${CMAKE_CURRENT_SOURCE_DIR}/scenes)
+    add_test(NAME looks-directional COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/directional_test.py $<TARGET_FILE:system> $<TARGET_FILE:looks> ${CMAKE_CURRENT_SOURCE_DIR}/scenes)
+    add_test(NAME looks-program COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/test.py $<TARGET_FILE:looks> ${CMAKE_CURRENT_SOURCE_DIR}/scenes kept.jsonl $<TARGET_FILE:plate> $<TARGET_EXISTS:Qt6::Gui>)
+    set_tests_properties(looks-program PROPERTIES FIXTURES_REQUIRED kept)
+endif()
+
+add_executable(debris_sample_test ../modules/debris/sample_test.cpp)
+target_link_libraries(debris_sample_test PRIVATE Qt6::Core)
+target_compile_features(debris_sample_test PRIVATE cxx_std_20)
+add_test(NAME debris-sample COMMAND debris_sample_test)

@@ -1,0 +1,33 @@
+add_library(stars STATIC stars.cpp rules.cpp ../climate/rows.cpp)
+target_link_libraries(stars PUBLIC graph)
+add_executable(system main.cpp)
+target_link_libraries(system PRIVATE stars)
+
+# Only the opt-in CLI compositions need Life. Keep stars, the scene adapters
+# and any regular build independent, even with a Life checkout beside Bodies.
+set(LIFE "" CACHE PATH "Optional Life checkout for system --with biosphere")
+if(LIFE AND NOT TARGET life_occurrence)
+    add_subdirectory("${LIFE}" life EXCLUDE_FROM_ALL)
+    if(NOT TARGET life_occurrence)
+        message(FATAL_ERROR "LIFE must supply the life_occurrence target")
+    endif()
+endif()
+set(BIOSPHERE_ENABLED 0)
+if(TARGET life_occurrence)
+    set(BIOSPHERE_ENABLED 1)
+    add_library(bodies_biosphere STATIC biosphere.cpp)
+    target_link_libraries(bodies_biosphere PUBLIC stars PRIVATE life_occurrence)
+    target_compile_definitions(system PRIVATE BODIES_HAS_LIFE)
+    target_link_libraries(system PRIVATE bodies_biosphere)
+endif()
+if(BODIES_TESTS)
+    add_executable(system_test test.cpp)
+    target_link_libraries(system_test stars)
+    add_test(NAME system COMMAND system_test 10000 ${CMAKE_CURRENT_SOURCE_DIR})
+    if(Python3_Interpreter_FOUND)
+        add_test(NAME system-loose-survey COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/loose_test.py
+                 $<TARGET_FILE:system>)
+        add_test(NAME system-biosphere COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/biosphere_test.py
+                 $<TARGET_FILE:system> ${BIOSPHERE_ENABLED})
+    endif()
+endif()
