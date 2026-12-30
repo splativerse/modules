@@ -99,9 +99,8 @@ assert math.isclose(value(query("p12", "p12", xyz=(0, 1e200, 0)), "p12", "distan
 query("star", "p12", xyz=(1.7e308, 1.7e308, 1.7e308), error="numeric range")
 query("p9", "star", data='{"id":"star","seed":190}\n{"id":"p9","kind":"scene","parent":"p4","asset":"showcase/basic","x":1,"y":2,"z":3}', error="reserved generated id")
 
-schema = json.loads(subprocess.check_output([sample, "--schema"]))
 assert schema["module"] == "sample" and "scene" in schema["kinds"]
-assert {p["name"] for p in schema["providers"]} == {"bodies." + k for k in (
+expected_providers = {"bodies." + k for k in (
     "height", "offset", "gravity", "distance", "irradiance", "sea-covered", "sea-phase", "sea-density", "sea-solid-density", "sea-index", "sea-tension", "sea-rms-slope",
     "thermal-incidence", "thermal-flux", "thermal-temperature",
     "substrate-material", "substrate-phase", "substrate-slope", "substrate-cover", "fragment-area",
@@ -113,7 +112,14 @@ assert {p["name"] for p in schema["providers"]} == {"bodies." + k for k in (
     "column-temperature", "column-water-fraction", "column-water-pressure",
     "column-ice-equilibrium", "column-ice-ratio", "column-ice-lift", "column-ice-stock",
     "column-ice-supply", "column-ice-optics", "column-ice-sheet",
-    "column-seasonal-ice", "column-epoch-ice", "column-band-ice", "shore-fragment-area")} | {"ray.terrain.wet-share", "ray.terrain.sea-covered"}
+    "column-seasonal-ice", "column-epoch-ice", "column-band-ice")}
+terrain = {form["name"] for offer in schema["capabilities"] if offer["provider"] == "ray.terrain"
+           for form in offer["forms"] if "1" in form["fields"]}
+if "point" in terrain:
+    expected_providers.add("ray.terrain.sea-covered")
+    if "footprint" in terrain:
+        expected_providers.update({"ray.terrain.wet-share", "bodies.shore-fragment-area"})
+assert {p["name"] for p in schema["providers"]} == expected_providers
 season, = [e for e in schema["extensions"] if e["name"] == "bodies.atmosphere.seasonal-ice"]
 assert {(r["name"], r["unit"]) for r in season["requires"]} >= {
     ("settled",""), ("gas-column","molecule/m2"), ("climate-pressure","bar"), ("gravity","m/s2")}

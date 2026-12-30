@@ -8,17 +8,22 @@ An observatory has the same dimensions, rooms, and viewpoints whether you place 
 
 ### Inspect an attachment
 
-Build with `cargo build --release --locked` and run `cargo test --locked` in this checkout.
-The following examples use sibling checkouts of Structures, Bodies and Splativerse.
-From the directory containing those checkouts, resolve the [survey marker](examples/marker/attachment.json)
-without starting a renderer.
+Run these commands from the [modules repository root](../README.md).
+Cargo builds and tests the adapter independently. To resolve the
+[survey marker](examples/marker/attachment.json) without a renderer, also
+build [Bodies](../bodies/README.md) with [Life](../life/README.md) enabled.
+Set `bin` to that build's binary directory if it differs from the example.
 
 ```sh
+cargo test --locked -p scene-attach
+cargo build --release --locked -p scene-attach
+adapter="${CARGO_TARGET_DIR:-target}/release/scene-attach"
+bin="$PWD/build/live/bodies/bin"
 export SPLATIVERSE_ATTACHMENT="$PWD/structures/examples/marker/attachment.json"
-export SPLATIVERSE_SAMPLE="$PWD/bodies/build/bin/sample"
-bodies/build/bin/system 5158 --with climate --with biosphere |
-  structures/target/release/scene-attach --graph |
-  bodies/build/bin/sample --resolve survey-marker
+export SPLATIVERSE_SAMPLE="$bin/sample"
+"$bin/system" 5158 --with climate --with biosphere |
+  "$adapter" --graph |
+  "$SPLATIVERSE_SAMPLE" --resolve survey-marker
 ```
 
 The path is `star → p3 → survey-marker`. The manifest's `scene` is an ordinary
@@ -31,8 +36,12 @@ surface. Set `SPLATIVERSE_TERRAIN_PROBE` to a compatible terrain probe in that c
 
 ### Visit the marker
 
+Continue in the same shell with the Splativerse application beside the
+modules checkout. Configure the launcher to use the same Life-enabled
+Bodies build and a compatible Ray viewer.
+
 ```sh
-splativerse/splat 5158 --no-session --with biosphere --looks "$PWD/structures/target/release/scene-attach"
+SPLATIVERSE_INSTALLATIONS="$PWD/build/live/graphs.json" ../splativerse/splat 5158 --no-session --with biosphere --looks "$(realpath "$adapter")"
 ```
 
 At the prompt enter `at p3`, then `go p3 -1.7741879 -169.9572764`.
@@ -58,7 +67,7 @@ persistent edits to the session catalogue remain open.
 
 ## Generate a structure
 
-A settlement generator might require suitable terrain, resources and evidence of a population capable of building it. A reef builder would have different requirements. Each module declares the relationships and properties it actually uses. [Bodies](https://github.com/splativerse/bodies) and [Life](https://github.com/splativerse/life) are possible providers.
+A settlement generator might require suitable terrain, resources and evidence of a population capable of building it. A reef builder would have different requirements. Each module declares the relationships and properties it actually uses. [Bodies](../bodies/README.md) and [Life](../life/README.md) are possible providers.
 
 A generator needs to distinguish two cases. If no module supplies population data, it should report the missing requirement. If a survey confirms that no builders live at the site, the generator can explain why it produced no settlement. In either case, you can still visit the observatory you placed by hand.
 
