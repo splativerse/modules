@@ -1,0 +1,7 @@
+{
+  "asset": "survey/pyramid",
+  "finishes": [
+    {"name": "ochre", "roughness": 0.79, "locked": true},
+    {"name": "chalk", "roughness": 0.94, "locked": true}
+  ]
+}

@@ -1,4 +1,7 @@
 #include "frames.h"
+#ifdef BODIES_HAS_PATCH
+#include "patch.h"
+#endif
 #include "landscape.h"
 #include "shore_fragments.h"
 #include <regolith/loads.h>
@@ -72,6 +75,9 @@ QJsonObject answer(const graph::Observation& sample, const graph::Provider& prov
         out["value"] = a;
     }
     landscape::describe(out,sample,provider);
+#ifdef BODIES_HAS_PATCH
+    patch::describe(out, provider.name, v);
+#endif
     if ((provider.name == "bodies.column-epoch-ice" || provider.name == "bodies.column-band-ice") && v.whole) {
         const auto trial = std::static_pointer_cast<const frames::EpochIce>(v.whole);
         out["latitudeDeg"] = trial->latitudeDeg;
@@ -252,11 +258,17 @@ QJsonArray sources(graph::Sample& sample, const graph::Providers& providers) {
 
 int main(int argc, char** argv) try {
     bool biosphere = false, terrain = false, regional = false;
+#ifdef BODIES_HAS_PATCH
+    patch::Selection selected;
+#endif
     while (argc > 1) {
         const std::string_view arg(argv[1]);
         if (arg == "--with=biosphere" && !biosphere) biosphere = true;
         else if (arg == "--with=landscape" && !terrain) terrain = true;
         else if (arg == "--with=regional-ice" && !regional) regional = true;
+#ifdef BODIES_HAS_PATCH
+        else if (selected.accept(arg)) {}
+#endif
         else if (arg.substr(0,7) == "--with=") throw std::invalid_argument("Unknown or duplicate sample profile");
         else break;
         for (int i = 1; i < argc; ++i) argv[i] = argv[i+1];
@@ -311,6 +323,9 @@ int main(int argc, char** argv) try {
     }
 #ifdef BODIES_HAS_LIFE
     if (biosphere) land::registerProviders(module, providers);
+#endif
+#ifdef BODIES_HAS_PATCH
+    selected.install(module, providers);
 #endif
     if (argc > 1 && std::string(argv[1]).rfind("--", 0) == 0)
         return graph::sceneCommand(module, argc, argv, &providers, frames::validate);

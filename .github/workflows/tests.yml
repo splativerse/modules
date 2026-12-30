@@ -18,7 +18,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {compiler: GCC, command: g++, profile: live, args: '--with-life'}
+          - {compiler: GCC, command: g++, profile: live, args: '--with-life --with-patch --out build/live'}
           - {compiler: Clang, command: clang++, profile: bare, args: ''}
     env:
       CXX: ${{ matrix.command }}
@@ -50,6 +50,7 @@ jobs:
       - name: Check that no test is missing
         run: |
           ctest --test-dir build/${{ matrix.profile }}/bodies -N > tests.txt
+          if [ "${{ matrix.profile }}" = live ]; then grep -q ': sampled-patch$' tests.txt; fi
           for name in atlas climate system plate neighborhood looks looks-program regions scene-anchors offered-entities; do
             grep -q ": $name\$" tests.txt || { echo "::error::CMake left out the test $name"; exit 1; }
           done

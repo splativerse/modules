@@ -21,17 +21,25 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--latentverse', required=True, type=Path, help='independent graph checkout')
     parser.add_argument('--with-life', action='store_true', help='link the optional living cover providers')
+    parser.add_argument('--with-patch', action='store_true', help='link the opt-in Rust patch providers')
     parser.add_argument('--out', type=Path, help='build directory (default build/live or build/bare)')
     parser.add_argument('--jobs', type=int, default=4)
     args = parser.parse_args()
     engine = args.latentverse.resolve()
     if not (engine / 'graph.h').is_file() or args.jobs < 1:
         parser.error('provide a Latentverse source tree and a positive job count')
-    out = (args.out or ROOT / 'build' / ('live' if args.with_life else 'bare')).resolve()
+    variant = ('live' if args.with_life else 'bare') + ('-patch' if args.with_patch else '')
+    out = (args.out or ROOT / 'build' / variant).resolve()
+    patch = ''
+    if args.with_patch:
+        target = out / 'cargo'
+        subprocess.run(['cargo', 'build', '--locked', '--release', '-p', 'patch',
+                        '--target-dir', target], cwd=ROOT, check=True, stdout=sys.stderr)
+        patch = target / 'release/libpatch.a'
     build(engine, out / 'latentverse', args.jobs, targets=['scene'])
     life = ROOT / 'life' if args.with_life else ''
     build(ROOT / 'bodies', out / 'bodies', args.jobs, f'-DLATENTVERSE:PATH={engine}',
-          f'-DLIFE:PATH={life}', '-DBODIES_TESTS=ON')
+          f'-DLIFE:PATH={life}', f'-DBODIES_PATCH_LIBRARY:FILEPATH={patch}', '-DBODIES_TESTS=ON')
     graphs = {
         'latentverse.scene': {'executable': 'latentverse/scene'},
         'bodies.atlas': {'executable': 'bodies/bin/atlas', 'world': str(ROOT / 'bodies/atlas/example.jsonl')},

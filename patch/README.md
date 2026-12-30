@@ -1,0 +1,73 @@
+# Inspect one square metre
+
+This headless comparison uses system 5158, four metres east of the
+[Structures survey marker](../structures/examples/marker/attachment.json)
+on p3. The site is a repeatable fixture. The sampler has no special case
+for its seed, coordinates or asset.
+
+## Run the comparison
+
+From the modules checkout, use the [build prerequisites](../README.md).
+The integrated example also needs the application review branch and the
+Ray CPU terrain probe. The subshell keeps installation changes local.
+
+```sh
+python3 build.py --latentverse ../latentverse --with-life --with-patch
+cargo build --release --locked -p scene-attach --target-dir target
+cargo test --locked --workspace
+ctest --test-dir build/live-patch/bodies -R '^sampled-patch$' --output-on-failure
+python3 patch/review.py --splat ../splativerse/splat --terrain ../ray/build/wind_fetch
+(
+  export SPLATIVERSE_INSTALLATIONS="$PWD/build/live-patch/graphs.json"
+  export SPLATIVERSE_TERRAIN_PROBE="$PWD/../ray/build/wind_fetch"
+  ../splativerse/splat module verify --all --profile patch/profile.json
+)
+```
+
+Use `--json` on the review script for every decision. It attaches the
+marker through the Rust adapter, pins a temporary profile and world, samples
+the site, disables Materia, rolls back and checks the complete replay.
+Other observations must survive the change exactly. To inspect another
+site use the same environment, [profile](profile.json) and an anchored world
+with `splat graph --profile patch/profile.json --world FILE --sample FRAME X Y Z SECONDS 0.5 PLANET`.
+
+## Read a result
+
+Selectors retain the Bodies sampler prefix. The graph identifies each
+provider independently. Omitting every new selector keeps the existing
+schema. The Rust libraries have no dependencies on each other. The patch
+adapter links them into the sampler through a private C interface. Rebuild
+with `build.py` after Rust changes to refresh the static library and sampler.
+
+| Selector | Graph observation | Input and result |
+| --- | --- | --- |
+| `bodies.lithos` | `lithos.fragments` | [Lithos](../lithos/README.md) uses the potential mineral area divided by the survey disk area to gate 24 candidates. Admitted disks reserve ground. Requires a terrain probe. |
+| `bodies.plantae` | `plantae.flower-height` | [Plantae](../plantae/README.md) estimates two growth envelopes where regional cover and viability allow them. Requires the biosphere profile. |
+| `bodies.botanist` | `botanist.established` | [Botanist](../botanist/README.md) uses the Plantae radii, ground cover and soil moisture. Lithos adds obstacles when selected. Check the probability, draw, blocker and reason. |
+| `bodies.materia` | `materia.ground-roughness` | [Materia](../materia/README.md) estimates wet ground roughness using the biosphere profile's seasonal soil moisture. The separate contact tests cover locked finishes and buoyancy. |
+
+The sample radius selects a 0.5 m disk centred in the square. Positions
+are metres east and north from its southwest corner. The seed combines
+the host key, latitude and longitude rounded to 10⁻⁸ degrees and the
+provider ID. In the JSON, IDs and seeds are decimal strings. The input
+list names the graph observations to inspect for provenance. Regional
+filters can be much broader than the generated detail.
+
+In the first live sample one 17.4 mm stone, a 0.325 m tuft and a 0.449 m
+flower passed. The flower drew 0.098 against probability 0.116. The ground
+roughness changed from 0.94 to 0.9134. In a separate build without Life,
+the same stone and rejected candidates were recovered with only Lithos
+selected. A frozen sea falls outside this dry shore model. The sterile
+control has measured zero living cover, so the meadow recipe is inapplicable.
+
+## Limits
+
+The granite and meadow recipes are controlled examples. The supported
+shore input is dry, so the saturation rejection is checked in isolation.
+Soil storage is a proxy for surface moisture. The locked finishes come
+from [an authored sidecar](../structures/examples/marker/finishes.json)
+for the existing ochre and chalk materials. The contact test checks the
+names against the MTL file. Renderer consumption, glass and metal, layered
+materials and live liquid state remain open. The square has edge clearance
+but no neighbour halo. Moving the centre requests a new square. Persistent
+page ownership, shade, full geometry and a viewer comparison are still needed.

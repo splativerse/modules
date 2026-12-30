@@ -1,0 +1,114 @@
+//! Wire adapter for the sampler. Domain libraries use ordinary safe Rust types.
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::ffi::{c_char, CStr, CString};
+
+#[derive(Deserialize)]
+#[serde(tag = "op", rename_all = "lowercase", deny_unknown_fields)]
+enum Request {
+    Lithos {
+        mineral: f64,
+        moisture: f64,
+    },
+    Plantae {
+        moisture: f64,
+    },
+    Botanist {
+        density: f64,
+        moisture: f64,
+        tuft: f64,
+        flower: f64,
+        obstacles: Vec<[f64; 3]>,
+    },
+    Materia {
+        moisture: f64,
+    },
+}
+
+// JSON numbers may pass through double precision in Qt or a web inspector.
+// Keep all identity fields, including references to rejected competitors, exact.
+fn decisions(mut rows: Value) -> Value {
+    let mut count = 0;
+    for row in rows.as_array_mut().unwrap() {
+        count += usize::from(row["admitted"] == true);
+        for (_, field) in
+            row.as_object_mut().unwrap().iter_mut().filter(|(k, _)| {
+                k.as_str() == "id" || k.ends_with("_id") || k.as_str() == "blocked_by"
+            })
+        {
+            if let Some(n) = field.as_u64() {
+                *field = json!(n.to_string());
+            }
+        }
+    }
+    json!({"value":count, "decisions":rows})
+}
+
+fn evaluate(seed: u64, request: Request) -> Value {
+    match request {
+        Request::Lithos { mineral, moisture } => {
+            decisions(json!(lithos::scatter(seed, mineral, moisture)))
+        }
+        Request::Plantae { moisture } => {
+            let growth = plantae::grow(seed, moisture);
+            json!({"value":growth.flower_height_m, "growth":growth})
+        }
+        Request::Botanist {
+            density,
+            moisture,
+            tuft,
+            flower,
+            obstacles,
+        } => decisions(json!(botanist::place(
+            seed, moisture, density, tuft, flower, &obstacles
+        ))),
+        Request::Materia { moisture } => {
+            let finish = materia::resolve("ground.non-ice.v1", 0.94, Some(moisture), false);
+            json!({"value":finish.roughness, "finish":finish})
+        }
+    }
+}
+
+/// # Safety
+/// `input` is a live, NUL-terminated JSON request from the sampler. Release
+/// a non-null result exactly once with `patch_release` and never modify it.
+#[no_mangle]
+pub unsafe extern "C" fn patch_evaluate(seed: u64, input: *const c_char) -> *mut c_char {
+    if input.is_null() {
+        return std::ptr::null_mut();
+    }
+    std::panic::catch_unwind(|| {
+        let bytes = unsafe { CStr::from_ptr(input) }.to_bytes();
+        let request = serde_json::from_slice(bytes).ok()?;
+        Some(
+            CString::new(evaluate(seed, request).to_string())
+                .ok()?
+                .into_raw(),
+        )
+    })
+    .ok()
+    .flatten()
+    .unwrap_or(std::ptr::null_mut())
+}
+
+/// # Safety
+/// Only accepts an unmodified, live pointer returned by `patch_evaluate`.
+#[no_mangle]
+pub unsafe extern "C" fn patch_release(output: *mut c_char) {
+    drop(unsafe { CString::from_raw(output) });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn full_width_ids_survive_json() {
+        let rows = decisions(json!([{"id":u64::MAX,"blocked_by":u64::MAX-1,"admitted":false}]));
+        assert_eq!(rows["decisions"][0]["id"], u64::MAX.to_string());
+        assert_eq!(
+            rows["decisions"][0]["blocked_by"],
+            (u64::MAX - 1).to_string()
+        );
+    }
+}

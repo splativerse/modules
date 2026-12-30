@@ -1,0 +1,136 @@
+// Optional bridge. Only the sampler sees both the graph and Rust wire formats.
+#include "patch.h"
+#include "frames.h"
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <cmath>
+#include <memory>
+#include <numbers>
+
+extern "C" char* patch_evaluate(std::uint64_t seed, const char* request);
+extern "C" void patch_release(char*);
+
+namespace patch {
+namespace {
+using namespace graph;
+constexpr auto stones = "lithos.fragments", growth = "plantae.flower-height",
+               roots = "botanist.established", finish = "materia.ground-roughness";
+constexpr auto moisture = "bodies.soil-moisture", cover = "life.cover",
+               mineral = "bodies.shore-fragment-area", wet = "ray.terrain.wet-share";
+
+QJsonObject detail(const Value& v) {
+    return *std::static_pointer_cast<const QJsonObject>(v.whole);
+}
+
+// The graph caches every input for this request. Missing evidence propagates
+// with its status. It never becomes a dry site or a measured zero.
+Observation evaluate(Sample& s, Entry& host, const std::string& op, bool useStones) {
+    if (s.point.radius != 0.5)
+        return Observation::absent(Status::Unsupported,"One metre patch requires a 0.5 m survey radius");
+    const auto site = frames::radialSite(s,host);
+    if (!site.value.is()) return site;
+    const auto& ll = site.value.list;
+    // Equivalent meridians must share seeds, including both poles.
+    const auto lat = std::llround(ll.at(0)*1e8), lon = std::llround(ll.at(1)*1e8);
+    const auto key = std::to_string(lat) + "/" + std::to_string(
+        std::abs(lat)==9000000000LL ? 0LL : lon==18000000000LL ? -lon : lon);
+    const auto seed = keyed(keyed(host.seed,key),op);
+    QJsonObject request{{"op",QString::fromStdString(op)}};
+    QJsonArray reads;
+    double resolution = 1;
+    auto read = [&](const char* name) -> const Value& {
+        const auto& input = s.inspect(host.id,name);
+        if (!input.value.is()) throw frames::Unavailable(input.status,name + std::string(": ") + input.value.none);
+        reads.append(name);
+        if (input.resolutionM) resolution = std::max(resolution,*input.resolutionM);
+        return input.value;
+    };
+    if (op == "lithos") {
+        const auto& area = read(mineral).list;
+        request["mineral"] = std::clamp((area.at(0)+area.at(1)+area.at(2))/(0.25*std::numbers::pi),0.,1.);
+        // The dry shore model rejects wet neighbours. Surface wetness is
+        // independent of soil and is available even in a build without Life.
+        request["moisture"] = read(wet).number;
+    } else {
+        request["moisture"] = read(moisture).number;
+        if (op == "plantae") {
+            if (read(cover).list.at(0) <= 0 || read("life.growth").number <= 0)
+                return Observation::absent(Status::Inapplicable,"No viable ground cover");
+        } else if (op == "botanist") {
+            const auto envelope = detail(read(growth))["growth"].toObject();
+            request["tuft"] = envelope["tuft_radius_m"];
+            request["flower"] = envelope["flower_radius_m"];
+            request["density"] = read(cover).list.at(0);
+            QJsonArray obstacles;
+            if (useStones) {
+                const auto rows = detail(read(stones))["decisions"].toArray();
+                for (const auto& row : rows) {
+                    const auto d = row.toObject();
+                    if (d["admitted"].toBool()) obstacles.append(QJsonArray{d["x"],d["y"],d["radius_m"]});
+                }
+            }
+            request["obstacles"] = obstacles;
+        }
+    }
+    const auto payload = QJsonDocument(request).toJson(QJsonDocument::Compact);
+    std::unique_ptr<char,decltype(&patch_release)> response(patch_evaluate(seed,payload.constData()),patch_release);
+    if (!response) throw std::runtime_error("Invalid Rust patch request for " + op);
+    auto result = QJsonDocument::fromJson(response.get()).object();
+    const auto scalar = result.take("value");
+    if (!scalar.isDouble()) throw std::runtime_error("Invalid Rust patch response for " + op);
+    result["seed"] = QString::number(seed);
+    result["reads"] = reads;
+    result["inputs"] = request;
+    result["latitudeDeg"] = ll[0];
+    result["longitudeDeg"] = ll[1];
+    Observation answer(scalar.toDouble());
+    answer.value.whole = std::make_shared<const QJsonObject>(result);
+    answer.resolutionM = resolution;
+    answer.validity = "Pilot 1 m square, x east and y north from southwest corner. Centre survey disk, regional inputs retain their coarser filter.";
+    return answer;
+}
+} // namespace
+
+bool Selection::accept(std::string_view arg) {
+    if (!arg.starts_with("--with=")) return false;
+    const auto op = arg.substr(7);
+    if (op!="lithos" && op!="plantae" && op!="botanist" && op!="materia") return false;
+    return names.emplace(op).second;
+}
+
+void Selection::install(graph::Module& module, graph::Providers& providers) const {
+    using R = graph::Requirement;
+    const bool occupied = names.contains("lithos");
+    auto add = [&](std::string op, const char* name, const char* unit, const char* method,
+                   std::vector<std::pair<std::string,std::string>> inputs) {
+        if (!names.contains(op)) return;
+        std::vector<R> needs{{R::Node,"planet"}};
+        if (op=="botanist" && occupied) inputs.emplace_back(stones,"1");
+        for (const auto& [source,units] : inputs) {
+            const auto* rule = providers.find(source);
+            if (!rule || rule->unit != units || !(rule->kinds & stars::Planet) || !rule->footprints)
+                throw std::invalid_argument(op + " requires " + source + " [" + units + "]");
+            if (!module.supports(source,"observation"))
+                module.registerCapabilities(source,{{"observation",{units.empty() ? "unitless" : units}}});
+            needs.push_back({R::Capability,source,"observation",{}, {units.empty() ? "unitless" : units}});
+        }
+        module.extend(op+".patch",needs,[](auto&){});
+        providers.add({name,unit,stars::Planet,[op,occupied](Sample& s, Entry& host) {
+            try {
+                return evaluate(s,host,op,occupied);
+            } catch (const frames::Unavailable& why) {
+                return Observation::absent(why.status,why.what());
+            }
+        },true,true,"1",method});
+    };
+    add("lithos",stones,"1","Admitted granite reference fragments from surveyed dry area",{{mineral,"m2"},{wet,""}});
+    add("plantae",growth,"m","Potential flowering shoot height using a meadow reference",{{moisture,"1"},{cover,"1"},{"life.growth","1"}});
+    add("botanist",roots,"1","Established meadow bases after ground competition",{{moisture,"1"},{cover,"1"},{growth,"m"}});
+    add("materia",finish,"1","Reference ground roughness under seasonal wetting",{{moisture,"1"}});
+}
+
+void describe(QJsonObject& out, const std::string& name, const graph::Value& v) {
+    if (v.whole && (name==stones || name==growth || name==roots || name==finish))
+        out["patch"] = detail(v);
+}
+} // namespace patch

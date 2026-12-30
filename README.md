@@ -3,6 +3,7 @@
 First-party providers for the [Latentverse](https://github.com/splativerse/latentverse)
 graph contract. Applications select the capabilities they use. The build
 can include several independent providers.
+See [one square metre](patch/README.md) to try the optional Rust providers.
 
 ## Try the consolidated providers
 
