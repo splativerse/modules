@@ -1,0 +1,71 @@
+# Structures
+
+Structures supplies authored geometry for [Splativerse](https://github.com/splativerse/splativerse) through the optional Rust program `scene-attach`. Generators for settlements and habitats remain future work.
+
+## Place a structure
+
+An observatory has the same dimensions, rooms, and viewpoints whether you place it on a mountain or display it in a gallery. Define those features in the observatory’s local coordinate system. Its attachment to a parent frame determines where it sits and how it moves. You can still explore the building long after its builders have gone.
+
+### Inspect an attachment
+
+Build with `cargo build --release --locked` and run `cargo test --locked` in this checkout.
+The following examples use sibling checkouts of Structures, Bodies and Splativerse.
+From the directory containing those checkouts, resolve the [survey marker](examples/marker/attachment.json)
+without starting a renderer.
+
+```sh
+export SPLATIVERSE_ATTACHMENT="$PWD/structures/examples/marker/attachment.json"
+export SPLATIVERSE_SAMPLE="$PWD/bodies/build/bin/sample"
+bodies/build/bin/system 5158 --with climate --with biosphere |
+  structures/target/release/scene-attach --graph |
+  bodies/build/bin/sample --resolve survey-marker
+```
+
+The path is `star → p3 → survey-marker`. The manifest's `scene` is an ordinary
+Latentverse scene with a geographic parent. The asset ID names local geometry.
+The manifest separately selects the system seed, a trusted asset catalogue,
+yaw about +Y in degrees and a positive uniform scale. The defaults are zero
+degrees and unit scale. The optional `terrain` key requires a matching
+`shoreline.terrain` from the sampler when the asset depends on a particular
+surface. Set `SPLATIVERSE_TERRAIN_PROBE` to a compatible terrain probe in that case.
+
+### Visit the marker
+
+```sh
+splativerse/splat 5158 --no-session --with biosphere --looks "$PWD/structures/target/release/scene-attach"
+```
+
+At the prompt enter `at p3`, then `go p3 -1.7741879 -169.9572764`.
+The example uses an ochre and chalk pyramid, rotated 30 degrees and enlarged
+by a factor of two. Its anchor height is measured above the reference sphere.
+The axes before rotation are east, up and south. Start without the
+`--looks` override to use the ordinary surface alone.
+
+The launcher supplies the original surface provider through
+`SPLATIVERSE_REGION_WORKER`. The adapter passes it the unmodified system.
+For the selected body it adds a scene node to a separate graph query and
+uses the anchor returned by Bodies. It appends a Ray planet placement and
+an include to the surface response. Other bodies and quick queries pass
+through. No scene data chooses an executable.
+
+Use a trusted local manifest and trusted includes. Paths in `assets` must
+resolve under the manifest directory. Each include may declare fixed
+mesh instances, lamps and clearings. Keep camera and environment controls
+with the host. Ray must advertise `planet placement-origin`. There is one
+geographic group per surface. The group can contain many local objects.
+Independent picking by graph ID, multiple simultaneous origins and
+persistent edits to the session catalogue remain open.
+
+## Generate a structure
+
+A settlement generator might require suitable terrain, resources and evidence of a population capable of building it. A reef builder would have different requirements. Each module declares the relationships and properties it actually uses. [Bodies](https://github.com/splativerse/bodies) and [Life](https://github.com/splativerse/life) are possible providers.
+
+A generator needs to distinguish two cases. If no module supplies population data, it should report the missing requirement. If a survey confirms that no builders live at the site, the generator can explain why it produced no settlement. In either case, you can still visit the observatory you placed by hand.
+
+## Where the work belongs
+
+- Structures supplies the rules, placements and representations of built entities.
+- [Latentverse](https://github.com/splativerse/latentverse) evaluates relationships and records why an instance exists.
+- [Ray](https://github.com/splativerse/ray) renders and simulates the local representation.
+
+See the [integration roadmap](https://github.com/splativerse/splativerse/blob/main/docs/reference/integration-roadmap.md) for how a session selects modules across repositories.

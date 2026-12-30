@@ -1,0 +1,15 @@
+{
+  "seed": 5158,
+  "scene": {
+    "kind": "scene",
+    "id": "survey-marker",
+    "parent": "p3",
+    "asset": "survey/pyramid",
+    "latitude": -1.7741879073924187,
+    "longitude": -169.95727640417235,
+    "height": 678.1955226381032
+  },
+  "yaw": 30,
+  "scale": 2,
+  "assets": {"survey/pyramid": "marker.inc"}
+}
