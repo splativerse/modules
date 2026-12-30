@@ -1,0 +1,662 @@
+{
+  "version": 1,
+  "seed": 1729,
+  "sources": {
+    "model": "7212d78cf710d8e68165b5771d130c237be702be2b3ebb29be14422edc2aae8e",
+    "grow": "4c83c60c69e8455bf65cea97180f5f3eb97687e4b38d35d0342d7223bdf0b567",
+    "array": "43c6ae3fa24ee8e8ab7e258363178cd8452beb7bd136a1cbc3886de9c1ba915d",
+    "season": "a4db0483dbd434e6898be701c977ee77750c49c4120c9427185de8354ffed6a8",
+    "stand": "534762321a05c6bb8d1749cfc67cb33821634f705be9a8ef363d2cb8b7f74ebd",
+    "mesh": "a8b2ede38b334e657f071f9885df2945027bdd0ff3cd0a3a4f35f82ab6f17632",
+    "organs": "825b04cc0aabda47f18870eac10cc23e3aed30239c2c7cae75e4a09c5a098744",
+    "litter": "6994adbe36c0df983ffdf567bb8f84654a76a9d59afe284d5e25e173e89bb580"
+  },
+  "three": "0.180.0",
+  "defaults": {
+    "tilt": 23.44,
+    "latitude": 45,
+    "orbit": 90,
+    "deciduous": 0,
+    "dieback": 0,
+    "retention": 75,
+    "wetness": 55,
+    "temp": 22,
+    "soil": "Loam",
+    "pressure": 101,
+    "oxygen": 21,
+    "co2": 420,
+    "light": 900,
+    "spectrum": "Daylight",
+    "storage": 0,
+    "extension": "Upright",
+    "reproduction": "None",
+    "stature": 3,
+    "habit": 72,
+    "forks": 68,
+    "spread": 64,
+    "support": 66,
+    "blade": 78,
+    "pigment": "Chlorophyll"
+  },
+  "scopes": {
+    "host": [
+      "tilt",
+      "orbit"
+    ],
+    "site": [
+      "wetness",
+      "temp",
+      "soil",
+      "pressure",
+      "oxygen",
+      "co2",
+      "light",
+      "spectrum",
+      "latitude"
+    ],
+    "lineage": [
+      "stature",
+      "habit",
+      "forks",
+      "spread",
+      "support",
+      "blade",
+      "storage",
+      "extension",
+      "reproduction",
+      "pigment",
+      "deciduous",
+      "retention"
+    ],
+    "individual": [
+      "dieback"
+    ]
+  },
+  "fields": {
+    "wetness": {
+      "min": 0,
+      "max": 100,
+      "unit": "",
+      "logarithmic": false
+    },
+    "temp": {
+      "min": -5,
+      "max": 40,
+      "unit": "°C",
+      "logarithmic": false
+    },
+    "soil": {
+      "items": [
+        "Rock",
+        "Sand",
+        "Loam",
+        "Clay"
+      ]
+    },
+    "pressure": {
+      "min": 30,
+      "max": 180,
+      "unit": "kPa",
+      "logarithmic": false
+    },
+    "oxygen": {
+      "min": 2,
+      "max": 38,
+      "unit": "%",
+      "logarithmic": false
+    },
+    "co2": {
+      "min": 100,
+      "max": 2400,
+      "unit": "ppm",
+      "logarithmic": true
+    },
+    "light": {
+      "min": 10,
+      "max": 2000,
+      "unit": "µmol/m²/s",
+      "logarithmic": true
+    },
+    "spectrum": {
+      "items": [
+        "Red-rich",
+        "Daylight",
+        "Green-rich",
+        "Blue-rich"
+      ]
+    },
+    "stature": {
+      "min": 0.025,
+      "max": 100,
+      "unit": "m",
+      "logarithmic": true
+    },
+    "habit": {
+      "min": 0,
+      "max": 100,
+      "unit": "",
+      "logarithmic": false
+    },
+    "forks": {
+      "min": 0,
+      "max": 100,
+      "unit": "",
+      "logarithmic": false
+    },
+    "spread": {
+      "min": 0,
+      "max": 100,
+      "unit": "",
+      "logarithmic": false
+    },
+    "support": {
+      "min": 0,
+      "max": 100,
+      "unit": "",
+      "logarithmic": false
+    },
+    "blade": {
+      "min": 0,
+      "max": 100,
+      "unit": "",
+      "logarithmic": false
+    },
+    "storage": {
+      "min": 0,
+      "max": 100,
+      "unit": "",
+      "logarithmic": false
+    },
+    "extension": {
+      "items": [
+        "Upright",
+        "Rhizome",
+        "Runner",
+        "Twining"
+      ]
+    },
+    "reproduction": {
+      "items": [
+        "None",
+        "Flowers",
+        "Berries",
+        "Nuts"
+      ]
+    },
+    "pigment": {
+      "items": [
+        "Chlorophyll",
+        "Amber",
+        "Plum",
+        "Obsidian"
+      ]
+    },
+    "tilt": {
+      "min": 0,
+      "max": 90,
+      "unit": "°",
+      "logarithmic": false
+    },
+    "latitude": {
+      "min": -90,
+      "max": 90,
+      "unit": "°",
+      "logarithmic": false
+    },
+    "orbit": {
+      "min": 0,
+      "max": 359,
+      "unit": "°",
+      "logarithmic": false
+    },
+    "deciduous": {
+      "min": 0,
+      "max": 100,
+      "unit": "%",
+      "logarithmic": false
+    },
+    "dieback": {
+      "min": 0,
+      "max": 100,
+      "unit": "%",
+      "logarithmic": false
+    },
+    "retention": {
+      "min": 0,
+      "max": 100,
+      "unit": "%",
+      "logarithmic": false
+    }
+  },
+  "spectra": {
+    "Red-rich": [
+      0.08,
+      0.14,
+      0.43,
+      0.35
+    ],
+    "Daylight": [
+      0.27,
+      0.3,
+      0.31,
+      0.12
+    ],
+    "Green-rich": [
+      0.15,
+      0.64,
+      0.16,
+      0.05
+    ],
+    "Blue-rich": [
+      0.67,
+      0.22,
+      0.09,
+      0.02
+    ]
+  },
+  "pigments": {
+    "Chlorophyll": [
+      [
+        0.87,
+        0.46,
+        1,
+        0.12
+      ],
+      5472556
+    ],
+    "Amber": [
+      [
+        1,
+        0.84,
+        0.3,
+        0.05
+      ],
+      12741659
+    ],
+    "Plum": [
+      [
+        0.55,
+        1,
+        0.62,
+        0.1
+      ],
+      9451351
+    ],
+    "Obsidian": [
+      [
+        0.37,
+        0.48,
+        0.94,
+        0.83
+      ],
+      4405076
+    ]
+  },
+  "studies": {
+    "Growth forms": {
+      "overrides": {},
+      "axes": [
+        "wetness",
+        "habit",
+        "forks"
+      ]
+    },
+    "Dominance × branching": {
+      "overrides": {},
+      "axes": [
+        "habit",
+        "forks"
+      ]
+    },
+    "Seasons & tilt": {
+      "overrides": {
+        "temp": 18,
+        "latitude": 52,
+        "habit": 81,
+        "forks": 70,
+        "spread": 78,
+        "support": 87,
+        "blade": 84,
+        "stature": 12,
+        "deciduous": 100
+      },
+      "axes": [
+        "orbit",
+        "deciduous",
+        "tilt"
+      ]
+    },
+    "Dieback & retention": {
+      "overrides": {
+        "habit": 94,
+        "stature": 17,
+        "spread": 85,
+        "support": 92,
+        "blade": 49,
+        "forks": 78,
+        "dieback": 48,
+        "retention": 100
+      },
+      "axes": [
+        "dieback",
+        "retention"
+      ]
+    },
+    "Dormant or dead": {
+      "overrides": {
+        "temp": 18,
+        "latitude": 52,
+        "orbit": 270,
+        "deciduous": 100,
+        "habit": 82,
+        "stature": 10,
+        "spread": 78,
+        "support": 87,
+        "forks": 68
+      },
+      "axes": [
+        "orbit",
+        "dieback",
+        "retention"
+      ]
+    },
+    "Alien suns": {
+      "overrides": {
+        "stature": 1.1,
+        "habit": 48,
+        "blade": 80,
+        "support": 37,
+        "forks": 39
+      },
+      "axes": [
+        "spectrum",
+        "light",
+        "pigment"
+      ]
+    },
+    "Atmospheres": {
+      "overrides": {},
+      "axes": [
+        "co2",
+        "oxygen",
+        "pressure"
+      ]
+    },
+    "Climate bands": {
+      "overrides": {},
+      "axes": [
+        "wetness",
+        "temp",
+        "soil"
+      ]
+    },
+    "Lichen mat": {
+      "overrides": {
+        "temp": 9,
+        "soil": "Rock",
+        "wetness": 48,
+        "stature": 0.055,
+        "habit": 4,
+        "forks": 86,
+        "spread": 77,
+        "support": 30,
+        "blade": 0
+      },
+      "axes": [
+        "spread",
+        "forks",
+        "temp"
+      ]
+    },
+    "Desert rosette": {
+      "overrides": {
+        "temp": 31,
+        "soil": "Sand",
+        "wetness": 13,
+        "light": 1600,
+        "stature": 0.49,
+        "habit": 18,
+        "forks": 0,
+        "spread": 70,
+        "support": 48,
+        "blade": 94
+      },
+      "axes": [
+        "spread",
+        "blade",
+        "wetness"
+      ]
+    },
+    "Columnar cactus": {
+      "overrides": {
+        "temp": 32,
+        "soil": "Sand",
+        "wetness": 17,
+        "light": 1650,
+        "stature": 13,
+        "habit": 100,
+        "forks": 27,
+        "spread": 96,
+        "support": 16,
+        "storage": 79,
+        "blade": 0,
+        "reproduction": "Flowers"
+      },
+      "axes": [
+        "storage",
+        "forks",
+        "reproduction"
+      ]
+    },
+    "Barrel cactus": {
+      "overrides": {
+        "temp": 29,
+        "soil": "Sand",
+        "wetness": 15,
+        "light": 1700,
+        "stature": 0.72,
+        "habit": 100,
+        "forks": 0,
+        "support": 5,
+        "storage": 100,
+        "blade": 0,
+        "reproduction": "Flowers"
+      },
+      "axes": [
+        "storage",
+        "habit",
+        "reproduction"
+      ]
+    },
+    "Grandidier’s baobab": {
+      "overrides": {
+        "temp": 28,
+        "wetness": 37,
+        "stature": 28,
+        "habit": 100,
+        "forks": 98,
+        "spread": 92,
+        "support": 98,
+        "storage": 93,
+        "blade": 53
+      },
+      "axes": [
+        "storage",
+        "support",
+        "wetness"
+      ]
+    },
+    "Madagascar octopus tree": {
+      "overrides": {
+        "temp": 28,
+        "soil": "Sand",
+        "wetness": 35,
+        "stature": 7,
+        "habit": 76,
+        "forks": 31,
+        "spread": 91,
+        "support": 36,
+        "storage": 49,
+        "blade": 20
+      },
+      "axes": [
+        "storage",
+        "spread",
+        "forks"
+      ]
+    },
+    "Meadow blooms": {
+      "overrides": {
+        "stature": 0.55,
+        "habit": 53,
+        "forks": 22,
+        "spread": 57,
+        "support": 22,
+        "blade": 38,
+        "reproduction": "Flowers"
+      },
+      "axes": [
+        "forks",
+        "blade",
+        "reproduction"
+      ]
+    },
+    "Fruit & nuts": {
+      "overrides": {
+        "stature": 3.4,
+        "habit": 74,
+        "forks": 57,
+        "spread": 76,
+        "support": 80,
+        "blade": 67,
+        "reproduction": "Nuts"
+      },
+      "axes": [
+        "habit",
+        "spread",
+        "reproduction"
+      ]
+    },
+    "Twining vine": {
+      "overrides": {
+        "stature": 2,
+        "habit": 96,
+        "forks": 8,
+        "spread": 70,
+        "support": 18,
+        "blade": 88,
+        "extension": "Twining",
+        "reproduction": "Berries"
+      },
+      "axes": [
+        "blade",
+        "spread",
+        "extension"
+      ]
+    },
+    "Rhizome colony": {
+      "overrides": {
+        "stature": 0.8,
+        "habit": 25,
+        "forks": 0,
+        "support": 24,
+        "blade": 29,
+        "extension": "Rhizome"
+      },
+      "axes": [
+        "blade",
+        "habit",
+        "extension"
+      ]
+    },
+    "Rainforest canopy": {
+      "overrides": {
+        "temp": 27,
+        "wetness": 67,
+        "stature": 36,
+        "habit": 80,
+        "forks": 83,
+        "spread": 85,
+        "support": 88,
+        "blade": 98
+      },
+      "axes": [
+        "habit",
+        "spread",
+        "forks"
+      ]
+    },
+    "Giant sequoia": {
+      "overrides": {
+        "temp": 18,
+        "wetness": 59,
+        "stature": 94,
+        "habit": 100,
+        "forks": 97,
+        "spread": 81,
+        "support": 99,
+        "blade": 22
+      },
+      "axes": [
+        "forks",
+        "spread",
+        "wetness"
+      ]
+    },
+    "Coastal conifers": {
+      "overrides": {
+        "temp": 15,
+        "wetness": 64,
+        "stature": 52,
+        "habit": 98,
+        "forks": 97,
+        "spread": 72,
+        "support": 90,
+        "blade": 26
+      },
+      "axes": [
+        "wetness",
+        "light",
+        "temp"
+      ]
+    },
+    "Prairie grass": {
+      "overrides": {
+        "temp": 23,
+        "wetness": 38,
+        "stature": 1.1,
+        "habit": 31,
+        "forks": 0,
+        "spread": 44,
+        "support": 17,
+        "blade": 18
+      },
+      "axes": [
+        "wetness",
+        "light",
+        "soil"
+      ]
+    },
+    "Kelp bed": {
+      "overrides": {
+        "temp": 14,
+        "soil": "Rock",
+        "wetness": 100,
+        "light": 550,
+        "spectrum": "Blue-rich",
+        "stature": 7,
+        "habit": 28,
+        "forks": 14,
+        "spread": 65,
+        "support": 9,
+        "blade": 73,
+        "pigment": "Amber"
+      },
+      "axes": [
+        "habit",
+        "blade",
+        "light"
+      ]
+    }
+  }
+}
