@@ -30,8 +30,14 @@ mineral fraction gives the probability of available substrate. An earlier
 admitted disk wins a conflict. These illustrative rules leave a record of
 each refusal and do not simulate settling or transport.
 
+For one admitted fragment, `mesh::wavefront` returns a 440-triangle OBJ
+and diffuse MTL. Add the material library reference and translate the
+origin to the terrain at the disk centre, with Y up. The mesh clips radial
+samples against joint and fracture planes, blends toward a rounded form
+and varies surface relief. Axis ratios and granite flecks are illustrative.
+
 The field's centre specimen, clustering, repeated placement attempts,
-secondary materials, form, joint orientations, bedding, mesh silhouettes,
+secondary materials, study form, joint orientations, bedding, silhouette parity,
 fine cover and contacts beyond this square remain open. The ice check
 uses a separate compact sphere at supplied bulk density. Displacement is
 at full immersion. Fluid choice and buoyancy belong to the caller.

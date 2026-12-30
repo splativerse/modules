@@ -1,5 +1,7 @@
 //! One square metre of separated mineral footprints, in local metres.
 
+pub mod mesh;
+
 use serde::Serialize;
 use std::f64::consts::PI;
 

@@ -26,4 +26,15 @@ Node runs with Three.js 0.180.0.
 The port preserves the 32-bit growth and reproductive streams. Folding
 the upper seed word extends the input range but allows collisions. Water
 is the sole environmental control. Other climates, growth stages,
-branching, blade and petal geometry, colour and motion remain open.
+branching, motion and study comparisons for blade and petal geometry
+and colour remain open.
+
+## Inspect a mesh
+
+`mesh::wavefront(placement_id, &growth, flower)` returns OBJ and MTL
+text for a static illustration. Supply the material library path in the
+OBJ header. The root sits at the local origin with X east, Y up and
+negative Z north. Coordinates are in metres. The stem reaches the
+recorded flower tip and the tallest folded blade reaches the tuft height.
+The gold disk and petals extend beyond the stem tip. These thin surfaces
+are intended for viewing, without enclosed volumes or collision hulls.

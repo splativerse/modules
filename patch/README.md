@@ -71,3 +71,41 @@ names against the MTL file. Renderer consumption, glass and metal, layered
 materials and live liquid state remain open. The square has edge clearance
 but no neighbour halo. Moving the centre requests a new square. Persistent
 page ownership, shade, full geometry and a viewer comparison are still needed.
+
+## Inspect the admitted objects in Ray
+
+The [scene exporter](examples/scene.rs) takes the verified JSON on stdin
+and writes a new directory of local scenes, meshes and a decision trace.
+Run from the modules checkout. Use a display for the final command.
+
+```sh
+review=$(mktemp -d)
+python3 patch/review.py --splat ../splativerse/splat --terrain ../ray/build/wind_fetch --json > "$review/sample.json"
+cargo run --locked -p patch --example scene -- "$review/scenes" < "$review/sample.json"
+../ray/build/scenecheck "$review/scenes/patch.scene" --dump
+../ray/build/ray --view --scene "$review/scenes/patch.scene"
+```
+
+For a recorded comparison use the following command in place of the
+interactive viewer. The close views exist when the corresponding form
+was admitted.
+
+```sh
+for name in patch source ground grazing repeat flower stone
+do
+  ../ray/build/ray --scene "$review/scenes/$name.scene" --frames 12 --screenshot "$review/$name.png"
+done
+```
+
+The exporter checks the growth and stone parameters and uses the admitted
+IDs to name the instances. The scene projects onto a flat tangent plane.
+The marker identifies the frame and stays outside this local export.
+Flower and grass geometry illustrate the envelopes. The stone uses Ray's
+granite pattern so grain size stays independent of triangle size. Wind,
+page streaming and camera-dependent decomposition remain outside this check.
+
+Compare `patch` with `ground` to isolate the meshes. Compare `source`
+with `patch` to change only the requested ground roughness, and `repeat`
+to measure run-to-run variation. Ray's noise finish is diffuse. The first
+captures showed no distinguishable wetting response. Keep this as an
+unsupported channel until a material consumer demonstrates that response.

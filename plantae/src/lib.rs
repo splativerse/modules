@@ -1,8 +1,9 @@
 //! Two mature, unbranched meadow forms from Studies aa54ea8.
-//! The envelope follows primary shoot tips. Leaves, petals, life cycle,
-//! wind and crown silhouettes are outside this sample.
+//! The envelope follows primary shoot tips. The mesh module illustrates
+//! leaves and petals. Life cycle, wind and crown silhouettes remain open.
 
 use serde::Serialize;
+pub mod mesh;
 
 /// Heights end at the shoot tip. Radii reserve ground at the base.
 #[derive(Debug, Serialize, PartialEq)]
