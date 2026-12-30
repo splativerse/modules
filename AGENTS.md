@@ -1,7 +1,7 @@
 # Working on Structures
 
-The [README](README.md) describes the intended module boundaries. This
-checkout has no runnable structure provider yet.
+The [README](README.md) describes the intended module boundaries. Run
+`cargo test --locked` and the marker check there for scene attachment changes.
 
 - Give authored assets local dimensions, frames and places. Keep placement
   separable from the rules that could generate a settlement or habitat.
