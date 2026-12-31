@@ -7,6 +7,7 @@ name = "botanist"
 version = "0.1.0"
 dependencies = [
  "serde",
+ "splat-provider",
 ]
 
 [[package]]
@@ -20,6 +21,7 @@ name = "lithos"
 version = "0.1.0"
 dependencies = [
  "serde",
+ "splat-provider",
 ]
 
 [[package]]
@@ -27,6 +29,7 @@ name = "materia"
 version = "0.1.0"
 dependencies = [
  "serde",
+ "splat-provider",
 ]
 
 [[package]]
@@ -45,6 +48,7 @@ dependencies = [
  "plantae",
  "serde",
  "serde_json",
+ "splat-provider",
 ]
 
 [[package]]
@@ -52,6 +56,7 @@ name = "plantae"
 version = "0.1.0"
 dependencies = [
  "serde",
+ "splat-provider",
 ]
 
 [[package]]
@@ -122,6 +127,10 @@ dependencies = [
  "serde_core",
  "zmij",
 ]
+
+[[package]]
+name = "splat-provider"
+version = "0.1.0"
 
 [[package]]
 name = "syn"

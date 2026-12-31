@@ -1,4 +1,6 @@
-//! Independent scalar queries. The caller owns source selection, phase and footprint.
+//! Independent material queries. The caller owns source selection, phase and footprint.
+
+pub mod tiling;
 
 use serde::Serialize;
 
@@ -176,3 +178,5 @@ mod tests {
         }
     }
 }
+
+pub mod provider;

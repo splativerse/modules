@@ -1,10 +1,40 @@
 # Plantae meadow sample
 
-Run `cargo test --locked -p plantae` from the workspace. The two growth
-envelopes report local shoot tips and the ground reserved at each root.
+Run `cargo test --locked -p plantae` from the workspace. The pilot
+reports local shoot tips and the ground reserved at each root.
 The flower tip uses horizontal x and y followed by height in metres.
 
-## Reproduce the growth check
+## Choose a grass form
+
+Use `grass::GrassEnvelope` through `splat_provider::Provider` with an owner
+seed and `grass::Site { form, moisture }`. The form selects a base recipe
+from [Botanist](https://github.com/splativerse/studies/blob/aa54ea8/botanist/src/model.js).
+The resolved water index ranges from 0 to 1. Keep these measurements
+separate when planning a stand.
+
+| Output in metres | Use |
+| --- | --- |
+| `reach_m` | Founder reach for grass repeat density |
+| `radius_m` | Protected base at the root |
+| `height_m` | Highest shoot tip, as in the pilot |
+| `crown_height_m`, `crown_radius_m` | Potential crown including leaf tips, following [applyCondition](https://github.com/splativerse/studies/blob/aa54ea8/plantae/src/season.js) |
+
+For the Node comparison at seed 1729, merge the Prairie grass preset
+with each form's overrides, set loam wetness to 27.5 and call `grow`.
+The Rust test checks all nine shoot and leaf counts and compares the
+highest shoot endpoint and both crown dimensions within 1e-12 m.
+Buffalograss reaches a 0.1004 m crown and big bluestem reaches 1.2761 m.
+The clonal forms include offsets along the runner or rhizome. Shoot
+counts exclude that connecting axis. The comparison uses mature base
+traits without climate selection or the survey's lineage perturbations.
+
+A wider comparison used seeds 0, 1, 1729, 65432 and 4294967295 and
+water indices 0, 0.1, 0.5, 0.875 and 1. Across all 225 combinations
+with the nine forms, shoot and leaf counts matched. The largest absolute
+difference among reach, base radius, shoot height and the two crown
+dimensions was below 4.45e-16 m.
+
+## Reproduce the pilot growth check
 
 The [earlier study](https://github.com/splativerse/studies/tree/6e16e25/plantae)
 and [expanded study](https://github.com/splativerse/studies/tree/aa54ea8/plantae)
@@ -23,11 +53,12 @@ Node runs with Three.js 0.180.0.
   `footprint` at a 0.25 m step. The sample supplies these with the growth
   envelope so a placement provider can consume them independently.
 
-The port preserves the 32-bit growth and reproductive streams. Folding
-the upper seed word extends the input range but allows collisions. Water
-is the sole environmental control. Other climates, growth stages,
-branching, motion and study comparisons for blade and petal geometry
-and colour remain open.
+Call `grow_flower` for the single stem alone. The pilot combines that
+stem with `Grass::Perennial`. The port preserves the 32-bit growth and
+reproductive streams. Folding the upper seed word extends the input
+range but allows collisions. Water is the sole environmental control.
+Other climates, growth stages, branching, motion and study comparisons
+for blade and petal geometry and colour remain open.
 
 ## Inspect a mesh
 

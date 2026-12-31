@@ -1,11 +1,47 @@
 # Botanist prairie sample
 
-Run `cargo test --locked -p botanist` from the workspace. The caller supplies
-the resolved water index, density, two basal radii and circular obstacles.
-Read each decision's draw and probability first. A viable candidate still
-needs room inside the square and clearance from every obstacle and earlier
-admitted base. The refusal includes the blocking disk or plant ID when
-applicable.
+Run `cargo test --locked -p botanist` from the workspace.
+
+## Repeat established grass
+
+Use `prairie::GrassRepeats` through `splat_provider::Provider`. Supply the
+stable owner seed, square side in metres, density in [0, 1] and established
+grass founders with unique IDs, positions, shoot reach and water index.
+Both input and output positions are relative to the square centre.
+Each repeat references a founder and rotates its geometry in radians.
+Resolve substrate, rock clearance, neighbouring roots and shade before
+rendering. A root near the edge can occupy space in an adjacent square.
+
+The provider ports [grassPatch](https://github.com/splativerse/studies/blob/aa54ea8/plantae/src/prairie.js)
+at full density and the shuffled prefix from [populate](https://github.com/splativerse/studies/blob/aa54ea8/botanist/src/space.js).
+The grid adapts to mean squared reach and caps at 28 × 28 cells.
+Repeat IDs use the owner, grid size and cell before shuffling. Density
+only changes how many trials return. Each trial exposes the draw and
+water and openness threshold that it passed at full density. Failed
+draws are omitted. Founder ID order breaks distance ties. The two study
+random streams fold 64-bit seeds to 32 bits, so distinct owners can
+draw the same pattern.
+
+In Node at seed 1729 on a 2 m square, pass founders
+`(x, z, reach, water)` of `(-0.45, 0.2, 0.28, 0.3)` and
+`(0.55, -0.2, 1.25, 0.65)` in that order, with clear substrate and
+zero exclusion radii. Study grass densities 0, 50, 100 and 150 gave
+0, 26, 53 and 79 trials. The Rust test checks the same prefixes,
+founder counts and last transforms at each nonzero density.
+
+A wider comparison held these founders fixed at seeds 0, 1, 1729, 65432
+and 4294967295. Square sides were 0.25, 1, 2 and 12 m and study
+densities were 1, 50, 75, 100 and 150. All 9,020 returned positions,
+rotations and founder indices matched in order. This check isolates the
+trial sequence. Some founders lie outside the smaller squares.
+
+## Reproduce the isolated pilot
+
+The caller supplies the resolved water index, density, two basal radii
+and circular obstacles. Read each decision's draw and probability first.
+A viable candidate still needs room inside the square and clearance
+from every obstacle and earlier admitted base. The refusal includes the
+blocking disk or plant ID when applicable.
 
 | Study rule | Pilot comparison |
 | --- | --- |

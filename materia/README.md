@@ -1,8 +1,28 @@
 # Materia pilot
 
 Run `cargo test --offline --locked -p materia` from the workspace root.
-Both queries return their inputs, rule revision and reason. Neither query
-loads an asset or needs a renderer.
+The wetting and flotation queries return their inputs, rule revision and
+reason. All queries run without assets or a renderer.
+
+## World-space material sampling
+
+[`tiling::patch_samples`](src/tiling.rs) ports the CPU [`patchSamples` function](https://github.com/splativerse/studies/blob/aa54ea858917a7b3492bd630490ffb7f2a86b202/materials/tiling.js#L1-L41).
+Supply X and Z in metres, a positive tile width in metres, a `u32` seed and
+a world-blend flag. Keep the origin, width and seed fixed across patches.
+Grid mode gives one coordinate. World mode translates the same tile at
+three lattice vertices and normalizes the fourth powers of their weights.
+
+Use `blend` with a function returning all linear channels at once. UVs
+have a top-left origin. The caller wraps them on both axes and handles
+color conversion and normal normalization. For a discrete classification,
+`dominant` takes the first strongest coordinate as in [`worldAt`](https://github.com/splativerse/studies/blob/aa54ea858917a7b3492bd630490ffb7f2a86b202/materials/ground.js#L74-L79).
+The module omits the ground mask, map generation and shader effects.
+
+[Tests](tests/tiling.rs) compare both triangle orientations with JavaScript
+output and repeat the [study's seam and transect checks](https://github.com/splativerse/studies/blob/aa54ea858917a7b3492bd630490ffb7f2a86b202/materials/tiling.test.js).
+Over 1,024 m with seed 1729, the synthetic signal's similarity at a
+one-tile offset drops from 1.000 on the grid to 0.031678 with world blending.
+Visual repetition on real surfaces remains untested.
 
 ## Surface evidence
 
@@ -23,7 +43,7 @@ unlocked source, using its own dry roughness. This extends the study to
 stone and other sources. The caller selects eligible finishes and must
 exclude ice from this rule. The result precedes [surface detail](https://github.com/splativerse/studies/blob/aa54ea8/materials/surface.js#L185-L188)
 and the [map export floor](https://github.com/splativerse/studies/blob/aa54ea8/materials/bake.js#L74).
-Layer coverage, aligned maps, stochastic detail and rendering remain open.
+Layer coverage, map generation, stochastic detail and rendering remain open.
 
 ## Flotation evidence
 

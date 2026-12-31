@@ -3,6 +3,7 @@
 //! patches require additional observations.
 
 use serde::Serialize;
+pub mod prairie;
 
 #[derive(Debug, Serialize, PartialEq)]
 pub struct Decision {
@@ -50,6 +51,31 @@ pub fn place(
     flower_radius_m: f64,
     obstacles: &[[f64; 3]],
 ) -> Vec<Decision> {
+    generate(
+        seed,
+        moisture,
+        density,
+        tuft_radius_m,
+        flower_radius_m,
+        Some(obstacles),
+    )
+}
+
+/// Return potential roots including edge crossings. Admission here records
+/// only establishment. The field resolves competing footprints together.
+pub fn trials(seed: u64, moisture: f64, density: f64, tuft: f64, flower: f64) -> Vec<Decision> {
+    generate(seed, moisture, density, tuft, flower, None)
+}
+
+fn generate(
+    seed: u64,
+    moisture: f64,
+    density: f64,
+    tuft_radius_m: f64,
+    flower_radius_m: f64,
+    isolated: Option<&[[f64; 3]]>,
+) -> Vec<Decision> {
+    let obstacles = isolated.unwrap_or_default();
     assert!((0.0..=1.0).contains(&moisture) && (0.0..=1.0).contains(&density));
     assert!([tuft_radius_m, flower_radius_m]
         .iter()
@@ -99,6 +125,8 @@ pub fn place(
         let mut obstacle = None;
         let reason = if draw >= probability {
             "establishment"
+        } else if isolated.is_none() {
+            "admitted"
         } else if x.min(y).min(1. - x).min(1. - y) < radius_m {
             "patch_edge"
         } else if let Some(o) = obstacles
@@ -186,3 +214,5 @@ mod tests {
         }
     }
 }
+
+pub mod provider;
