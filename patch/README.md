@@ -188,3 +188,17 @@ including pairs rejected by layer or eligibility. The sum `occupied_m2`
 uses whole contact disks of admitted centres in the requested window.
 It measures ground contact, so a broad crown with a small root may add
 very little. This query reports local decisions before rendering budgets.
+
+## Inspect a ground disk through the surface worker
+
+Build with Life and the native patch providers. Run the [worker comparison](../bodies/looks/ground_window_test.py) with `ctest --test-dir build/live-patch/bodies -R '^looks-ground-window$' --output-on-failure`. It checks a shared page edge, reverse requests, worker restart, matching graph measurements, a missing halo, a shifted observation, a scene exclusion and the founders profile.
+
+For a diagnostic copy of a living surface resource, set `groundProfile` to the JSON object from [layers.json](layers.json) or [founders.json](founders.json). Send an ordinary level-zero page with `facts` enabled, 64 cells and 36 halo samples to `looks --surface-worker`. Include this additional field in the request.
+
+```json
+{"groundWindow":{"x":64,"z":64,"radius":2}}
+```
+
+The two offsets lie in the half-open interval [0,128) in the nominal page chart. Radius is in physical metres up to 2. The query supports the 6,371,000 m plates reference sphere. The reply contains `home` and `groundWindow`. Check status before reading the patch. The worker resolves the same graph observations and Rust decisions as the sampler, using the supplied terrain. It rejects mismatched owner centres and does not launch a terrain probe. The 16-unit spacing between survey centres differs from the 2-unit terrain grid that supplies centre height and normal. The five wet taps span a survey cell. A point probe can give a different slope or wet fraction and consequently different decisions. Compare the inputs in `surveys` first.
+
+This inspection returns the full disk including overlapping owner plots. Ordinary page replies keep their existing draw records and budgets. Drawing these decisions still requires selecting owned records and grouped cover for the available budget.

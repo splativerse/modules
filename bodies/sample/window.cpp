@@ -21,15 +21,7 @@ using Address = std::array<int,3>;
 
 Vector centreOfCell(Address address) {
     const auto [face,x,z] = address;
-    const auto axes = land::cube::frames[face];
-    const auto slope = [](int i) { return std::tan(((i+.5)*plotsPerCell-side/2)*step); };
-    const double u = slope(x), v = slope(z), r = sphere/std::hypot(1.,u,v);
-    Vector point;
-    const auto set = [&](int axis,double value) { point[std::abs(axis)-1] = axis<0 ? -value : value; };
-    set(axes.up,r);
-    set(axes.east,r*u);
-    set(axes.south,r*v);
-    return point;
+    return onSphere(face,(x+.5)*plotsPerCell,(z+.5)*plotsPerCell,sphere);
 }
 
 // All plots in a survey cell use the same environmental observation.

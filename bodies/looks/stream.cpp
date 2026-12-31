@@ -5,6 +5,9 @@
 #include <substrate/shore.h>
 #include <substrate/placement.h>
 #include "../system/physics.h"
+#ifdef BODIES_HAS_PATCH
+#include "ground_window.h"
+#endif
 #ifdef BODIES_HAS_PLACEMENT
 #include "prototypes.h"
 #include <life/surface.h>
@@ -112,6 +115,9 @@ struct Shapes {
 
 struct Habitat {
     graph::Module module = stars::withBiosphere();
+#ifdef BODIES_HAS_PATCH
+    GroundWindow ground;
+#endif
     std::unique_ptr<graph::Graph> world;
     graph::Entry* host = nullptr;
     bool ownerHalo, rootContact, basalContact;
@@ -132,6 +138,9 @@ struct Habitat {
             throw std::runtime_error("Unrecognized root contact revision");
         if (ownerHalo && input["vertexHalo"]!=1)
             throw std::runtime_error("Unrecognized vertex halo revision");
+#ifdef BODIES_HAS_PATCH
+        if (input.contains("groundProfile")) ground.install(module,input["groundProfile"].toObject());
+#endif
         QByteArray lines;
         bool companions=false;
         for (const auto value : input["catalogue"].toArray()) {
@@ -244,6 +253,16 @@ QJsonObject resolve(Habitat& h, const Shapes& shapes, const QJsonObject& request
                                           woodyOnly,trace ? &*trace : nullptr);
     if (!woodyOnly && (!page.population || page.population->poolId!=h.pool.id))
         throw std::runtime_error("Missing or mismatched regional population");
+#ifdef BODIES_HAS_PATCH
+    if (request.contains("groundWindow")) {
+        if (woodyOnly || !region.halo || trace || !request["facts"].toBool())
+            throw std::invalid_argument("Ground inspection requires a full page with facts and halo");
+        return {{"home",home},{"groundWindow",h.ground.inspect(*h.world,*h.host,region,h.seconds,
+                                                               request["groundWindow"].toObject())}};
+    }
+#else
+    if (request.contains("groundWindow")) throw std::invalid_argument("Ground providers unavailable");
+#endif
     // An inspector can stop at the registered census. It needs neither
     // fragment placement nor the records and materials used for drawing.
     if (trace && request["explain"].toObject()["only"].toBool())
@@ -465,9 +484,14 @@ int surfaceWorker(const QString& resource) {
     try {
         const auto input=QJsonDocument::fromJson(file.readAll()).object();
         if (input["version"].toInt()!=1) return 2;
+#ifndef BODIES_HAS_PATCH
+        if (input.contains("groundProfile")) return 2;
+#endif
         if (input.contains("frozen") || (input.contains("plateFragments") && !input.contains("key"))) {
+            if (input.contains("groundProfile")) return 2;
             MineralRegions minerals(input);
             return serve([&](const auto& request){
+                if (request.contains("groundWindow")) throw std::invalid_argument("No habitat ground profile");
                 auto reply=minerals.resolve(request);
                 if (request.contains("explain")) {
                     QString status="unavailable";

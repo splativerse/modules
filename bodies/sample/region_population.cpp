@@ -23,16 +23,7 @@ bool inside(int col,int row) { return col>=0 && row>=0 && col<span && row<span; 
 // Centre of the addressed square on the reference sphere, independent
 // of which terrain samples are dry or have living members.
 std::array<double,3> centre(const Region& region) {
-    const auto slope = [](int i) { return std::tan(((i+.5)/faceRegions-.5)*std::numbers::pi/2); };
-    const double u = slope(region.x), v = slope(region.z);
-    const auto frame = frames[region.face];
-    const double r = region.radiusM/std::hypot(1.,u,v);
-    std::array<double,3> point;
-    auto set = [&](int axis,double value) { point[std::abs(axis)-1] = axis<0 ? -value : value; };
-    set(frame.up,r);
-    set(frame.east,r*u);
-    set(frame.south,r*v);
-    return point;
+    return cube::onSphere(region.face,(region.x+.5)*width,(region.z+.5)*width,region.radiusM);
 }
 
 // Exact quarter turns transport a local offset across folded chart axes.
@@ -290,9 +281,12 @@ RegionPopulation resolveRegion(graph::Graph& world, graph::Entry& host, const Re
         field.faces[face] = "land/1/"+std::to_string(key)+"/"+std::to_string(face);
         field.soilSeeds[face] = graph::keyed(key,field.faces[face]);
     }
-    auto module = world.module;
     graph::Providers land;
-    registerProviders(module,land);
+    if (world.module.extensions.contains("bodies.sample.land")) bindProviders(land);
+    else {
+        auto module = world.module;
+        registerProviders(module,land);
+    }
     survey(world,host,region,reality,revision,seconds,field,land);
 
     // Never retain rejected records outside the requested footprint.

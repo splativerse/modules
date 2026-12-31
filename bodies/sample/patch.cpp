@@ -1,4 +1,4 @@
-// Optional bridge. Only the sampler sees both the graph and Rust wire formats.
+// Shared bridge for graph queries and regional terrain measurements.
 #include "patch.h"
 #include "frames.h"
 #include <QJsonArray>

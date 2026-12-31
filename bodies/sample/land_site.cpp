@@ -140,6 +140,10 @@ void registerProviders(graph::Module& module, graph::Providers& registry) {
     module.extend("bodies.sample.land",{{R::Property,"planet","period","day"},{R::Property,"planet","biosphere"},
         {R::Property,"planet","gravity","m/s2"},{R::Property,"planet","air-weight","g/mol"},
         {R::Property,"planet","climate-pressure","bar"},{R::Property,"planet","sea-of"},{R::Property,"planet","sea-phase"}},[](auto&){});
+    bindProviders(registry);
+}
+
+void bindProviders(graph::Providers& registry) {
     registry.add({contactKey,"m",stars::Planet,
         contact,true,true,"1","Body-fixed ground position on surveyed terrain"});
     const Fields schema{{0.,0.,0.,0.},{}};

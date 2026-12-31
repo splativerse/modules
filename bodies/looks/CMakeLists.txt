@@ -12,6 +12,11 @@ if(TARGET land_sites)
     target_sources(looks PRIVATE patch.cpp prototypes.cpp)
     target_compile_definitions(looks PRIVATE BODIES_HAS_PLACEMENT)
     target_link_libraries(looks PRIVATE land_sites life_surface)
+    if(TARGET ground_patch)
+        target_sources(looks PRIVATE ground_window.cpp)
+        target_compile_definitions(looks PRIVATE BODIES_HAS_PATCH)
+        target_link_libraries(looks PRIVATE ground_patch)
+    endif()
 endif()
 
 if(TARGET Qt6::Gui)
@@ -37,6 +42,10 @@ set_tests_properties(looks-system PROPERTIES FIXTURES_SETUP kept)
 add_test(NAME looks COMMAND looks_test ${CMAKE_CURRENT_SOURCE_DIR}/scenes kept.jsonl)
 set_tests_properties(looks PROPERTIES FIXTURES_REQUIRED kept)
 if(Python3_FOUND)
+    if(TARGET land_sites AND TARGET ground_patch)
+        add_test(NAME looks-ground-window COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/ground_window_test.py
+                 $<TARGET_FILE:system> $<TARGET_FILE:looks> $<TARGET_FILE:sample> ${CMAKE_CURRENT_SOURCE_DIR}/scenes)
+    endif()
     add_test(NAME looks-haze COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/haze_test.py
              $<TARGET_FILE:system> $<TARGET_FILE:sample> $<TARGET_FILE:looks> $<TARGET_FILE:plate>
              ${CMAKE_CURRENT_SOURCE_DIR}/scenes $<TARGET_EXISTS:Qt6::Gui>)
