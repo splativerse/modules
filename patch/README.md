@@ -5,6 +5,44 @@ This headless comparison uses system 5158, four metres east of the
 on p3. The site is a repeatable fixture. The sampler has no special case
 for its seed, coordinates or asset.
 
+## Mineral finish
+
+For a build with `BODIES_NATIVE_PATCH=ON`, point `bin` at the Bodies
+binary directory. This example uses the kept catalogue from the modules
+checkout and requires neither Life nor a graphics device.
+
+```sh
+bin=build/bare-patch/bodies/bin
+"$bin/sample" --with=mineral-finish --schema
+"$bin/system" - --with climate < bodies/system/kept-190.jsonl |
+  SPLATIVERSE_MINERAL_FINISH='{"wetting":true,"moisture":0.6}' \
+  "$bin/sample" --with=mineral-finish p5 0 0 0 0 0 p5 |
+  jq '.targets[0]["lithos.granite"]'
+```
+
+Read `value` for effective roughness, `patch.offer` for the
+[dry source](../lithos/README.md#granite-surface-offer) and `patch.finish`
+for Materia's decision. No images are generated here. An empty JSON
+object selects dry granite. Exposure defaults to 0.3. Moisture is a
+stated input. With wetting selected, an omitted measurement skips the
+rule, zero applies it without change and `"locked":true` preserves the
+authored finish.
+
+For a live view, export the same JSON in `SPLATIVERSE_MINERAL_FINISH`
+before starting the streaming worker. Use `SPLATIVERSE_MINERAL_SIDE`
+to choose 64, 128 (default) or 256. Looks requests the tile once at
+scene publication on an eligible mineral stream when Ray advertises
+`ground-finish-v1`. The material and five text image files travel
+separately from the placement manifest. No texture cache persists
+between publications. The Looks response records `groundFinish` with
+the observation, size, digest and production time or a fallback reason.
+Set `RAY_LOG_FINISH=1` to check the consumer's bindings.
+
+Leave the profile unset for the unchanged default. The explicit
+`off` setting requests a fallback receipt in Looks. Run the
+`sampled-mineral-finish` and `looks-mineral-finish` tests in the
+Bodies build for the graph and delivery checks.
+
 ## Run the comparison
 
 From the modules checkout, use the [build prerequisites](../README.md).

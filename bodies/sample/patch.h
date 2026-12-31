@@ -14,6 +14,9 @@ struct Selection {
     void install(graph::Module&, graph::Providers&, QJsonObject& shoreline,
                  const DrawBounds* draw=nullptr) const;
 };
+// Body-wide source used by both the sampler and stream publication.
+void registerFinish(graph::Module&, graph::Providers&, QJsonObject profile);
+QJsonObject finishProfile();
 QJsonObject invoke(std::uint64_t, const QJsonObject&);
 graph::Observation window(graph::Sample&, graph::Entry&, const graph::Providers&, QJsonObject& shoreline,
                           bool stones, bool plants, bool layers, bool infill, const DrawBounds* draw);

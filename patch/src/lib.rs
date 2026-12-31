@@ -1,4 +1,5 @@
 //! Wire adapter for the sampler. Domain libraries use ordinary safe Rust types.
+mod finish;
 mod palette;
 mod window;
 use serde::Deserialize;
@@ -8,6 +9,11 @@ use std::ffi::{c_char, CStr, CString};
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "lowercase", deny_unknown_fields)]
 enum Request {
+    MineralFinish {
+        reflectance: [f64; 3],
+        profile: finish::Profile,
+        side: Option<usize>,
+    },
     Spectrum {
         obj: String,
     },
@@ -75,6 +81,11 @@ fn decisions(mut rows: Value) -> Value {
 
 fn evaluate(seed: u64, request: Request) -> Value {
     match request {
+        Request::MineralFinish {
+            reflectance,
+            profile,
+            side,
+        } => finish::resolve(seed, reflectance, profile, side).unwrap_or(Value::Null),
         Request::Spectrum { obj } => {
             let gains = palette::spectrum(&obj);
             json!({"value": u8::from(gains.is_some()), "bands": gains})

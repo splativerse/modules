@@ -116,13 +116,44 @@ QJsonObject invoke(std::uint64_t seed, const QJsonObject& request) {
     return result;
 }
 
+QJsonObject finishProfile() {
+    const auto text=qgetenv("SPLATIVERSE_MINERAL_FINISH");
+    if (text.isEmpty()) return {};
+    auto doc=QJsonDocument::fromJson(text);
+    if (!doc.isObject()) throw std::invalid_argument("Expected a mineral finish JSON object");
+    return doc.object();
+}
+
+void registerFinish(graph::Module& module, graph::Providers& providers, QJsonObject profile) {
+    using R = graph::Requirement;
+    module.extend("mineral-finish.patch",{{R::Property,"planet","ground-color",""}},[](auto& graph) {
+        graph.registerCapabilities("lithos.granite",{{"pbr-tile",{"1","metres","unorm8"}}});
+    });
+    providers.add({"lithos.granite","1",stars::Planet,[profile](Sample& sample, Entry& host) {
+        const auto& color = sample.graph.get(host,"ground-color");
+        if (!color.is() || color.list.size()!=3)
+            return Observation::absent(Status::Inapplicable,"No mineral ground colour");
+        QJsonArray rgb;
+        for (double c:color.list) rgb.append(c);
+        const QJsonObject inputs{{"op","mineralfinish"},{"reflectance",rgb},{"profile",profile}};
+        auto result=invoke(host.seed,inputs);
+        Observation answer(result.take("value").toDouble());
+        result["seed"]=QString::number(host.seed);
+        result["inputs"]=inputs;
+        result["reads"]=QJsonArray{"ground-color"};
+        answer.value.whole=std::make_shared<const QJsonObject>(result);
+        answer.validity="Body-wide exposed granite reference. Profile moisture and exposure are stated inputs.";
+        return answer;
+    },true,true,"1","Dry Lithos source with optional Materia wetting before map detail"});
+}
+
 bool Selection::accept(std::string_view arg) {
     if (!arg.starts_with("--with=")) return false;
     const auto op = arg.substr(7);
 #ifdef BODIES_HAS_SHADERS
     if (op=="shaders" || op.starts_with("shader-")) return names.emplace(op).second;
 #endif
-    if (op!="community" && op!="tallgrass" && op!="lithos" && op!="plantae" && op!="botanist" && op!="materia" && op!="sward" && op!="ground-window" && op!="ground-layers" && op!="ground-founders") return false;
+    if (op!="mineral-finish" && op!="community" && op!="tallgrass" && op!="lithos" && op!="plantae" && op!="botanist" && op!="materia" && op!="sward" && op!="ground-window" && op!="ground-layers" && op!="ground-founders") return false;
     return names.emplace(op).second;
 }
 
@@ -159,6 +190,7 @@ void Selection::install(graph::Module& module, graph::Providers& providers, QJso
         if (!requested.empty()) throw std::invalid_argument("Unknown shader provider "+*requested.begin());
     }
 #endif
+    if (names.contains("mineral-finish")) registerFinish(module,providers,finishProfile());
     const bool community=names.contains("community");
     const bool occupied = names.contains("lithos");
     auto add = [&](std::string op, const char* name, const char* unit, const char* method,
@@ -232,7 +264,7 @@ void Selection::install(graph::Module& module, graph::Providers& providers, QJso
 }
 
 void describe(QJsonObject& out, const std::string& name, const graph::Value& v) {
-    if (v.whole && (name==stones || name==growth || name==roots || name==finish || name=="botanist.community" || name=="botanist.sward" || name=="ground.occupied" || name=="ground.layers"))
+    if (v.whole && (name=="lithos.granite" || name==stones || name==growth || name==roots || name==finish || name=="botanist.community" || name=="botanist.sward" || name=="ground.occupied" || name=="ground.layers"))
         out["patch"] = detail(v);
 }
 } // namespace patch

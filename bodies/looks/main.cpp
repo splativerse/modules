@@ -226,6 +226,7 @@ int main(int argc, char** argv) {
             fragments = looks::registerFragments(module);
             stream = module.supports("ray","planet",{"scatter-v1","scatter-layered","scatter-prototypes","scatter-stream"})
                 && !qEnvironmentVariableIsEmpty("SPLATIVERSE_REGION_WORKER");
+            features.finish = stream && module.supports("ray","planet",{"ground-finish-v1"});
             features.solid = stream && module.supports("ray","planet",{"scatter-solid-stream"});
             features.detail = stream && module.supports("ray","planet",{"scatter-detail-v1"});
             features.spectrum = stream && module.supports("ray","planet",{"scatter-spectrum-v1"}) &&
@@ -357,6 +358,10 @@ int main(int argc, char** argv) {
             return looks::debrisView(body,star,distribution,wish,beltView);
         }();
         QJsonObject files;
+        if (!qgetenv("SPLATIVERSE_MINERAL_FINISH").isEmpty())
+            out["groundFinish"] = QJsonObject{{"status","fallback"},{"reason",
+                qgetenv("SPLATIVERSE_MINERAL_FINISH")=="off" ? "Offer disabled" :
+                !stream ? "No surface stream" : !features.finish ? "No ground-finish-v1" : "No eligible mineral source"}};
         if (made.refused.isEmpty() && !wish.names && stream) {
             try {
                 // A kept catalogue's drawn values are authoritative. Leave

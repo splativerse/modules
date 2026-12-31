@@ -6,6 +6,27 @@ An admitted disk occupies π × `radius_m²` square metres. Burial measures
 depth from the bottom to the ground plane and leaves the conservative
 footprint intact.
 
+## Granite surface offer
+
+`lithos.granite` revision 1 describes a one-metre tile from a body key,
+linear ground reflectance and a stated wear exposure in [0, 1]. Its
+roughness and relief come from the wear model for a 100 mm granite clast.
+These coefficients are estimates. The source is a reference material
+for exposed mineral ground. It does not classify a body's mineralogy.
+
+The `pbr-tile/1` offer is independent of pixel resolution and wetting.
+Only `Offer::bake` allocates planes. Four periodic bands share the
+same coordinates and seed. Albedo is sRGB. The remaining channels are
+linear. Normals use tangent +Y, opposite increasing image rows.
+Height is a fraction of the declared relief in metres. The roughness
+map carries the effective value plus `0.12 * (0.5 - height)` before
+clamping and quantization, so the receiver uses a multiplier of one.
+Occlusion modulates ambient light. Each pixel uses nine bytes across
+the five planes, at 64, 128 or 256 pixels per side.
+
+See the [worker and sampler check](../patch/README.md#mineral-finish)
+for the optional Materia interaction and a headless invocation.
+
 ## Sample a mixed river bed
 
 The standalone `lithos.river-bed` provider, revision 1, takes a square,

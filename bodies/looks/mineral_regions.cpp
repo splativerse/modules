@@ -1,4 +1,9 @@
 #include "mineral_regions.h"
+#ifdef BODIES_HAS_FINISH
+#include "../sample/patch.h"
+#include <QCryptographicHash>
+#include <QElapsedTimer>
+#endif
 #include "fragment_shape.h"
 #include "ground.h"
 #include "region_records.h"
@@ -80,7 +85,8 @@ struct MineralRegions::State {
         return substrate::estimate(query,host);
     }
 
-    explicit State(const QJsonObject& input)
+    QString finishError;
+    State(const QJsonObject& input, bool finish)
         : host(input["body"].toString().toStdString()), revision(input["terrainRevision"].toString().toStdString()),
           seconds(scalar(input["seconds"])), radius(scalar(input["physicalRadiusM"])), frozen(input["frozen"].toBool()),
           plates(input["plateFragments"].toInt()==1), surveyed(input.contains("dryGrade")),
@@ -95,6 +101,14 @@ struct MineralRegions::State {
             throw std::runtime_error("Invalid solid surface resource");
         substrate::registerProviders(module,providers,frames::radialSite);
         substrate::registerFragmentPlacement(module,providers);
+#ifdef BODIES_HAS_FINISH
+        if (finish) {
+            try { patch::registerFinish(module,providers,patch::finishProfile()); }
+            catch (const std::exception& e) { finishError=QString::fromUtf8(e.what()); }
+        }
+#else
+        (void)finish;
+#endif
         auto source = graph::keeping(module,"surface snapshot");
         bool companions = false;
         for (const auto value : input["catalogue"].toArray()) {
@@ -159,7 +173,7 @@ struct MineralRegions::State {
     }
 };
 
-MineralRegions::MineralRegions(const QJsonObject& input) : state(std::make_unique<State>(input)) {
+MineralRegions::MineralRegions(const QJsonObject& input, bool finish) : state(std::make_unique<State>(input,finish)) {
     const auto albedo = input["albedo"].toArray();
     if (albedo.size()!=3) throw std::runtime_error("Missing solid surface albedo");
     auto& color = state->color;
@@ -179,6 +193,85 @@ MineralResources MineralRegions::resources() const {
     for (int a=0; a<aspects; ++a) for (int d=0; d<depths; ++d) for (int v=0; v<(state->plates ? 1 : variants); ++v)
         shape(out,state->rules,state->icy,reference,state->color,a,d,v);
     return out;
+}
+
+// Publication owns one tile. Region requests only replay placement and never bake.
+void MineralRegions::deliverFinish(QString& scene, QJsonObject& files, QJsonObject& report) const {
+    auto fallback = [&](const QString& reason) {
+        report["groundFinish"]=QJsonObject{{"status","fallback"},{"reason",reason}};
+    };
+    if (!state->finishError.isEmpty()) return fallback(state->finishError);
+#ifdef BODIES_HAS_FINISH
+    if (state->icy) return fallback("Ice surface");
+    try {
+        graph::Sample sample(*state->world,state->providers,
+            {state->host,{0,0,state->radius},state->seconds,0.,1.,state->reality,state->revision});
+        const auto& value=sample.inspect(state->host,"lithos.granite").value;
+        QJsonObject result;
+        patch::describe(result,"lithos.granite",value);
+        const auto observation=result["patch"].toObject();
+        const auto offer=observation["offer"].toObject();
+        if (offer["form"]!="pbr-tile/1" || offer["tile_m"]!=1)
+            return fallback("No supported one metre tile");
+        const int side=qEnvironmentVariable("SPLATIVERSE_MINERAL_SIDE","128").toInt();
+        if (!offer["sides"].toArray().contains(side)) return fallback("Unsupported tile resolution");
+        auto request=observation["inputs"].toObject();
+        request["side"]=side;
+        QElapsedTimer timer;
+        timer.start();
+        const auto answer=patch::invoke(observation["seed"].toString().toULongLong(),request);
+        const auto maps=answer["maps"].toObject();
+        if (answer["offer"]!=offer || answer["finish"]!=observation["finish"] || maps["side"]!=side)
+            return fallback("Material delivery disagrees with observation");
+        // ASCII Netpbm keeps the worker's text-only file envelope lossless.
+        QJsonObject outputs;
+        QCryptographicHash digest(QCryptographicHash::Sha256);
+        const auto blendSeed=quint32(offer["seed"].toString().toULongLong());
+        QString binding=QString("(material surface-tile (finish dielectric) (rgb 1 1 1) (roughness 1) (tile-blend %1)").arg(blendSeed);
+        int raw=0, bytes=0;
+        for (QString channel : {"albedo","normal","roughness","height","occlusion"}) {
+            const bool rgb=channel=="albedo" || channel=="normal";
+            const auto samples=maps[channel].toArray();
+            if (samples.size()!=side*side*(rgb ? 3 : 1)) return fallback("Incomplete "+channel);
+            raw+=samples.size();
+            const QString file="surface-"+channel+(rgb ? ".ppm" : ".pgm");
+            QByteArray text=rgb ? "P3\n" : "P2\n";
+            text+=QByteArray::number(side)+" "+QByteArray::number(side)+"\n255\n";
+            int line=0;
+            for (const auto sample:samples) {
+                text+=QByteArray::number(sample.toInt());
+                text+=(++line%12==0 ? '\n' : ' ');
+            }
+            text+='\n';
+            bytes+=text.size();
+            digest.addData(text);
+            outputs[file]=QString::fromLatin1(text);
+            binding+=" ("+channel+"-map \""+file+"\")";
+        }
+        binding+=" (relief "+QString::number(offer["relief_m"].toDouble(),'g',15)+"))\n";
+        const QString location="(scatter \"surface.scatter.json\")";
+        if (scene.count(location)!=1) return fallback("Ambiguous material receiver");
+        scene.replace(location,location+" (ground-finish surface-tile)");
+        scene.prepend(binding);
+        for (auto i=outputs.begin(); i!=outputs.end(); ++i) files.insert(i.key(),i.value());
+        result["status"]="delivered";
+        result["receiver"]="ground-finish-v1";
+        result["effectiveRoughness"]=answer["value"];
+        result["side"]=side;
+        result["blendSeed"]=qint64(blendSeed);
+        result["rawBytes"]=raw;
+        result["textBytes"]=bytes;
+        result["sha256"]=QString::fromLatin1(digest.result().toHex());
+        result["produceAndEncodeMs"]=timer.nsecsElapsed()/1e6;
+        report["groundFinish"]=result;
+    } catch (const std::exception& e) {
+        fallback(QString::fromUtf8(e.what()));
+    }
+#else
+    (void)scene;
+    (void)files;
+    fallback("No patch provider in this build");
+#endif
 }
 
 MineralRegions::~MineralRegions() = default;

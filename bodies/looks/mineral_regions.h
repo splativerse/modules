@@ -20,7 +20,8 @@ struct MineralResources {
 };
 class MineralRegions {
 public:
-    explicit MineralRegions(const QJsonObject& input);
+    explicit MineralRegions(const QJsonObject& input, bool finish=false);
+    void deliverFinish(QString& scene, QJsonObject& files, QJsonObject& report) const;
     ~MineralRegions();
     // Only scene publication needs geometry. Workers replay placement alone.
     MineralResources resources() const;

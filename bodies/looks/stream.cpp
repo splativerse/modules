@@ -141,7 +141,7 @@ struct Habitat {
     std::unique_ptr<MineralRegions> minerals;
     std::vector<frames::GroundDisk> reservations;
 
-    explicit Habitat(const QJsonObject& input)
+    explicit Habitat(const QJsonObject& input, bool finish=false)
         : ownerHalo(input.contains("vertexHalo")), rootContact(input.contains("rootContactRevision")),
           basalContact(input.contains("basalContactRevision")), seconds(input["seconds"].toDouble()) {
         if (basalContact && (!input.contains("plateFragments") ||
@@ -197,7 +197,7 @@ struct Habitat {
         }
         community=ground.community(pool);
 #endif
-        if (input.contains("plateFragments")) minerals = std::make_unique<MineralRegions>(input);
+        if (input.contains("plateFragments")) minerals = std::make_unique<MineralRegions>(input,finish);
     }
 };
 
@@ -547,7 +547,9 @@ static void offerSpectra(QJsonObject& files,QJsonObject& report) {
 
 void attachStream(const QJsonArray& catalogue,const QJsonObject& body,double seconds,StreamFeatures features,
                   Scene& scene,QJsonObject& files,QJsonObject& report) {
-    const auto [solid,pieces,detail,spectrum,aggregate]=features;
+    const auto [solid,pieces,detail,spectrum,aggregate,finishForm]=features;
+    const auto selection=qgetenv("SPLATIVERSE_MINERAL_FINISH");
+    const bool finish=finishForm && !selection.isEmpty() && selection!="off";
     const bool frozen=frozenSurface(scene,body) &&
         body["sea-of"].toObject()["value"]=="water" && scene.text.contains("(ice ");
     const bool dry=scene.terrain.value("radiusExplicit").toBool() && scene.terrain.value("model")=="dry-v1" && seaFraction(body)==0.;
@@ -596,11 +598,13 @@ void attachStream(const QJsonArray& catalogue,const QJsonObject& body,double sec
         input["albedo"]=frozen ? QJsonArray{iceReflectance[0],iceReflectance[1],iceReflectance[2]}
                               : body["ground-color"].toObject()["value"].toArray();
         if (!scene.populationSeaPercent) {
-            auto resources = MineralRegions(input).resources();
+            MineralRegions minerals(input,finish);
+            auto resources = minerals.resources();
 #ifdef BODIES_HAS_PATCH
             if (spectrum) offerSpectra(resources.files,report);
 #endif
             publish(input,resources,frozen ? "frozen-sea" : "ground",scene,files,report);
+            if (finish) minerals.deliverFinish(scene.text,files,report);
             report["fragmentShape"] = resources.shapeEvidence;
             return;
         }
@@ -631,7 +635,7 @@ void attachStream(const QJsonArray& catalogue,const QJsonObject& body,double sec
         input["groundProfile"]=selected;
     }
 #endif
-    Habitat h(input);
+    Habitat h(input,finish);
     auto resources=shapesFor(h.pool,input,pieces);
     if (h.minerals) {
         const auto rock = h.minerals->resources();
@@ -655,6 +659,7 @@ void attachStream(const QJsonArray& catalogue,const QJsonObject& body,double sec
     if (spectrum) offerSpectra(resources.files,report);
 #endif
     publish(input,resources,{},scene,files,report);
+    if (finish && h.minerals) h.minerals->deliverFinish(scene.text,files,report);
 #endif
 }
 

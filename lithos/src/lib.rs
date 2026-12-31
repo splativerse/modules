@@ -2,6 +2,7 @@
 
 pub mod field;
 pub mod mesh;
+pub mod surface;
 
 use serde::Serialize;
 use std::f64::consts::PI;
