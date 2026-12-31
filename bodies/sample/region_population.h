@@ -3,6 +3,9 @@
 #include <life/placement.h>
 #include <array>
 #include <optional>
+#include <span>
+
+namespace frames { struct GroundDisk; }
 
 namespace land {
 
@@ -30,6 +33,7 @@ struct Region {
     // Streams without rootContactRevision retain per-cell placement.
     bool rootContact = true;
     bool inspectCanopy = false;
+    std::span<const frames::GroundDisk> reservations{};
 };
 struct CellAddress {
     int face, x, z; // 524288 cells per face axis

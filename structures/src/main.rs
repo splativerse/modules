@@ -196,7 +196,12 @@ fn run() -> Result<()> {
     let graph = attachment.graph(&input)?;
     let mut answer = Value::Null;
     if let Some(command) = &mut surface {
-        let base = request(command, &input)?;
+        // Only geographic reservations change the surface catalogue.
+        let catalogue = match (&graph, attachment.ground_radius_m) {
+            (Some(rows), Some(_)) => rows,
+            _ => &input,
+        };
+        let base = request(command, catalogue)?;
         answer = serde_json::from_slice(&base)?;
         if graph.is_none() || answer["id"] != parent || !answer["scene"].is_string() {
             io::stdout().write_all(&base)?;
@@ -232,13 +237,23 @@ fn run() -> Result<()> {
     if answer["said"].is_null() {
         answer["said"] = json!([]);
     }
-    answer["said"]
+    let unconfirmed = attachment.ground_radius_m.is_some()
+        && answer["surfaceStream"]["groundReservations"]
+            .as_u64()
+            .unwrap_or(0)
+            == 0;
+    let messages = answer["said"]
         .as_array_mut()
-        .ok_or("invalid surface messages")?
-        .push(json!(format!(
-            "Attached {} to {parent} {placement}",
-            field(&pose, "frame")?
-        )));
+        .ok_or("invalid surface messages")?;
+    messages.push(json!(format!(
+        "Attached {} to {parent} {placement}",
+        field(&pose, "frame")?
+    )));
+    if unconfirmed {
+        messages.push(json!(
+            "The surface provider did not confirm a streamed ground reservation."
+        ));
+    }
     serde_json::to_writer(io::stdout(), &answer)?;
     Ok(())
 }

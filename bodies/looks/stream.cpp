@@ -13,6 +13,7 @@
 #include <life/surface.h>
 #include "delivery.h"
 #include "../sample/region_population.h"
+#include "../sample/frames.h"
 #include "../system/biosphere.h"
 #include "../system/stars.h"
 #endif
@@ -125,6 +126,7 @@ struct Habitat {
     double seconds;
     life::Pool pool;
     std::unique_ptr<MineralRegions> minerals;
+    std::vector<frames::GroundDisk> reservations;
 
     explicit Habitat(const QJsonObject& input)
         : ownerHalo(input.contains("vertexHalo")), rootContact(input.contains("rootContactRevision")),
@@ -149,6 +151,8 @@ struct Habitat {
             companions |= row.contains("companion-candidates");
             lines += QJsonDocument(row).toJson(QJsonDocument::Compact)+'\n';
         }
+        if (input.contains("groundReservations") && !input.contains("groundProfile"))
+            module=frames::world(std::move(module));
         auto source = graph::fromLines(module,lines.toStdString());
         reality = std::to_string(source.seed);
         revision = "1"; // generation revision, independent of catalogue ordering
@@ -161,6 +165,8 @@ struct Habitat {
             world->get(*host,"biosphere").text != "established" ||
             world->get(*host,"biosphere-key").text != input["key"].toString().toStdString())
             throw std::runtime_error("Unconfirmed surface host");
+        if (input.contains("groundReservations") || input.contains("groundProfile"))
+            reservations=frames::groundDisks(*world,*host);
         pool = life::Pool::generate(host->id,"1",host->seed);
         if (input.contains("plateFragments")) minerals = std::make_unique<MineralRegions>(input);
     }
@@ -225,6 +231,7 @@ QJsonObject resolve(Habitat& h, const Shapes& shapes, const QJsonObject& request
     const auto home = request["home"].toArray();
     if (home.size()!=3) throw std::runtime_error("Expected face and two region indices");
     land::Region region{home[0].toInt(-1), home[1].toInt(-1), home[2].toInt(-1),scalar(request["radiusM"]),{}};
+    region.reservations = h.reservations;
     region.rootContact = h.rootContact;
     region.inspectCanopy = request["inspectCanopy"].toBool();
     region.placementRevision = shapes.placementRevision;
@@ -387,6 +394,7 @@ void publish(const QJsonObject& input,const Resources& resources,const QString& 
     QJsonObject summary{{"id",id},{"host",input["body"]},{"seconds",input["seconds"]},
                         {"prototypeCount",resources.declarations.size()},{"regionWidth",128}};
     if (input.contains("detailModels")) summary["detailSpan"]=16;
+    if (input.contains("groundReservations")) summary["groundReservations"]=input["groundReservations"];
     if (input.contains("referenceRadiusM")) summary["referenceRadiusM"]=input["referenceRadiusM"];
     if (input.contains("dryGrade")) summary["dryGrade"]=input["dryGrade"];
     if (input.contains("chipSupplyRevision")) summary["chipSupplyRevision"]=input["chipSupplyRevision"];
@@ -441,12 +449,15 @@ void attachStream(const QJsonArray& catalogue,const QJsonObject& body,double sec
         rockyShore() && groundColor(body);
     if (!scene.populationSeaPercent && !mineral && !plate) return;
     QJsonArray rows;
+    int reserved=0;
     for (const auto value : catalogue) {
         auto row=value.toObject();
         row.remove("neighborhood");
+        if (row.value("kind")=="scene" && row.contains("ground-radius")) ++reserved;
         rows.append(row);
     }
     QJsonObject input{{"version",1},{"catalogue",rows},{"body",body["id"]},{"seconds",seconds}};
+    if (reserved) input["groundReservations"]=reserved;
     if (mineral || plate) {
         input["chipSizeRevision"]=substrate::chipSizeRevision;
         if (plate) {

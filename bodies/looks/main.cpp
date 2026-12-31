@@ -296,7 +296,7 @@ int main(int argc, char** argv) {
     if (options.isSet("plate") != options.isSet("maps")) return fail("--plate and --maps go together: the program, and the folder for its maps.");
     QFile input;
     if (!input.open(stdin, QIODevice::ReadOnly)) return fail(input.errorString());
-    QJsonArray bodies;
+    QJsonArray bodies, reservations;
     QJsonObject kept;
     QStringList all;
     int number = 0;
@@ -308,6 +308,11 @@ int main(int argc, char** argv) {
         if (wrong.error != QJsonParseError::NoError) return fail(QString("Line %1 is no JSON: %2.").arg(number).arg(wrong.errorString()));
         if (!one.contains("id")) {
             if (one.contains("kept")) kept = one;
+            continue;
+        }
+        // A footprint belongs to its host's worker, never the sky catalogue.
+        if (one["kind"] == "scene" && one.contains("ground-radius")) {
+            reservations.append(one);
             continue;
         }
         bodies << one, all << one["id"].toString();
@@ -354,6 +359,8 @@ int main(int argc, char** argv) {
                 // generated catalogues unmarked to replay full-precision draws.
                 auto rows = bodies;
                 if (made.populationSeaPercent && !kept.isEmpty()) rows.prepend(kept);
+                for (const auto row : reservations)
+                    if (row.toObject().value("parent") == id) rows.append(row);
                 looks::attachStream(rows,body,epoch.value_or(0),solidStream,pieces,detail,made,files,out);
                 if (made.populationSeaPercent && !out.contains("surfaceStream"))
                     throw std::runtime_error("No population provider in this build");

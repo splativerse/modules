@@ -1,5 +1,6 @@
 #include "region_population.h"
 #include "cube_grid.h"
+#include "ground_disk.h"
 #include "ground_cover.h"
 #include "land_site.h"
 #include "../modules/surface/shoreline.h"
@@ -272,6 +273,14 @@ RegionPopulation resolveRegion(graph::Graph& world, graph::Entry& host, const Re
     const auto key = graph::keyed(graph::keyed(graph::keyed(host.seed,reality),revision),host.id);
     Field field;
     field.pitchM = pitch*scale;
+    // A borrowed root must see the same footprint on both sides of a
+    // rotated seam. Undo the request chart transform on its owning face.
+    const auto reserved = [&](const RegionPlot& plot,double x,double z,double contactM) {
+        const auto [east,north] = field.position(plot,x,z);
+        constexpr double centre = faceCells*pitch/2.;
+        const auto point = cube::onSphere(plot.owner->face,centre+east/scale,centre-north/scale,region.radiusM);
+        return ::frames::reserved(region.reservations,point,region.radiusM,contactM);
+    };
     // A distant survey samples separated plots. Their neighbours in the
     // reduction grid are not neighbours on the ground.
     const bool compete = region.rootContact && !region.surveyLevel;
@@ -346,6 +355,11 @@ RegionPopulation resolveRegion(graph::Graph& world, graph::Entry& host, const Re
                 if (trace) record(plot,x,z,p.id,shape.lineageId,"soil",&shape,{},true);
                 continue;
             }
+            if (!region.reservations.empty() &&
+                reserved(plot,x,z,life::basalRadiusM(shape.form,stageHeight(growth,shape,p.id)))) {
+                if (trace) record(plot,x,z,p.id,shape.lineageId,"authored-exclusion",&shape,{},shape.form==life::Form::Tuft);
+                continue;
+            }
             roots.push_back({std::move(p),&plot,x,z});
         }
     }
@@ -399,6 +413,11 @@ RegionPopulation resolveRegion(graph::Graph& world, graph::Entry& host, const Re
         const auto target = std::find_if(shapes.begin(),shapes.end(),[&](const auto& shape) {
             return shape.lineageId == source.shape.lineageId;
         });
+        if (target!=shapes.end() && !region.reservations.empty() &&
+            reserved(plot,x,z,life::basalRadiusM(life::Form::Tuft,shoot.heightM))) {
+            if (trace) record(plot,x,z,shoot.id,source.shape.lineageId,"authored-exclusion",&*target,parentId,true);
+            continue;
+        }
         if (trace) record(plot,x,z,shoot.id,source.shape.lineageId,
                           target==shapes.end() ? "no-lineage" : "established",
                           target==shapes.end() ? nullptr : &*target,parentId,true);

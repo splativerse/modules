@@ -3,6 +3,7 @@
 #include "ground.h"
 #include "region_records.h"
 #include "../sample/frames.h"
+#include "../sample/cube_grid.h"
 #include "../system/physics.h"
 #include <substrate/placement.h>
 #include <substrate/providers.h>
@@ -63,6 +64,7 @@ struct MineralRegions::State {
     graph::Providers providers;
     std::unique_ptr<graph::Graph> world;
     substrate::FragmentScenario rules = substrate::exampleScenario();
+    std::vector<frames::GroundDisk> reservations;
     std::string host, reality, revision;
     double seconds, radius, referenceRadius;
     bool frozen, icy = false, plates, surveyed, relief, profile;
@@ -110,6 +112,7 @@ struct MineralRegions::State {
         auto* body = world->find(host);
         if (!body || !world->there(*body) || !(body->kind & (stars::Planet|stars::Moon)))
             throw std::runtime_error("Missing solid surface host");
+        reservations=frames::groundDisks(*world,*body);
         // A legacy frozen surface and a partial plate coast use the
         // nominal chart. Dry and scaled ice surfaces use body metres.
         referenceRadius = plates || frozen ? surface::terrainRadiusM : std::round(radius);
@@ -285,12 +288,14 @@ void MineralRegions::append(const QJsonObject& request, RegionRecords& records, 
             const double scale = std::sqrt(major*minor)/rules.diameterM[0];
             const double east = pitch*(i%cells+.5+f.eastM/widthM);
             const double south = pitch*(i/cells+.5+f.northM/widthM);
-            if (state->plates) {
+            if (state->plates || !state->reservations.empty()) {
                 // Include the quantized mesh if it grew wider than its
                 // sampled footprint. One cell owns the whole fragment.
                 const double modelMajor = scale*rules.diameterM[0]/std::sqrt(middle(aspect,aspects,rules.minAspect,1.));
                 const double radius = .5*std::max(major,modelMajor);
-                if (std::max(std::abs(f.eastM),std::abs(f.northM))+radius>widthM/2) continue;
+                if (!state->reservations.empty() && frames::reserved(state->reservations,
+                    land::cube::onSphere(face,x*cells*pitch+east,z*cells*pitch+south,displayed),displayed,radius)) continue;
+                if (state->plates && std::max(std::abs(f.eastM),std::abs(f.northM))+radius>widthM/2) continue;
                 if (occupied && std::any_of(occupied->roots[i].begin(),occupied->roots[i].end(),
                     [&](const auto& stem) {
                         const double dx=stem.x-east, dz=stem.z-south, gap=stem.radius+radius;

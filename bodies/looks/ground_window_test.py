@@ -91,25 +91,30 @@ with TemporaryDirectory() as tmp:
     # The same worker produces ordinary render records when both ends
     # support bounded detail. Old resources never acquire new models.
 
-    def placements(reply):
+    def records(reply):
         assert "error" not in reply, reply.get("error")
         buf = base64.b64decode(reply["records"])
         at = 4
-        detail = {}
         for _ in range(struct.unpack_from("<I", buf)[0]):
             size = buf[at]
             key = buf[at+1:at+1+size].decode()
             at += 1+size
             model, secondary, x, z, scale, turn = struct.unpack_from("<BBffff", buf, at)
             at += 18
+            name, variant = reply["models"][model]
+            yield key, secondary, (name, variant, x, z, scale, turn)
+        assert at == len(buf)
+
+    def placements(reply):
+        detail = {}
+        for key, secondary, placement in records(reply):
             if key.startswith("ground-1/"):
                 assert key not in detail and secondary == 1
-                name, variant = reply["models"][model]
-                detail[key] = (name, variant, x, z, scale, turn)
-        assert at == len(buf) and len(detail) == reply["detail"]["supplied"] <= 4096
+                detail[key] = placement
+        assert len(detail) == reply["detail"]["supplied"] <= 4096
         return detail
 
-    offer = forms.replace("scatter-stream", "scatter-stream scatter-detail-v1")
+    offer = forms.replace("scatter-stream", "scatter-stream scatter-solid-stream scatter-detail-v1")
     offered = json.loads(subprocess.check_output([looks, "p3", "--scenes", scenes, "--ray-forms", offer],
                                                 input=catalogue, env=env))
     assert offered.get("terrain") == scene.get("terrain")
@@ -152,8 +157,48 @@ with TemporaryDirectory() as tmp:
             assert abs(x-row["owner"][1]%128-row["uv"][0]) < 1.1e-5
             assert abs(z-row["owner"][2]%128-row["uv"][1]) < 1.1e-5
             assert abs(scale*surface["detailModels"][name+str(variant)]-row["height_m"]) < 1e-6
-    empty, = run(dict(surface, catalogue=surface["catalogue"]+[reserved]), lower)
-    assert not placements(empty)
+    # Submit the actual catalogue. A reservation on the boundary must
+    # survive the adapter, a change of page and removal of fine detail.
+    def with_disk(capabilities):
+        output = json.loads(subprocess.check_output([looks, "p3", "--scenes", scenes, "--ray-forms", capabilities],
+                            input=catalogue+b"\n"+json.dumps(reserved).encode(), env=env))
+        assert output["surfaceStream"]["groundReservations"] == 1
+        assert output["surfaceStream"]["id"] != offered["surfaceStream"]["id"]
+        return json.loads(output["files"]["surface.json"])
+
+    def inside(reply, page):
+        hits = set()
+        outside = 0
+        for key, _, (model, _, x, z, _, _) in records(reply):
+            u, v = (math.tan(((128*n+p)/8388608-.5)*math.pi/2) for n,p in zip(page["home"][1:], (x,z)))
+            norm = math.hypot(u, v, 1)
+            distance = 6371000*math.dist((u/norm, -v/norm, 1/norm), (.5, 0, math.sqrt(.75)))
+            if distance < 25:
+                hits.add("detail" if key.startswith("ground-1/") else
+                         "mineral" if model.startswith("mineral-") else "plant")
+            else:
+                outside += 1
+        assert outside
+        return hits
+
+    mask = with_disk(offer)
+    assert mask["catalogue"][-1] == reserved
+    empty, opposite, coarse = run(mask, lower, upper, plain)
+    assert not placements(empty) and not placements(opposite)
+    assert {"plant", "detail", "mineral"} <= inside(one, lower) | inside(two, upper)
+    assert not inside(empty, lower) and not inside(opposite, upper) and not inside(coarse, plain)
+    assert not inside(run(with_disk(forms), plain)[0], plain)
+    inspect = dict(plain, explain=dict(x=128/3, z=0, radius=8, limit=256, only=True))
+    woody = dict(plain, woodyOnly=True, facts=False)
+    reason, crowns = run(mask, inspect, woody)
+    outcomes = {row["outcome"] for row in reason["explanation"]["decisions"]}
+    assert "authored-exclusion" in outcomes and "established" not in outcomes
+    assert not inside(crowns, woody)
+    # A child on another planet cannot invalidate this host's resource.
+    foreign = dict(reserved, parent="p2")
+    unchanged = json.loads(subprocess.check_output([looks, "p3", "--scenes", scenes, "--ray-forms", offer],
+                           input=catalogue+b"\n"+json.dumps(foreign).encode(), env=env))
+    assert unchanged["files"]["surface.json"] == assets["surface.json"]
     assert "error" in run(manifest, lower)[0]
     for bad in ([0,0,17,4], [39,0,39,1], [39.1,0,46,4], [120,0,129,1]):
         assert "error" in run(surface, dict(plain, detail=bad))[0]

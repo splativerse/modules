@@ -348,6 +348,15 @@ Each cell holds a unit direction in three components, ground and sea
 heights in metres, grade and wet fraction. See the [region
 sampler](../sample/README.md) for neighboring measurements.
 
+Geographic scene children with `ground-radius` reserve a disk in placed
+metres on the host body. The optional `surfaceStream.groundReservations`
+count confirms inclusion in the worker catalogue and its resource ID.
+The worker checks root and stone footprints before delivery, including
+borrowed plants, shoots and woody summaries. A rejected regional plant
+can report `authored-exclusion` in its explanation. Registered ground
+detail reads the same declarations. These disks leave terrain height,
+ground material and nearby overhanging branches unchanged.
+
 On dry mineral and icy ground, `dryGrade: 1` in the resource and
 `surfaceStream` receipt selects [cover at the supplied centre
 grade](../modules/substrate/README.md#dry-sites-with-a-local-terrain-normal).

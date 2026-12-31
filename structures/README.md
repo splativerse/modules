@@ -41,7 +41,11 @@ asset metres at scale 2 projects a 0.4 m disk. The adapter writes
 [shared ground sampler](../patch/README.md#inspect-shared-ground) checks
 direct children of the sampled body. Reservations follow the geographic
 anchor regardless of height or yaw. Omit the field for an elevated object
-that leaves the ground free. Live population streaming is separate.
+that leaves the ground free. When present, the adapter sends the same
+scene node to the surface worker. Check `surfaceStream.groundReservations`
+in the scene receipt. The adapter reports an unconfirmed reservation in
+`said` if the provider lacks that capability. See [streamed
+surfaces](../bodies/looks/README.md#inspecting-a-streamed-surface) for scope.
 
 ### Visit the marker
 
