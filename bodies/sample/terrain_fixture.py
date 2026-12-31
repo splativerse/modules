@@ -24,13 +24,22 @@ base = dict(provider="ray.terrain", revision=1, terrain=terrain,
 result = dict(base, groundM=-15, seaLevelM=-3, depthM=12, seaCovered=True)
 if radius:
     if mode == "old": sys.exit(1)
-    assert float(lat) == 0
+    assert float(lat) == 0 or mode == "plain"
     arc = math.degrees(float(radius[0])/6371000)
     center = dict(result, name="center")
-    if mode in ("dry","exposed"): center.update(groundM=4, depthM=0, seaCovered=False)
+    if mode in ("dry","exposed","plain"): center.update(groundM=4, depthM=0, seaCovered=False)
     points = [center]
     for name, east, north in [("east",1,0),("west",-1,0),("north",0,1),("south",0,-1)]:
-        covered = mode != "exposed" and east + north > 0
+        covered = mode not in ("exposed","plain") and east + north > 0
+        if mode == "plain":
+            # Great-circle cardinal offsets for tests at arbitrary cube seams.
+            a, d = math.radians(float(lat)), math.radians(arc)
+            y = math.sin(a)*math.cos(d) + north*math.cos(a)*math.sin(d)
+            z = math.cos(a)*math.cos(d) - north*math.sin(a)*math.sin(d)
+            x = east*math.sin(d)
+            points.append(dict(center, name=name, latitudeDeg=math.degrees(math.atan2(y, math.hypot(x,z))),
+                               longitudeDeg=math.remainder(float(lon)+math.degrees(math.atan2(x,z)),360)))
+            continue
         points.append(dict(result, name=name, latitudeDeg=arc*north,
                            longitudeDeg=math.remainder(float(lon)+arc*east,360), groundM=-15 if covered else 1,
                            depthM=12 if covered else 0, seaCovered=covered))

@@ -1,4 +1,5 @@
 //! Wire adapter for the sampler. Domain libraries use ordinary safe Rust types.
+mod window;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::ffi::{c_char, CStr, CString};
@@ -6,6 +7,7 @@ use std::ffi::{c_char, CStr, CString};
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "lowercase", deny_unknown_fields)]
 enum Request {
+    Window(window::Window),
     Lithos {
         mineral: f64,
         moisture: f64,
@@ -46,6 +48,7 @@ fn decisions(mut rows: Value) -> Value {
 
 fn evaluate(seed: u64, request: Request) -> Value {
     match request {
+        Request::Window(query) => query.evaluate().unwrap_or(Value::Null),
         Request::Lithos { mineral, moisture } => {
             decisions(json!(lithos::scatter(seed, mineral, moisture)))
         }
@@ -63,7 +66,18 @@ fn evaluate(seed: u64, request: Request) -> Value {
             seed, moisture, density, tuft, flower, &obstacles
         ))),
         Request::Materia { moisture } => {
-            let finish = materia::resolve("ground.non-ice.v1", 0.94, Some(moisture), false);
+            use splat_provider::Provider;
+            let Ok(finish) = materia::provider::Wetting::generate(
+                seed,
+                materia::provider::Surface {
+                    origin: "ground.non-ice.v1".into(),
+                    roughness: 0.94,
+                    moisture: Some(moisture),
+                    locked: false,
+                },
+            ) else {
+                return Value::Null;
+            };
             json!({"value":finish.roughness, "finish":finish})
         }
     }

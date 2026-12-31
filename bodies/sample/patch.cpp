@@ -72,12 +72,8 @@ Observation evaluate(Sample& s, Entry& host, const std::string& op, bool useSton
             request["obstacles"] = obstacles;
         }
     }
-    const auto payload = QJsonDocument(request).toJson(QJsonDocument::Compact);
-    std::unique_ptr<char,decltype(&patch_release)> response(patch_evaluate(seed,payload.constData()),patch_release);
-    if (!response) throw std::runtime_error("Invalid Rust patch request for " + op);
-    auto result = QJsonDocument::fromJson(response.get()).object();
+    auto result = invoke(seed,request);
     const auto scalar = result.take("value");
-    if (!scalar.isDouble()) throw std::runtime_error("Invalid Rust patch response for " + op);
     result["seed"] = QString::number(seed);
     result["reads"] = reads;
     result["inputs"] = request;
@@ -91,14 +87,23 @@ Observation evaluate(Sample& s, Entry& host, const std::string& op, bool useSton
 }
 } // namespace
 
+QJsonObject invoke(std::uint64_t seed, const QJsonObject& request) {
+    const auto payload = QJsonDocument(request).toJson(QJsonDocument::Compact);
+    std::unique_ptr<char,decltype(&patch_release)> response(patch_evaluate(seed,payload.constData()),patch_release);
+    if (!response) throw std::runtime_error("Invalid Rust patch request for " + request["op"].toString().toStdString());
+    auto result = QJsonDocument::fromJson(response.get()).object();
+    if (!result["value"].isDouble()) throw std::runtime_error("Invalid Rust patch response");
+    return result;
+}
+
 bool Selection::accept(std::string_view arg) {
     if (!arg.starts_with("--with=")) return false;
     const auto op = arg.substr(7);
-    if (op!="lithos" && op!="plantae" && op!="botanist" && op!="materia") return false;
+    if (op!="lithos" && op!="plantae" && op!="botanist" && op!="materia" && op!="ground-window") return false;
     return names.emplace(op).second;
 }
 
-void Selection::install(graph::Module& module, graph::Providers& providers) const {
+void Selection::install(graph::Module& module, graph::Providers& providers, QJsonObject& shoreline) const {
     using R = graph::Requirement;
     const bool occupied = names.contains("lithos");
     auto add = [&](std::string op, const char* name, const char* unit, const char* method,
@@ -115,8 +120,10 @@ void Selection::install(graph::Module& module, graph::Providers& providers) cons
             needs.push_back({R::Capability,source,"observation",{}, {units.empty() ? "unitless" : units}});
         }
         module.extend(op+".patch",needs,[](auto&){});
-        providers.add({name,unit,stars::Planet,[op,occupied](Sample& s, Entry& host) {
+        const bool plants = names.contains("botanist");
+        providers.add({name,unit,stars::Planet,[op,occupied,plants,&providers,&shoreline](Sample& s, Entry& host) {
             try {
+                if (op=="ground-window") return window(s,host,providers,shoreline,occupied,plants);
                 return evaluate(s,host,op,occupied);
             } catch (const frames::Unavailable& why) {
                 return Observation::absent(why.status,why.what());
@@ -127,10 +134,18 @@ void Selection::install(graph::Module& module, graph::Providers& providers) cons
     add("plantae",growth,"m","Potential flowering shoot height using a meadow reference",{{moisture,"1"},{cover,"1"},{"life.growth","1"}});
     add("botanist",roots,"1","Established meadow bases after ground competition",{{moisture,"1"},{cover,"1"},{growth,"m"}});
     add("materia",finish,"1","Reference ground roughness under seasonal wetting",{{moisture,"1"}});
+    if (names.contains("ground-window")) {
+        std::vector<std::pair<std::string,std::string>> inputs;
+        if (occupied) inputs = {{mineral,"m2"},{wet,""}};
+        if (names.contains("botanist"))
+            inputs.insert(inputs.end(),{{moisture,"1"},{cover,"1"},{"life.growth","1"}});
+        if (inputs.empty()) throw std::invalid_argument("ground-window requires lithos or botanist");
+        add("ground-window","ground.occupied","1","Admitted centres in a body-fixed disk",inputs);
+    }
 }
 
 void describe(QJsonObject& out, const std::string& name, const graph::Value& v) {
-    if (v.whole && (name==stones || name==growth || name==roots || name==finish))
+    if (v.whole && (name==stones || name==growth || name==roots || name==finish || name=="ground.occupied"))
         out["patch"] = detail(v);
 }
 } // namespace patch

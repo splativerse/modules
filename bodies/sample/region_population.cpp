@@ -1,4 +1,5 @@
 #include "region_population.h"
+#include "cube_grid.h"
 #include "ground_cover.h"
 #include "land_site.h"
 #include "../modules/surface/shoreline.h"
@@ -11,16 +12,13 @@
 
 namespace land {
 namespace {
-constexpr int span = 8, pitch = 16, width = span*pitch, faceRegions = 65536;
+using cube::faceRegions, cube::frames;
+constexpr int span = cube::cellsPerRegion, pitch = cube::plotsPerCell, width = span*pitch;
 constexpr double degree = 180./std::numbers::pi;
 using Growth = std::shared_ptr<const life::GrowthReport>;
 
 constexpr int faceCells = span*faceRegions, side = span+2;
 bool inside(int col,int row) { return col>=0 && row>=0 && col<span && row<span; }
-
-// Signed basis directions in body axes (X=1,Y=2,Z=3).
-struct Frame { int up, east, south; };
-constexpr Frame frames[] = {{1,-3,-2},{-1,3,-2},{2,1,3},{-2,1,-3},{3,1,-2},{-3,-1,-2}};
 
 // Centre of the addressed square on the reference sphere, independent
 // of which terrain samples are dry or have living members.

@@ -109,3 +109,49 @@ with `patch` to change only the requested ground roughness, and `repeat`
 to measure run-to-run variation. Ray's noise finish is diffuse. The first
 captures showed no distinguishable wetting response. Keep this as an
 unsupported channel until a material consumer demonstrates that response.
+
+## Query a ground window
+
+The optional [window profile](window.json) adds `ground.occupied`.
+Use the same Life-enabled patch build and terrain probe as above.
+Run from the modules repository. Supply a generated world with a planet
+and an attached scene as in the comparison, or generate a temporary one.
+
+```sh
+(
+  export SPLATIVERSE_INSTALLATIONS="$PWD/build/live-patch/graphs.json"
+  export SPLATIVERSE_TERRAIN_PROBE="$PWD/../ray/build/wind_fetch"
+  world=$(mktemp)
+  build/live-patch/bodies/bin/system 5158 --with climate --with biosphere > "$world"
+  printf '\n%s\n' '{"id":"site","kind":"scene","parent":"p3","asset":"survey/reference","latitude":-1.7747275,"longitude":-169.9358368,"height":0}' >> "$world"
+  ../splativerse/splat graph --profile patch/window.json --world "$world" --sample site 0 0 0 0 1 p3
+)
+```
+
+Use a disk of radius greater than zero and at most two metres. Read
+`targets[0]["ground.occupied"].patch`. The scalar counts admitted centres.
+Each decision includes its owner, ID, footprint radius, rule, draw,
+admission and any blocking ID. The position in `body_m` is on the plates
+reference sphere before terrain displacement. The survey reports which
+native generator revisions ran. A mineral-only window needs just the
+Lithos and ground-window selectors and works with Life omitted.
+
+The query divides each Bodies cell into 16 × 16 tangent-cube plots.
+Owner coordinates are face, column and row. The local UV axes run east
+and south within that face. Habitat inputs use a fixed 0.5 metre survey
+at the parent cell centre. This is a coarse approximation near changes
+in terrain. An unavailable required survey propagates its status.
+The original centre-seeded square remains unchanged.
+
+Candidates may cross plot edges. A larger eligible disk wins priority
+within its layer, with ID breaking ties. A losing proposal can still
+reserve priority over a smaller neighbour in that layer. Only accepted
+stones exclude roots. Three contact steps of at most 20 cm cover all
+dependencies. The resolver compares distances in the common Cartesian
+frame, then clips centres to the query. This rule trades some packing
+density for a fixed bound on neighbour work.
+
+Run `ctest --test-dir build/live-patch/bodies -R 'ground-window|sampled-patch' --output-on-failure`
+to compare overlapping requests, rotated faces, a three-face vertex,
+restarted samplers, a sterile site and the original pilot. These are
+headless provider checks. The live worker still uses its original population.

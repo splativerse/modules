@@ -1,0 +1,125 @@
+#include "patch.h"
+#include "cube_grid.h"
+#include "frames.h"
+#include "../modules/surface/plates.h"
+#include <QJsonArray>
+#include <QScopedValueRollback>
+#include <algorithm>
+#include <cmath>
+#include <map>
+#include <numbers>
+
+namespace patch {
+namespace {
+using namespace graph;
+using namespace land::cube;
+constexpr double sphere = surface::terrainRadiusM;
+constexpr int side = faceRegions*cellsPerRegion*plotsPerCell;
+constexpr double step = std::numbers::pi/2/side;
+using Vector = std::array<double,3>;
+using Address = std::array<int,3>;
+
+Vector centreOfCell(Address address) {
+    const auto [face,x,z] = address;
+    const auto axes = land::cube::frames[face];
+    const auto slope = [](int i) { return std::tan(((i+.5)*plotsPerCell-side/2)*step); };
+    const double u = slope(x), v = slope(z), r = sphere/std::hypot(1.,u,v);
+    Vector point;
+    const auto set = [&](int axis,double value) { point[std::abs(axis)-1] = axis<0 ? -value : value; };
+    set(axes.up,r);
+    set(axes.east,r*u);
+    set(axes.south,r*v);
+    return point;
+}
+
+// All plots in a survey cell use the same environmental observation.
+// Query order, viewport, requested filter and clip radius never enter it.
+QJsonObject habitat(Sample& outer, Entry& host, const Providers& rules, Address address,
+                    bool stones, bool plants, double& resolution) {
+    auto point = outer.point;
+    point.frame = host.id;
+    point.metres = centreOfCell(address);
+    point.radius = .5;
+    point.resolutionM.reset();
+    Sample local(outer.graph,rules,point);
+    const auto read = [&](const char* name) -> const Value& {
+        const auto& obs = local.inspect(host.id,name);
+        if (!obs.value.is()) throw frames::Unavailable(obs.status,std::string(name)+": "+obs.value.none);
+        if (obs.resolutionM) resolution = std::max(resolution,*obs.resolutionM);
+        return obs.value;
+    };
+    QJsonObject inputs;
+    if (stones) {
+        const auto& area = read("bodies.shore-fragment-area").list;
+        const double share = std::clamp((area.at(0)+area.at(1)+area.at(2))/(.25*std::numbers::pi),0.,1.);
+        inputs["stone"] = QJsonArray{share, read("ray.terrain.wet-share").number};
+    }
+    if (plants) {
+        const auto density = read("life.cover").list.at(0);
+        // A sterile cell has no plant trials. Its geology still exists.
+        if (density>0 && read("life.growth").number>0)
+            inputs["plants"] = QJsonArray{read("bodies.soil-moisture").number,density};
+    }
+    return inputs;
+}
+} // namespace
+
+Observation window(Sample& s, Entry& host, const Providers& rules, QJsonObject& shoreline,
+                   bool stones, bool plants) {
+    if (!(s.point.radius>0 && s.point.radius<=2))
+        return Observation::absent(Status::Unsupported,"Ground window requires a disk of radius (0,2] m");
+    const auto site = frames::radialSite(s,host);
+    if (!site.value.is()) return site;
+    const double lat = site.value.list[0]*std::numbers::pi/180, lon = site.value.list[1]*std::numbers::pi/180;
+    const Vector up{std::cos(lat)*std::sin(lon), std::sin(lat), std::cos(lat)*std::cos(lon)};
+    const auto dot = [&](int axis) { return up[std::abs(axis)-1]*(axis>0 ? 1 : -1); };
+    // Each face's outward component is >= 1/sqrt(3) on that face.
+    // Over this small cap it exceeds .55, bounding the angular coordinate
+    // gradient by 1/.55. Include three 20 cm contacts before clipping.
+    const double margin = (s.point.radius+.60)/(.55*sphere*step);
+    const auto seed = keyed(keyed(host.seed,host.id),"ground/1");
+    QJsonArray plots, surveys;
+    std::map<Address,QJsonObject> cache;
+    double resolution = plotsPerCell*step*sphere;
+    // A nested terrain measurement must never replace the caller's evidence.
+    QScopedValueRollback<QJsonObject> restore(shoreline);
+    for (int face=0;face<6;++face) {
+        const auto axes = land::cube::frames[face];
+        const double height = dot(axes.up);
+        if (height<.55) continue;
+        const auto range = [&](int axis) {
+            const double centre = std::atan2(dot(axis),height)/step+side/2;
+            return std::pair{std::max(0,int(std::floor(centre-margin))),
+                             std::min(side-1,int(std::floor(centre+margin)))};
+        };
+        const auto [left,right] = range(axes.east);
+        const auto [top,bottom] = range(axes.south);
+        for (int z=top;z<=bottom;++z) for (int x=left;x<=right;++x) {
+            const Address cell{face,x/plotsPerCell,z/plotsPerCell};
+            auto [it,fresh] = cache.try_emplace(cell);
+            if (fresh) {
+                it->second = habitat(s,host,rules,cell,stones,plants,resolution);
+                surveys.append(QJsonObject{{"cell",QJsonArray{face,cell[1],cell[2]}},{"inputs",it->second}});
+            }
+            auto plot = it->second;
+            const auto owner = std::to_string(face)+"/"+std::to_string(x)+"/"+std::to_string(z);
+            plot["seed"] = QString::number(keyed(seed,owner));
+            plot["owner"] = QJsonArray{face,x,z};
+            plot["axes"] = QJsonArray{axes.up,axes.east,axes.south};
+            plots.append(plot);
+        }
+    }
+    const QJsonArray centre{sphere*up[0],sphere*up[1],sphere*up[2]};
+    auto result = invoke(seed,{{"op","window"},{"sphere",sphere},{"side",side},{"centre",centre},
+                               {"radius",s.point.radius},{"plots",plots}});
+    Observation out(result.take("value").toDouble());
+    result["centre_m"] = centre;
+    result["sides"] = side;
+    result["surveys"] = surveys;
+    out.value.whole = std::make_shared<const QJsonObject>(result);
+    out.resolutionM = resolution;
+    out.validity = "Body-fixed ground/1. Disk clips centres on the plates reference sphere. "
+                   "Owner UV increases along cube east and south. Coarse habitat sampled per cell.";
+    return out;
+}
+} // namespace patch

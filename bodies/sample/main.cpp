@@ -325,7 +325,7 @@ int main(int argc, char** argv) try {
     if (biosphere) land::registerProviders(module, providers);
 #endif
 #ifdef BODIES_HAS_PATCH
-    selected.install(module, providers);
+    selected.install(module, providers, shoreline);
 #endif
     if (argc > 1 && std::string(argv[1]).rfind("--", 0) == 0)
         return graph::sceneCommand(module, argc, argv, &providers, frames::validate);
