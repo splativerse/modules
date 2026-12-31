@@ -27,10 +27,30 @@ Kd 0.79 0.28 0.005
 struct Obj {
     text: String,
     count: usize,
+    faces: usize,
+    start: usize,
+    pieces: Vec<(usize, usize)>,
 }
 
+/// OBJ and material library plus contiguous (first triangle, count)
+/// ranges. Each range represents one organ or bundle in one material.
+pub type GroupedMesh = ((String, String), Vec<(usize, usize)>);
+
 impl Obj {
+    fn boundary(&mut self) {
+        if self.faces > self.start {
+            self.pieces.push((self.start, self.faces - self.start));
+            self.start = self.faces;
+        }
+    }
+
+    fn finish(mut self) -> GroupedMesh {
+        self.boundary();
+        ((self.text, MATERIALS.to_owned()), self.pieces)
+    }
+
     fn material(&mut self, name: &str) {
+        self.boundary();
         writeln!(self.text, "usemtl {name}").unwrap();
     }
 
@@ -47,6 +67,7 @@ impl Obj {
                 let d = self.vertex(point(row as f64 / rows as f64, col as f64 / cols as f64));
                 if row > 0 && col > 0 {
                     let (a, b, c) = (d - cols - 2, d - cols - 1, d - 1);
+                    self.faces += 2;
                     writeln!(self.text, "f {a} {c} {d}\nf {a} {d} {b}").unwrap();
                 }
             }
@@ -64,6 +85,7 @@ impl Obj {
                 0.,
             ));
             if i > 0 {
+                self.faces += 1;
                 writeln!(self.text, "f {top} {} {n}", n - 1).unwrap();
             }
         }
@@ -192,6 +214,10 @@ fn tuft(obj: &mut Obj, g: &Growth, rng: &mut Stream, phase: f64) {
 /// Return OBJ and MTL text. The caller supplies the OBJ's mtllib path.
 /// The placement ID varies the geometry around the shared growth envelope.
 pub fn wavefront(seed: u64, growth: &Growth, flower: bool) -> (String, String) {
+    wavefront_pieces(seed, growth, flower).0
+}
+
+pub fn wavefront_pieces(seed: u64, growth: &Growth, flower: bool) -> GroupedMesh {
     let mut rng = Stream(seed as u32 ^ ((seed >> 32) as u32).wrapping_mul(0x9e3779b9));
     let phase = rng.draw() * TAU;
     let mut obj = Obj::default();
@@ -200,15 +226,20 @@ pub fn wavefront(seed: u64, growth: &Growth, flower: bool) -> (String, String) {
     } else {
         tuft(&mut obj, growth, &mut rng, phase);
     }
-    (obj.text, MATERIALS.to_owned())
+    obj.finish()
 }
 
 /// Low tessellation of the provider's shoot paths, blade curves and seed heads.
 /// Each blade tapers to a single vertex at both ends.
 pub fn ribbons(organs: &super::organ::Organs) -> (String, String) {
+    ribbons_pieces(organs).0
+}
+
+pub fn ribbons_pieces(organs: &super::organ::Organs) -> GroupedMesh {
     let mut obj = Obj::default();
     obj.material("stalk");
     for (i, path) in organs.shoots.iter().enumerate() {
+        obj.boundary();
         let (s, c) = (i as f64 * 2.4).sin_cos();
         obj.grid(3, 1, |t, u| {
             let [x, y, z] = path[(18. * t).round() as usize];
@@ -228,6 +259,7 @@ pub fn ribbons(organs: &super::organ::Organs) -> (String, String) {
         let d = obj.vertex(blade.point(0.68, -1.));
         let e = obj.vertex(blade.point(0.68, 1.));
         let f = obj.vertex(blade.point(1., 0.));
+        obj.faces += 4;
         writeln!(
             obj.text,
             "f {a} {b} {c}\nf {b} {d} {c}\nf {d} {e} {c}\nf {d} {f} {e}"
@@ -236,6 +268,7 @@ pub fn ribbons(organs: &super::organ::Organs) -> (String, String) {
     }
     obj.material("straw");
     for h in &organs.heads {
+        obj.boundary();
         let origin = organs.shoots[h.parent][18];
         obj.grid(3, 1, |t, u| {
             let p = std::array::from_fn(|i| origin[i] + t * h.size * h.dir[i]);
@@ -243,13 +276,17 @@ pub fn ribbons(organs: &super::organ::Organs) -> (String, String) {
             offset(p, h.turn, 0., 0., w)
         });
     }
-    (obj.text, MATERIALS.to_owned())
+    obj.finish()
 }
 
 /// Regional sward silhouette, shared by many placements. Sample the same
 /// shoots as the close model. Wider strips represent bundles of blades.
 /// Root skirts overlap the ground when the local tangent plane tilts.
 pub fn stand(seed: u64, organs: &super::organ::Organs, dense: bool) -> (String, String) {
+    stand_pieces(seed, organs, dense).0
+}
+
+pub fn stand_pieces(seed: u64, organs: &super::organ::Organs, dense: bool) -> GroupedMesh {
     let mut rng = Stream(seed as u32 ^ (seed >> 32) as u32);
     let mut obj = Obj::default();
     let (count, radius) = if dense { (108, 4.45) } else { (58, 3.7) };
@@ -267,6 +304,7 @@ pub fn stand(seed: u64, organs: &super::organ::Organs, dense: bool) -> (String, 
             let a = obj.vertex(offset(from, yaw, 0., 0., -half));
             let b = obj.vertex(offset(from, yaw, 0., 0., half));
             let c = obj.vertex(to);
+            obj.faces += 1;
             writeln!(obj.text, "f {a} {b} {c}").unwrap();
         };
         for j in 0..9 {
@@ -298,7 +336,7 @@ pub fn stand(seed: u64, organs: &super::organ::Organs, dense: bool) -> (String, 
             });
         }
     }
-    (obj.text, MATERIALS.to_owned())
+    obj.finish()
 }
 
 #[cfg(test)]

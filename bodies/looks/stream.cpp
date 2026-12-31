@@ -540,10 +540,11 @@ void attachStream(const QJsonArray& catalogue,const QJsonObject& body,double sec
     if (plate) input["basalContactRevision"]=life::basalContactRevision;
 #ifdef BODIES_HAS_PATCH
     if (detail && !scene.terrain.value("radiusExplicit").toBool()) {
-        const bool stands=qgetenv("SPLATIVERSE_SURFACE_PROFILE")=="community-v2";
+        const bool tall=qgetenv("SPLATIVERSE_SURFACE_PROFILE")=="community-v3";
+        const bool stands=tall || qgetenv("SPLATIVERSE_SURFACE_PROFILE")=="community-v2";
         if (stands) input["standRevision"]=1;
         const bool community=stands || qgetenv("SPLATIVERSE_SURFACE_PROFILE")=="community-v1";
-        QFile profile(community ? ":/ground/community.json" : ":/ground/sward.json");
+        QFile profile(tall ? ":/ground/tallgrass.json" : community ? ":/ground/community.json" : ":/ground/sward.json");
         if (!profile.open(QIODevice::ReadOnly)) throw std::runtime_error("Missing ground profile");
         auto selected=QJsonDocument::fromJson(profile.readAll()).object();
         if (qgetenv("SPLATIVERSE_SURFACE_SHADERS")=="1") {
@@ -566,7 +567,7 @@ void attachStream(const QJsonArray& catalogue,const QJsonObject& body,double sec
     }
 #ifdef BODIES_HAS_PATCH
     if (input.contains("groundProfile"))
-        input["detailModels"]=addGroundModels(resources,h.host->seed,input.contains("standRevision"));
+        input["detailModels"]=addGroundModels(resources,h.host->seed,input.contains("standRevision"),h.ground.tallgrass(),pieces);
 #endif
     publish(input,resources,{},scene,files,report);
 #endif

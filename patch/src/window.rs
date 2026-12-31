@@ -3,7 +3,7 @@
 mod layers;
 use botanist::provider::RootTrials;
 use lithos::provider::FragmentTrials;
-use plantae::provider::Meadow;
+use plantae::provider::{Meadow, TallMeadow};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use splat_provider::{Invalid, Provider};
@@ -61,7 +61,13 @@ impl Plot {
         point
     }
 
-    fn append(&self, out: &mut Vec<Candidate>, side: u32, sphere: f64) -> Result<(), Invalid> {
+    fn append(
+        &self,
+        out: &mut Vec<Candidate>,
+        side: u32,
+        sphere: f64,
+        tallgrass: bool,
+    ) -> Result<(), Invalid> {
         let seed = self.seed.parse().map_err(|_| Invalid("seed"))?;
         let mut add = |id: u64, uv, kind, radius, height, draw, probability, reason| {
             // Keys retain owner coordinates even if two random streams collide.
@@ -104,7 +110,12 @@ impl Plot {
         }
         if let Some([moisture, density]) = self.plants {
             use botanist::provider::Site;
-            let g = Meadow::generate(seed, plantae::provider::Site { moisture })?;
+            let input = plantae::provider::Site { moisture };
+            let g = if tallgrass {
+                TallMeadow::generate(seed, input)?
+            } else {
+                Meadow::generate(seed, input)?
+            };
             let site = Site {
                 moisture,
                 density,
@@ -226,14 +237,18 @@ impl Window {
             if let Some(l) = &self.layers {
                 l.append(&self, plot, &mut rows, &mut work)?;
             } else {
-                plot.append(&mut rows, self.side, self.sphere)?;
+                plot.append(&mut rows, self.side, self.sphere, false)?;
             }
         }
         if rows.iter().any(|r| r.kind == "stone") {
             generators.insert(FragmentTrials::NAME, FragmentTrials::REVISION);
         }
         if rows.iter().any(|r| r.kind != "stone") {
-            generators.insert(Meadow::NAME, Meadow::REVISION);
+            if self.layers.as_ref().is_some_and(|l| l.tallgrass) {
+                generators.insert(TallMeadow::NAME, TallMeadow::REVISION);
+            } else {
+                generators.insert(Meadow::NAME, Meadow::REVISION);
+            }
             generators.insert(RootTrials::NAME, RootTrials::REVISION);
         }
         if rows.iter().any(|r| r.radius * 2. > DIAMETER) {
@@ -318,7 +333,7 @@ mod tests {
                 canopy: None,
                 stone: Some([0.8, 0.0]),
             };
-            plot.append(&mut rows, 8388608, 6371000.).unwrap();
+            plot.append(&mut rows, 8388608, 6371000., false).unwrap();
         }
         let initial: Vec<_> = rows.iter().filter(|c| c.reason == "admitted").collect();
         let blocks = |a: &Candidate, b: &Candidate| {

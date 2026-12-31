@@ -309,3 +309,19 @@ draw ID, with original root IDs as members. The placement log resolves
 submission. Count each draw once. Fine rows omitted by the taper appear
 as `worker-taper`. Budget omissions appear as `worker-budget`. Normal
 requests omit the member and omission lists.
+
+### Tall prairie
+
+Select `SPLATIVERSE_SURFACE_PROFILE=community-v3` on a worker with
+ground detail, or use `tallgrass.json` for the corresponding graph query.
+This keeps the v2 regional grouping and replaces the tall founder with
+Plantae's big bluestem. Vigour controls stalk height. Regional stalks
+stop at 2 m and flowers grow longer stems without enlarging their blooms.
+Grama remains the short layer. Site conditions and exclusions still
+decide whether anything grows.
+
+When the renderer offers `scatter-pieces-v1`, the adapter supplies
+contiguous triangle ranges for organs and regional bundles. This gives
+the renderer the original botanical boundaries for its finest Gaussian
+level. The placement records, triangles and materials are identical with
+or without the capability. Test with `looks-ground-window`.

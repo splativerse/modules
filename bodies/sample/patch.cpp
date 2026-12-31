@@ -62,7 +62,7 @@ Observation evaluate(Sample& s, Entry& host, const std::string& op, bool useSton
         request["rooting"]=read("bodies.soil-rooting").number;
         request["light"]=active ? read("bodies.land-light").number : 0.;
         request["moisture"]=active ? read(moisture).number : 0.;
-    } else if (community && op=="plantae") {
+    } else if (community && (op=="plantae" || op=="tallgrass")) {
         const auto& stand=read("botanist.community");
         if (stand.number<=0) return Observation::absent(Status::Inapplicable,"No viable ground cover");
         request["moisture"]=detail(stand)["cover"].toObject()["vigour"];
@@ -121,7 +121,7 @@ bool Selection::accept(std::string_view arg) {
 #ifdef BODIES_HAS_SHADERS
     if (op=="shaders" || op.starts_with("shader-")) return names.emplace(op).second;
 #endif
-    if (op!="community" && op!="lithos" && op!="plantae" && op!="botanist" && op!="materia" && op!="sward" && op!="ground-window" && op!="ground-layers" && op!="ground-founders") return false;
+    if (op!="community" && op!="tallgrass" && op!="lithos" && op!="plantae" && op!="botanist" && op!="materia" && op!="sward" && op!="ground-window" && op!="ground-layers" && op!="ground-founders") return false;
     return names.emplace(op).second;
 }
 
@@ -203,6 +203,9 @@ void Selection::install(graph::Module& module, graph::Providers& providers, QJso
     if (community)
         add("plantae",growth,"m","Potential flowering height from the resolved community",{{"botanist.community","1"}});
     else add("plantae",growth,"m","Potential flowering shoot height using a meadow reference",{{moisture,"1"},{cover,"1"},{"life.growth","1"}});
+    if (names.contains("tallgrass") && (!community || names.contains("plantae")))
+        throw std::invalid_argument("Tallgrass requires community and replaces the default Plantae envelope");
+    add("tallgrass",growth,"m","Potential long-stemmed bloom height in tall grass",{{"botanist.community","1"}});
     add("botanist",roots,"1","Established meadow bases after ground competition",{{moisture,"1"},{cover,"1"},{growth,"m"}});
     add("sward","botanist.sward","1","Mature grass trial density and vigour under canopy",{{moisture,"1"},{cover,"1"}});
     add("materia",finish,"1","Reference ground roughness under seasonal wetting",{{moisture,"1"}});
@@ -215,6 +218,7 @@ void Selection::install(graph::Module& module, graph::Providers& providers, QJso
             inputs.insert(inputs.end(),{{moisture,"1"},{cover,"1"},{"life.growth","1"}});
         if (community) {
             inputs.emplace_back("botanist.community","1");
+            if (names.contains("tallgrass")) inputs.emplace_back(growth,"m");
             inputs.emplace_back("bodies.land-liquid","1");
         }
         if (inputs.empty()) throw std::invalid_argument("ground-window requires lithos or botanist");

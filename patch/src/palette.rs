@@ -1,28 +1,54 @@
 //! Shared founder geometry. Draw selection never regenerates individual organs.
 use plantae::grass::{seed_grass, Grass};
+use plantae::provider::{Site, TallMeadow};
 use serde_json::{json, Value};
+use splat_provider::Provider;
 use std::fmt::Write;
 
-pub(super) fn palette(seed: u64, stands: bool) -> Value {
+pub(super) enum Palette {
+    Individuals,
+    Stands,
+    Tall { pieces: bool },
+}
+
+pub(super) fn palette(seed: u64, style: Palette) -> Value {
+    let tall = matches!(style, Palette::Tall { .. });
+    let plant = |kind: &str, variant, ((mut obj, mtl), ranges): plantae::mesh::GroupedMesh| {
+        if matches!(style, Palette::Tall { pieces: true }) {
+            for (first, count) in ranges {
+                writeln!(obj, "# ray-piece-v1 {first} {count}").unwrap();
+            }
+        }
+        model(kind, variant, (obj, mtl))
+    };
+    let tuft = if tall {
+        TallMeadow::FORM
+    } else {
+        Grass::Perennial
+    };
     let mut models = Vec::new();
     for variant in 0..2 {
         let key = seed.wrapping_add(variant);
-        for (kind, form) in [("tuft", Grass::Perennial), ("short", Grass::Grama)] {
+        for (kind, form) in [("tuft", tuft), ("short", Grass::Grama)] {
             let (_, organs) = seed_grass(key, 0.85, 1., form).unwrap();
-            if stands && kind == "tuft" {
-                models.push(model(
+            if !matches!(style, Palette::Individuals) && kind == "tuft" {
+                models.push(plant(
                     "stand",
                     variant,
-                    plantae::mesh::stand(key, &organs, variant == 1),
+                    plantae::mesh::stand_pieces(key, &organs, variant == 1),
                 ));
             }
-            models.push(model(kind, variant, plantae::mesh::ribbons(&organs)));
+            models.push(plant(kind, variant, plantae::mesh::ribbons_pieces(&organs)));
         }
-        let growth = plantae::grow(key, 0.85);
-        models.push(model(
+        let growth = if tall {
+            TallMeadow::generate(key, Site { moisture: 0.85 }).unwrap()
+        } else {
+            plantae::grow(key, 0.85)
+        };
+        models.push(plant(
             "flower",
             variant,
-            plantae::mesh::wavefront(key, &growth, true),
+            plantae::mesh::wavefront_pieces(key, &growth, true),
         ));
         let stones = lithos::scatter(key, 1., 0.);
         let rock = stones.iter().find(|s| s.admitted).unwrap();

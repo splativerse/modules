@@ -200,10 +200,13 @@ with TemporaryDirectory() as tmp:
 
     # The same abiotic inputs drive a regional survey and a detailed
     # graph request. Life never supplies growth or placement in this profile.
-    def community(extra=b'', version='community-v1'):
-        out = json.loads(subprocess.check_output([looks, "p3", "--scenes", scenes, "--ray-forms", offer],
+    def community_files(extra=b'', version='community-v1', caps=offer):
+        out = json.loads(subprocess.check_output([looks, "p3", "--scenes", scenes, "--ray-forms", caps],
                          input=catalogue+extra, env=dict(env, SPLATIVERSE_SURFACE_PROFILE=version)))
-        return json.loads(out["files"]["surface.json"])
+        return out["files"]
+
+    def community(extra=b'', version='community-v1'):
+        return json.loads(community_files(extra, version)["surface.json"])
 
     native = community()
     assert native["canopyPalette"] == 1 and len(native["palette"]) < len(surface["palette"])
@@ -244,6 +247,45 @@ with TemporaryDirectory() as tmp:
     assert stand_page["facts"]["population"] == dry_page["facts"]["population"]
     assert "standGroups" not in run(grouped, dry)[0]
     assert run(grouped, dict(dry, placementAudit=True))[0] == stand_page
+    # Changes in drawing capabilities leave the graph and mesh intact.
+    plain_assets = community_files(version='community-v3')
+    grouped_assets = community_files(version='community-v3', caps=offer.replace("scatter-stream", "scatter-stream scatter-pieces-v1"))
+    tall = json.loads(plain_assets["surface.json"])
+    hinted = json.loads(grouped_assets["surface.json"])
+    assert tall["groundProfile"] == json.loads((here.parents[1]/"patch/tallgrass.json").read_text())
+    assert tall["detailModels"] == hinted["detailModels"]
+    for model in tall["detailModels"]:
+        obj = model + ".obj"
+        src = plain_assets[obj]
+        assert "# ray-piece" not in src
+        if model.startswith("ground-stone"):
+            assert grouped_assets[obj] == src
+            continue
+        assert grouped_assets[obj].startswith(src)
+        materials = []
+        for line in src.splitlines():
+            if line.startswith("usemtl "):
+                finish = line
+            if line.startswith("f "):
+                materials.append(finish)
+        end = 0
+        for hint in grouped_assets[obj][len(src):].splitlines():
+            mark, version, first, count = hint.split()
+            assert (mark,version) == ("#", "ray-piece-v1") and int(first) == end and int(count) > 0
+            assert len(set(materials[end:end+int(count)])) == 1
+            end += int(count)
+        assert end == len(materials) > 0
+    tall_args = [sample, *("--with="+name.removeprefix("bodies.") for name in tall["groundProfile"]["modules"]),
+                 "site", "0", "0", "0", "0", "2", "p3"]
+    target = json.loads(subprocess.check_output(tall_args, input=catalogue+json.dumps(site).encode(),
+                        env=dict(env, SPLATIVERSE_TERRAIN_PROBE=str(probe), PROBE_RESULT="plain")))["targets"][0]
+    tall_dry = dict(dry, detail=[32,0,48,16], placementAudit=True)
+    snapshot, grass = run(tall, south, tall_dry)
+    assert target["ground.layers"]["patch"]["decisions"] == snapshot["groundWindow"]["patch"]["decisions"]
+    assert run(hinted, tall_dry)[0] == grass
+    heights = [scale*tall["detailModels"][model+str(variant)] for _,_,(model,variant,_,_,scale,_) in records(grass)
+               if model == "ground-stand"]
+    assert heights and 1 <= min(heights) <= max(heights) <= 2.00001
     protected = community(b"\n"+json.dumps(reserved).encode(), version='community-v2')
     clear, = run(protected, dict(dry, detail=[36,0,52,8]))
     assert not inside(clear, dry)

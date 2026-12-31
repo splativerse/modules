@@ -149,8 +149,13 @@ pub fn grow_flower(seed: u64, moisture: f64) -> FlowerGrowth {
 /// Input is the resolved water index in [0, 1]. Both use 23 °C, 1 g,
 /// default daylight and air. Growth potential alone cannot admit a plant.
 pub fn grow(seed: u64, moisture: f64) -> Growth {
-    let grass = grass::grow(seed, moisture, Grass::Perennial, false);
-    let flower = grow_flower(seed, moisture);
+    meadow(seed, moisture, Grass::Perennial, 1.)
+}
+
+fn meadow(seed: u64, moisture: f64, form: Grass, stem_scale: f64) -> Growth {
+    let grass = grass::grow(seed, moisture, form, false);
+    let mut flower = grow_flower(seed, moisture);
+    flower.tip_m = flower.tip_m.map(|v| v * stem_scale);
     Growth {
         tuft_height_m: grass.height_m,
         flower_height_m: flower.tip_m[2],

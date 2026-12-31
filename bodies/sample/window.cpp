@@ -157,7 +157,8 @@ Observation window(Sample& s, Entry& host, const Providers& rules, QJsonObject& 
             disks.append(QJsonObject{{"id",QString::fromStdString(d.id)},{"radius_m",d.radiusM},
                 {"body_m",QJsonArray{sphere*x,sphere*y,sphere*z}}});
         }
-        request["layers"] = QJsonObject{{"infill",infill},{"exclusions",disks}};
+        request["layers"] = QJsonObject{{"infill",infill},{"exclusions",disks},
+                                         {"tallgrass",s.graph.module.extensions.contains("tallgrass.patch")}};
     }
     auto result = invoke(seed,request);
     if (layers) result["support_m"] = support;

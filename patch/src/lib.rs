@@ -10,12 +10,18 @@ use std::ffi::{c_char, CStr, CString};
 enum Request {
     Palette,
     StandPalette,
+    TallPalette {
+        pieces: bool,
+    },
+    Tallgrass(plantae::provider::Site),
     #[cfg(feature = "splat-shaders")]
     Shaders,
     Community(botanist::community::Conditions),
     Regional {
         cover: botanist::community::Cover,
         woody_only: bool,
+        #[serde(default)]
+        tallgrass: bool,
     },
     Sward(botanist::sward::Site),
     Window(window::Window),
@@ -59,8 +65,20 @@ fn decisions(mut rows: Value) -> Value {
 
 fn evaluate(seed: u64, request: Request) -> Value {
     match request {
-        Request::Palette => palette::palette(seed, false),
-        Request::StandPalette => palette::palette(seed, true),
+        Request::Palette => palette::palette(seed, palette::Palette::Individuals),
+        Request::StandPalette => palette::palette(seed, palette::Palette::Stands),
+        Request::TallPalette { pieces } => {
+            palette::palette(seed, palette::Palette::Tall { pieces })
+        }
+        Request::Tallgrass(site) => {
+            use splat_provider::Provider;
+            match plantae::provider::TallMeadow::generate(seed, site) {
+                Ok(growth) => {
+                    json!({"value":growth.flower_height_m,"growth":growth,"form":plantae::provider::TallMeadow::FORM})
+                }
+                Err(_) => Value::Null,
+            }
+        }
         #[cfg(feature = "splat-shaders")]
         Request::Shaders => {
             json!({"value":splat_shaders::STAGES.len(),"catalogue":splat_shaders::catalogue()})
@@ -72,22 +90,32 @@ fn evaluate(seed: u64, request: Request) -> Value {
             };
             json!({"value":c.density,"cover":c})
         }
-        Request::Regional { cover, woody_only } => {
+        Request::Regional {
+            cover,
+            woody_only,
+            tallgrass,
+        } => {
             let height = if woody_only {
                 0.
             } else {
-                plantae::grass::grow_grass(seed, cover.vigour, plantae::grass::Grass::Perennial)
-                    .height_m
+                let form = if tallgrass {
+                    plantae::provider::TallMeadow::FORM
+                } else {
+                    plantae::Grass::Perennial
+                };
+                plantae::grow_grass(seed, cover.vigour, form).height_m
             };
             let rows: Vec<_> = botanist::community::roots(seed, &cover, woody_only)
                 .map(|(id, woody, x, z, turn)| {
                     let variation = 0.8 + 0.4 * (id >> 11) as f64 / 9007199254740992.;
                     let h = if woody {
-                        4. + 12. * cover.vigour
+                        (4. + 12. * cover.vigour) * variation
+                    } else if tallgrass {
+                        (height * variation).min(2.)
                     } else {
-                        height
+                        height * variation
                     };
-                    json!([id.to_string(), woody, x, z, turn, h * variation])
+                    json!([id.to_string(), woody, x, z, turn, h])
                 })
                 .collect();
             json!({"value":rows.len(),"roots":rows})

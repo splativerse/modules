@@ -14,6 +14,8 @@ pub(super) struct Disk {
 #[derive(Deserialize)]
 pub(super) struct Layers {
     pub infill: bool,
+    #[serde(default)]
+    pub tallgrass: bool,
     pub exclusions: Vec<Disk>,
 }
 
@@ -67,14 +69,19 @@ impl Layers {
             return Ok(());
         }
         let start = rows.len();
-        plot.append(rows, window.side, window.sphere)?;
+        plot.append(rows, window.side, window.sphere, self.tallgrass)?;
         let mut crown = 0.;
         if let Some([moisture, density]) = plot.plants {
             let seed = plot.seed.parse().map_err(|_| Invalid("seed"))?;
             let grass =
                 |form| GrassEnvelope::generate(seed, plantae::grass::Site { moisture, form });
             if rows[start..].iter().any(|r| r.kind == "tuft") {
-                crown = grass(Grass::Perennial)?.crown_radius_m;
+                crown = grass(if self.tallgrass {
+                    TallMeadow::FORM
+                } else {
+                    Grass::Perennial
+                })?
+                .crown_radius_m;
             }
             if self.infill && botanist::trial_count(density) > 0 {
                 let g = grass(Grass::Grama)?;

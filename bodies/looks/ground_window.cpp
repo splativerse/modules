@@ -41,6 +41,7 @@ void GroundWindow::install(graph::Module& module,const QJsonObject& profile) {
     surface::registerShoreFragments(module,providers);
     land::registerProviders(module,providers,!selection.names.contains("community"));
     selection.install(module,providers,shoreline,&bounds);
+    tall=selection.names.contains("tallgrass");
 }
 
 // The shared graph query visits the canonical centres of the survey cells.
@@ -123,12 +124,12 @@ std::optional<land::Community> GroundWindow::community(const life::Pool& pool) c
     if (trees.empty()) throw std::invalid_argument("Incomplete community palette");
     return land::Community{*provider,pool.id,
         [](const life::Entity& e){ return e.stratum==life::Stratum::Canopy ? .025*e.heightM : .04; },
-        [trees](const graph::Value& value,const std::string& id,bool woodyOnly) {
+        [trees,tallgrass=tall](const graph::Value& value,const std::string& id,bool woodyOnly) {
             const auto cover=std::static_pointer_cast<const QJsonObject>(value.whole)->value("cover").toObject();
             land::RegionalStand stand{value.number,cover["canopy"].toDouble(),cover["crown_slots"].toInt(),{}};
             if (!stand.canopy && (woodyOnly || !stand.ground)) return stand;
             const auto seed=graph::keyed(graph::keyed(1,"botanist.population/1"),id);
-            const auto reply=patch::invoke(seed,{{"op","regional"},{"cover",cover},{"woody_only",woodyOnly}});
+            const auto reply=patch::invoke(seed,{{"op","regional"},{"cover",cover},{"woody_only",woodyOnly},{"tallgrass",tallgrass}});
             for (const auto& item : reply["roots"].toArray()) {
                 const auto row=item.toArray();
                 const auto key="stand-1-"+row[0].toString().toStdString();

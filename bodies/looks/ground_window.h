@@ -9,10 +9,11 @@
 namespace looks {
 struct Prototypes;
 class RegionRecords;
-QJsonObject addGroundModels(Prototypes&, std::uint64_t seed, bool stands);
+QJsonObject addGroundModels(Prototypes&, std::uint64_t seed, bool stands, bool tall, bool pieces);
 // Callbacks refer to this registry and a single synchronous page request.
 class GroundWindow {
     graph::Providers providers;
+    bool tall=false;
     QJsonObject shoreline;
     patch::DrawBounds bounds{};
     static constexpr int variants=2;
@@ -24,6 +25,7 @@ public:
     GroundWindow(const GroundWindow&) = delete;
     void install(graph::Module&, const QJsonObject&);
     void models(const QJsonObject&, bool stands);
+    bool tallgrass() const { return tall; }
     bool stands() const { return heights.contains({"stand",0}); }
     struct Groups {
         std::vector<life::Entity> draws;
