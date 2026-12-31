@@ -26,6 +26,7 @@ public:
     void install(graph::Module&, const QJsonObject&);
     void models(const QJsonObject&, bool stands);
     bool tallgrass() const { return tall; }
+    bool tufts() const { return heights.contains({"tuft",1}); }
     bool stands() const { return heights.contains({"stand",0}); }
     struct Groups {
         std::vector<botanist::Entity> draws;

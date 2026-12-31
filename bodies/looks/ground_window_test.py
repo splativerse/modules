@@ -350,9 +350,17 @@ with TemporaryDirectory() as tmp:
                                  dict(remote, cells=[row[:-1]+[1.] for row in dry["cells"]]))
     assert any(fractions(layer)) and not any(fractions(ocean))
     assert {k:v for k,v in layer.items() if k != "coverV1"} == old_style
-    assert "coverV1" not in run(grouped, remote)[0]
+    assert "coverV1" not in run(manifest, remote)[0]
     high = dict(remote, surveyLevel=3, home=[4,54613//8,remote["home"][2]//8])
     del high["halo"]
+    for resource in (surface, native, grouped):
+        for request in (remote, high):
+            empty = dict(request, cells=[row[:-1]+[1.] for row in dry["cells"]])
+            control, estimate, submerged, repeat = run(resource, dict(request,coverV1=False),
+                                                        request, empty, request)
+            assert estimate == repeat and estimate["coverV1"]["name"] == "ground-tuft"
+            assert any(fractions(estimate)) and not any(fractions(submerged))
+            assert {k:v for k,v in estimate.items() if k!="coverV1"} == control
     far, again = run(tall, high, remote)
     assert any(fractions(far)) and layer == again
     shore = dict(mixed, placementAudit=True)
@@ -363,6 +371,9 @@ with TemporaryDirectory() as tmp:
     reserved_tall = community(b"\n"+json.dumps(reserved).encode(), version='community-v3')
     clear_layer, = run(reserved_tall, remote)
     assert 0 < sum(fractions(clear_layer)) < sum(fractions(layer))
+    short_layer, = run(surface, remote)
+    short_clear, = run(dict(surface, catalogue=surface["catalogue"]+[reserved]), remote)
+    assert 0 < sum(fractions(short_clear)) < sum(fractions(short_layer))
     protected = community(b"\n"+json.dumps(reserved).encode(), version='community-v2')
     clear, = run(protected, dict(dry, detail=[36,0,52,8]))
     assert not inside(clear, dry)

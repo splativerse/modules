@@ -441,15 +441,19 @@ within a normalized 128 m square. Use their shape and density to estimate
 cover. Resolve individual roots and their IDs from detailed pages only.
 
 Send `"coverV1":true` with `"woodyOnly":true` to request distant
-low cover as well. With the community-v3 stand profile the optional
+low cover as well. With a ground detail palette the optional
 `coverV1` reply names a small model by `name` and `variant`. Its
 `density` is a base64 string of 64 UNORM8 occupied fractions, x fastest
 in the same 8 × 8 plot order as the terrain samples. Empty plots, water
 and plots near reserved ground contribute zero. `heightM` represents
 the stand in metres. `areaRatio` gives effective one-sided optical area
 per occupied square metre, adjusted for overlapping blades. Multiply by
-the occupied fraction and plot area once. These estimates reuse the
-community decision, have no instance IDs and never add to the root count.
+the occupied fraction and plot area once. Tallgrass uses the stand
+model and its fitted area. Earlier community profiles use their existing
+ground fraction and a tuft model. Sward estimates tuft occupancy from
+the local growth fractions and the probability of establishment on the
+sampled soil. These estimates have no instance IDs and never add to the
+root count.
 An absent layer leaves the original canopy survey unchanged.
 
 With `scatter-solid-stream`, rocky plate worlds with a partial liquid

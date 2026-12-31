@@ -287,8 +287,7 @@ QJsonObject resolve(Habitat& h, const Shapes& shapes, const QJsonObject& request
     }
     const bool woodyOnly=request["woodyOnly"].toBool();
 #ifdef BODIES_HAS_PATCH
-    region.surveyCover=woodyOnly && region.community && h.ground.tallgrass() &&
-        h.ground.stands() && request["coverV1"].toBool();
+    region.surveyCover=woodyOnly && h.ground.tufts() && request["coverV1"].toBool();
 #endif
     std::optional<land::RegionTrace> trace;
     if (request.contains("explain")) trace=traceRequest(request);
@@ -412,11 +411,12 @@ QJsonObject resolve(Habitat& h, const Shapes& shapes, const QJsonObject& request
     if (region.surveyCover) {
         QByteArray density;
         for (double fraction : page.mat) density.append(encode(fraction));
-        // About 1.55 m² of one-sided leaf per m² at full cover, times
-        // the 0.77 silhouette fit for overlapping blades. Scale height
-        // with the same founder.
-        reply["coverV1"]=QJsonObject{{"name","ground-stand"},{"variant",1},
-            {"heightM",.8*h.ground.height("stand",1)},{"areaRatio",1.19},
+        // Keep the tall stand silhouette fit. Short cover already describes
+        // projected ground occupation. Use its own prototype and unit area.
+        const bool tall=region.community && h.ground.tallgrass() && h.ground.stands();
+        const QString kind=tall ? "stand" : "tuft";
+        reply["coverV1"]=QJsonObject{{"name","ground-"+kind},{"variant",1},
+            {"heightM",.8*h.ground.height(kind,1)},{"areaRatio",tall ? 1.19 : 1.},
             {"density",QString::fromLatin1(density.toBase64())}};
     }
     if (!groups.links.isEmpty()) reply["standGroups"]=groups.links;

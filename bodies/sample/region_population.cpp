@@ -356,18 +356,15 @@ RegionPopulation resolveRegion(graph::Graph& world, graph::Entry& host, const Re
         if (!plot.growth && !plot.community) continue;
         const auto& cell = *plot.owner;
         const auto id = field.pageKey(cell.face,cell.x/span,cell.z/span)+"/"+std::to_string(cell.z%span*span+cell.x%span);
+        // One estimate per occupied plot, including on strided parent
+        // surveys. Keep authored clearings out of unresolved footprints.
+        const double cx=(col+.5)*field.pitchM, cz=(row+.5)*field.pitchM;
+        const bool cover=region.surveyCover && woodyOnly && local &&
+            (region.reservations.empty() || !reserved(plot,cx,cz,.71*field.pitchM*(1<<region.surveyLevel)));
         if (plot.community) {
             const auto stand=region.community->expand(*plot.community,id,woodyOnly);
             const int index=row*span+col;
-            if (!woodyOnly) out.mat[index]=stand.ground;
-            else if (region.surveyCover && local) {
-                // An unresolved footprint must respect authored exclusions.
-                // Half its diagonal grows with the survey stride.
-                const double reach=.71*field.pitchM*(1<<region.surveyLevel);
-                if (region.reservations.empty() ||
-                    !reserved(plot,(col+.5)*field.pitchM,(row+.5)*field.pitchM,reach))
-                    out.mat[index]=stand.ground;
-            }
+            if (!woodyOnly || cover) out.mat[index]=stand.ground;
             auto* census=region.inspectCanopy ? &out.canopyCells[index].emplace() : nullptr;
             if (census) {
                 census->demand.cover=stand.canopy;
@@ -391,6 +388,10 @@ RegionPopulation resolveRegion(graph::Graph& world, graph::Entry& host, const Re
         }
         const auto& growth = *plot.growth;
         const auto population = forPlacement(growth,plot.tuftCover);
+        // The coarse request never enumerates small roots. Integrate
+        // their expected occupancy using the same establishment curve.
+        if (cover && plot.tuftCover>0)
+            out.mat[row*span+col]=std::min(1.,plot.tuftCover)*botanist::tuftDecision(field.fine(cx,cz),id).probability;
         // Life preserves ground competition in the placement order even
         // when the caller only wants the canopy.
         auto* demand = region.inspectCanopy && local ? &out.canopyCells[row*span+col].emplace().demand : nullptr;
