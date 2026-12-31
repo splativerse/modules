@@ -282,11 +282,15 @@ with TemporaryDirectory() as tmp:
             assert fitted_assets[obj].count("# ray-piece-v1") == old.count("# ray-piece-v1")
         else:
             assert fitted_assets[obj] == old
-    # Both sides must opt in. The offer changes only the mesh comments.
-    env["RAY_SHAPE_DETAIL"] = "1"
+    # A capable renderer gets the same hints by default as with explicit opt-in.
+    spectrum_caps = offer.replace("scatter-stream", "scatter-stream scatter-spectrum-v1")
+    env.pop("RAY_SHAPE_DETAIL", None)
     assert community_files(version='community-v3') == plain_assets
-    profiled = community_files(version='community-v3',
-        caps=offer.replace("scatter-stream", "scatter-stream scatter-spectrum-v1"))
+    profiled = community_files(version='community-v3', caps=spectrum_caps)
+    env["RAY_SHAPE_DETAIL"] = "1"
+    assert community_files(version='community-v3', caps=spectrum_caps) == profiled
+    env["RAY_SHAPE_DETAIL"] = "0"
+    assert community_files(version='community-v3', caps=spectrum_caps) == plain_assets
     env.pop("RAY_SHAPE_DETAIL")
     assert profiled["surface.json"] == plain_assets["surface.json"]
     profiles = set()

@@ -229,7 +229,7 @@ int main(int argc, char** argv) {
             features.solid = stream && module.supports("ray","planet",{"scatter-solid-stream"});
             features.detail = stream && module.supports("ray","planet",{"scatter-detail-v1"});
             features.spectrum = stream && module.supports("ray","planet",{"scatter-spectrum-v1"}) &&
-                qEnvironmentVariableIntValue("RAY_SHAPE_DETAIL")==1;
+                qEnvironmentVariable("RAY_SHAPE_DETAIL","1").toInt()==1;
             features.pieces = stream && module.supports("ray","planet",{"scatter-pieces-v1"});
             features.aggregate = features.pieces && module.supports("ray","planet",{"scatter-aggregate-v1"});
 #ifdef BODIES_HAS_PLACEMENT
