@@ -255,20 +255,35 @@ impl Window {
             return Err(Invalid("contact diameter"));
         }
         resolve(&mut rows, &mut work);
+        if self.layers.is_some() {
+            use botanist::understory::ShortGrass;
+            use plantae::grass::GrassEnvelope;
+            if rows.iter().any(|r| r.kind == "tuft" || r.kind == "short") {
+                generators.insert(GrassEnvelope::NAME, GrassEnvelope::REVISION);
+            }
+            if rows.iter().any(|r| r.kind == "short") {
+                generators.insert(ShortGrass::NAME, ShortGrass::REVISION);
+            }
+        }
         if let Some([face, left, top, right, bottom]) = self.draw {
             let mut placements = Vec::new();
+            // Neighbours participate in contacts but only local owners count
+            // towards the window. Keep totals, never the full rejected set.
+            let mut decisions = BTreeMap::<_, BTreeMap<_, usize>>::new();
             for r in &rows {
                 let [f, x, z] = r.owner;
-                if r.reason == "admitted"
-                    && f == face
-                    && (left..right).contains(&x)
-                    && (top..bottom).contains(&z)
-                {
+                if f != face || !(left..right).contains(&x) || !(top..bottom).contains(&z) {
+                    continue;
+                }
+                let counts = decisions.entry(r.kind).or_default();
+                *counts.entry(r.reason).or_default() += 1;
+                if r.reason == "admitted" {
                     placements.push(json!({"id":r.id,"owner":r.owner,"uv":r.uv,
                                           "kind":r.kind,"height_m":r.height}));
                 }
             }
             return Ok(json!({"value":placements.len(),"placements":placements,
+                            "decisions":decisions,"clearedPlots":work.cleared_plots,"generators":generators,
                             "plots":self.plots.len(),"examined":rows.len()}));
         }
         let mut decisions = Vec::new();
@@ -295,14 +310,6 @@ impl Window {
             decisions.push(decision);
         }
         if let Some(l) = &self.layers {
-            use botanist::understory::ShortGrass;
-            use plantae::grass::GrassEnvelope;
-            if rows.iter().any(|r| r.kind == "tuft" || r.kind == "short") {
-                generators.insert(GrassEnvelope::NAME, GrassEnvelope::REVISION);
-            }
-            if rows.iter().any(|r| r.kind == "short") {
-                generators.insert(ShortGrass::NAME, ShortGrass::REVISION);
-            }
             return Ok(
                 json!({"value":count,"decisions":decisions,"plots":self.plots.len(),"examined":rows.len(),
                 "generators":generators,"infill":l.infill,"exclusions":l.exclusions,"cleared":work.clear,

@@ -261,6 +261,30 @@ with TemporaryDirectory() as tmp:
     for k in members:
         del originals[k]
     assert originals == {k:(s,v) for k,s,v in records(batched) if k not in links}
+    brush = community(version='sward-brush')
+    assert brush["standRevision"] == 3
+    left, right, far = run(brush, dict(dry, placementAudit=True, detail=[32,0,48,16]),
+                           dict(dry, placementAudit=True, detail=[36,0,52,16]), survey)
+    assert far == distant
+    def stands(page):
+        return {k:v for k,_,v in records(page) if v[0]=="ground-stand"}
+    assert stands(left) == stands(right) and left["standGroups"] == right["standGroups"] == links
+    covered = {(int(x//4), int(z//4)) for _,_,x,z,_,_ in stands(left).values()}
+    for page in (left, right):
+        assert page["facts"]["population"] == control["facts"]["population"]
+        detail = page["detail"]
+        by_form = detail["forms"]
+        assert {"botanist.trials","lithos.trials","plantae.meadow"} <= detail["generators"].keys()
+        assert detail["clearedPlots"] == 0
+        assert sum(f["representedByStand"] for f in by_form.values()) == detail["representedByStand"] > 0
+        assert sum(f["supplied"] for f in by_form.values()) == detail["supplied"]
+        assert sum(sum(f["decisions"].values()) for f in by_form.values()) <= detail["examined"]
+        for f in by_form.values():
+            assert f["decisions"].get("admitted",0) == sum(f[k] for k in
+                ("supplied","representedByStand","tapered","budgetOmitted"))
+        for _,_,(name,_,x,z,_,_) in records(page):
+            if name in ("ground-tuft", "ground-flower"):
+                assert (int(x//4), int(z//4)) not in covered
     grouped = community(version='community-v2')
     assert grouped["standRevision"] == 1 and len(grouped["detailModels"]) == 10
     stand_page, detailed, coarse = run(grouped, dict(dry, placementAudit=True),
@@ -423,6 +447,7 @@ with TemporaryDirectory() as tmp:
     assert mask["catalogue"][-1] == reserved
     empty, opposite, coarse = run(mask, lower, upper, plain)
     assert not placements(empty) and not placements(opposite)
+    assert empty["detail"]["clearedPlots"] > 0 and not empty["detail"]["forms"]
     assert {"plant", "detail", "mineral"} <= inside(one, lower) | inside(two, upper)
     assert not inside(empty, lower) and not inside(opposite, upper) and not inside(coarse, plain)
     assert not inside(run(with_disk(forms), plain)[0], plain)

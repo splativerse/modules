@@ -4,6 +4,7 @@
 #include <sample.h>
 #include <QJsonObject>
 
+#include <bitset>
 #include <map>
 
 namespace looks {
@@ -13,7 +14,7 @@ QJsonObject addGroundModels(Prototypes&, std::uint64_t seed, int standRevision, 
 // Callbacks refer to this registry and a single synchronous page request.
 class GroundWindow {
     graph::Providers providers;
-    bool tall=false;
+    bool tall=false, brush=false;
     QJsonObject shoreline;
     patch::DrawBounds bounds{};
     static constexpr int variants=2;
@@ -26,12 +27,15 @@ public:
     GroundWindow() = default;
     GroundWindow(const GroundWindow&) = delete;
     void install(graph::Module&, const QJsonObject&);
-    void models(const QJsonObject&, bool stands);
+    void models(const QJsonObject&, int revision);
     bool tallgrass() const { return tall; }
     bool tufts() const { return heights.contains({"tuft",1}); }
     bool stands() const { return heights.contains({"stand",0}); }
     double coverHeight(const QString& kind) const { return .8*height(kind,1); }
     struct Groups {
+        static constexpr int pitch=4, side=128/pitch;
+        static int bin(double x,double z) { return int(z/pitch)*side+int(x/pitch); }
+        std::bitset<side*side> brush;
         std::vector<botanist::Entity> draws;
         std::map<std::string,int> variants;
         QJsonObject links;
@@ -39,7 +43,7 @@ public:
     Groups group(const land::Region&,const land::RegionPopulation&,bool audit) const;
     std::optional<land::Community> community(const botanist::Pool&) const;
     double height(const QString& kind,int variant) const { return heights.at({kind,variant}); }
-    QJsonObject append(const QJsonObject&, const QJsonArray&, RegionRecords&, int& limited, bool audit) const;
+    QJsonObject append(const QJsonObject&, const QJsonArray&, const Groups&, RegionRecords&, int& limited, bool audit) const;
     QJsonObject draw(graph::Graph&, graph::Entry&, const land::Region&, double, const QJsonArray&);
     QJsonObject inspect(graph::Graph&, graph::Entry&, const land::Region&, double, const QJsonObject&);
 };

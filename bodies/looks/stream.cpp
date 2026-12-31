@@ -157,12 +157,12 @@ struct Habitat {
         if (input.contains("groundProfile")) ground.install(module,input["groundProfile"].toObject());
         if (input.contains("standRevision")) {
             const int revision=input["standRevision"].toInt();
-            const bool shoots=revision==1 && !input.contains("canopyPalette") &&
+            const bool shoots=(revision==1 || revision==3) && !input.contains("canopyPalette") &&
                 input["groundProfile"].toObject()["modules"].toArray().contains("bodies.sward");
             if (!shoots && ((revision!=1 && !(revision==2 && ground.tallgrass())) || input["canopyPalette"]!=1))
                 throw std::invalid_argument("Unknown stand revision or missing placement palette");
         }
-        if (input.contains("detailModels")) ground.models(input["detailModels"].toObject(),input.contains("standRevision"));
+        if (input.contains("detailModels")) ground.models(input["detailModels"].toObject(),input.value("standRevision").toInt());
 #endif
         QByteArray lines;
         bool companions=false;
@@ -369,7 +369,7 @@ QJsonObject resolve(Habitat& h, const Shapes& shapes, const QJsonObject& request
         if (!groups.variants.empty()) draws=&groups.draws;
     }
     if (!detail.isEmpty()) {
-        detail=h.ground.append(detail,request["detail"].toArray(),records,limited,request["placementAudit"].toBool());
+        detail=h.ground.append(detail,request["detail"].toArray(),groups,records,limited,request["placementAudit"].toBool());
         QJsonArray registered;
         for (const auto& [id,forms] : h.module.capabilities)
             if (forms.contains("compute")) registered.append(QString::fromStdString(id));
@@ -642,10 +642,11 @@ void attachStream(const QJsonArray& catalogue,const QJsonObject& body,double sec
     }
 #ifdef BODIES_HAS_PATCH
     if (input.contains("groundProfile")) {
-        const bool shoots=qgetenv("SPLATIVERSE_SURFACE_PROFILE")=="sward-stands";
+        const bool brush=qgetenv("SPLATIVERSE_SURFACE_PROFILE")=="sward-brush";
+        const bool shoots=brush || qgetenv("SPLATIVERSE_SURFACE_PROFILE")=="sward-stands";
         if (shoots) {
             if (resources.declarations.size()+GroundWindow::standPaletteSize<=GroundWindow::prototypeLimit)
-                input["standRevision"]=1;
+                input["standRevision"]=brush ? 3 : 1;
             else report["standFallback"]="sward";
         }
         input["detailModels"]=addGroundModels(resources,h.host->seed,input.value("standRevision").toInt(),

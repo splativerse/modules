@@ -292,6 +292,22 @@ A stand may have several parents. With `scatter-pieces-v1`, Plantae also
 identifies blade bundles and seed heads so Ray can fit splats to each
 piece while keeping the close mesh intact.
 
+The opt-in `SPLATIVERSE_SURFACE_PROFILE=sward-brush` uses stand revision 3.
+Two shared Plantae prototypes carry taller grass, seed heads and a small
+Botanist sample of blooms. Where a stand exists, the worker suppresses
+separate close tuft and flower draws in its bin. The blooms approximate
+cover and have no individual placement IDs. Uncovered bins still use the
+moving window, as do short grass and stone. Return to `sward-stands` for
+the original grouped shoots or `sward` for the default.
+
+Inspect `detail.forms` on a streamed page to reconcile the counts. Each
+form has a `decisions` histogram over the clipped owner window. Its admitted
+count equals `representedByStand + tapered + budgetOmitted + supplied`.
+The older top-level `detail.tapered` includes roots represented by a stand.
+`clearedPlots` counts whole plots skipped before trials. The wider
+`examined` and `generators` include neighbours needed for collision tests.
+Ray applies its own terrain and budget tests after the worker sends draws.
+
 Set `SPLATIVERSE_SURFACE_PROFILE=community-v2` in the same launch command
 to keep the community census and change the presentation. The worker
 serializes `standRevision=1` and adds two shared Plantae models. Set

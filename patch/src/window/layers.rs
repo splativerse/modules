@@ -33,6 +33,7 @@ pub(super) struct Evidence {
 pub(super) struct Work {
     pub pairs: usize,
     pub skipped: usize,
+    pub cleared_plots: usize,
     pub clear: Vec<Value>,
     pub occupied: f64,
 }
@@ -64,6 +65,13 @@ impl Layers {
                 .map_or(0, |[_, density]| botanist::trial_count(density));
             let n = stones + roots * (1 + usize::from(self.infill));
             work.skipped += n;
+            if let Some([face, left, top, right, bottom]) = window.draw {
+                let [f, x, z] = plot.owner;
+                if f == face && (left..right).contains(&x) && (top..bottom).contains(&z) {
+                    work.cleared_plots += 1;
+                }
+                return Ok(());
+            }
             work.clear
                 .push(json!({"owner":plot.owner,"scene":d.id,"skipped":n}));
             return Ok(());

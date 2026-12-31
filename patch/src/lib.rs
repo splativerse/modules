@@ -14,6 +14,8 @@ enum Request {
     Palette,
     StandPalette {
         #[serde(default)]
+        brush: bool,
+        #[serde(default)]
         pieces: bool,
     },
     TallPalette {
@@ -78,8 +80,8 @@ fn evaluate(seed: u64, request: Request) -> Value {
             json!({"value": u8::from(gains.is_some()), "bands": gains})
         }
         Request::Palette => palette::palette(seed, palette::Palette::Individuals),
-        Request::StandPalette { pieces } => {
-            palette::palette(seed, palette::Palette::Stands { pieces })
+        Request::StandPalette { pieces, brush } => {
+            palette::palette(seed, palette::Palette::Stands { pieces, brush })
         }
         Request::TallPalette { pieces, fitted } => {
             palette::palette(seed, palette::Palette::Tall { pieces, fitted })

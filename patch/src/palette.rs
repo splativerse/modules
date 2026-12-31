@@ -7,8 +7,34 @@ use std::fmt::Write;
 
 pub(super) enum Palette {
     Individuals,
-    Stands { pieces: bool },
+    Stands { pieces: bool, brush: bool },
     Tall { pieces: bool, fitted: bool },
+}
+
+fn brush(key: u64, dense: bool) -> plantae::mesh::GroupedMesh {
+    // Sample the two shared regional silhouettes once.
+    // The stand represents groups of roots as visual detail.
+    let (_, grass) = seed_grass(key, 0.85, 1., TallMeadow::FORM).unwrap();
+    let founder = TallMeadow::generate(key, Site { moisture: 0.85 }).unwrap();
+    let blooms = botanist::place(
+        key,
+        0.85,
+        1.,
+        founder.tuft_radius_m,
+        founder.flower_radius_m,
+        &[],
+    )
+    .into_iter()
+    .filter(|r| r.admitted && r.flower)
+    .take(if dense { 10 } else { 4 })
+    .map(|r| {
+        (
+            [r.x - 0.5, r.y - 0.5],
+            TallMeadow::generate(r.id, Site { moisture: 0.85 }).unwrap(),
+        )
+    })
+    .collect::<Vec<_>>();
+    plantae::mesh::brush_stand(key, &grass, dense, &blooms)
 }
 
 pub(super) fn palette(seed: u64, style: Palette) -> Value {
@@ -22,7 +48,7 @@ pub(super) fn palette(seed: u64, style: Palette) -> Value {
     );
     let plant = |kind: &str, variant, ((mut obj, mtl), ranges): plantae::mesh::GroupedMesh| {
         if matches!(style, Palette::Tall { pieces: true, .. })
-            || (kind == "stand" && matches!(style, Palette::Stands { pieces: true }))
+            || (kind == "stand" && matches!(style, Palette::Stands { pieces: true, .. }))
         {
             if fitted && kind == "stand" && variant == 1 {
                 writeln!(obj, "# ray-aggregate-v1").unwrap();
@@ -47,7 +73,9 @@ pub(super) fn palette(seed: u64, style: Palette) -> Value {
                 models.push(plant(
                     "stand",
                     variant,
-                    if variant == 1 && fitted {
+                    if matches!(style, Palette::Stands { brush: true, .. }) {
+                        brush(key, variant == 1)
+                    } else if variant == 1 && fitted {
                         plantae::mesh::fitted_stand(key, &organs)
                     } else {
                         plantae::mesh::stand_pieces(key, &organs, variant == 1)
@@ -138,6 +166,18 @@ pub(super) fn spectrum(obj: &str) -> Option<[u8; 2]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn brush_keeps_heads_and_blooms_in_the_shared_pieces() {
+        for dense in [true, false] {
+            let mesh = brush(42, dense);
+            assert!(mesh == brush(42, dense));
+            let ((obj, _), pieces) = mesh;
+            assert!(obj.contains("usemtl straw") && obj.contains("usemtl ivory"));
+            let faces = obj.lines().filter(|line| line.starts_with("f ")).count();
+            assert_eq!(faces, pieces.iter().map(|p| p.1).sum::<usize>());
+        }
+    }
+
     #[test]
     fn aggregate_requires_optical_pieces() {
         let plain = |fitted| {
