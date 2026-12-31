@@ -8,6 +8,7 @@
 #include <QScopedValueRollback>
 #include <cmath>
 #include <numbers>
+#include <map>
 
 namespace looks {
 namespace {
@@ -118,9 +119,9 @@ std::optional<land::Community> GroundWindow::community(const botanist::Pool& poo
     if (!provider) return {};
     // Pool entries are visual references only. A palette change cannot
     // seed, move or remove a single root.
-    std::vector<botanist::Lineage> trees;
+    std::map<QString,std::vector<botanist::Lineage>> trees;
     for (const auto& l : pool.lineages)
-        if (l.stratum==botanist::Stratum::Canopy) trees.push_back(l);
+        if (l.stratum==botanist::Stratum::Canopy) trees[botanist::nameOf(l.form)].push_back(l);
     if (trees.empty()) throw std::invalid_argument("Incomplete community palette");
     return land::Community{*provider,pool.id,
         [](const botanist::Entity& e){ return e.stratum==botanist::Stratum::Canopy ? .025*e.heightM : .04; },
@@ -133,7 +134,13 @@ std::optional<land::Community> GroundWindow::community(const botanist::Pool& poo
             for (const auto& item : reply["roots"].toArray()) {
                 const auto row=item.toArray();
                 const auto key="stand-1-"+row[0].toString().toStdString();
-                const auto* tree=row[1].toBool() ? &trees[graph::keyed(1,key)%trees.size()] : nullptr;
+                const botanist::Lineage* tree=nullptr;
+                if (row[1].toBool()) {
+                    const auto found=trees.find(row.at(6).toString());
+                    if (found==trees.end()) throw std::invalid_argument("Missing Botanist crown form in palette");
+                    const auto& variants=found->second;
+                    tree=&variants[graph::keyed(1,key)%variants.size()];
+                }
                 stand.roots.push_back({key,tree ? tree->id : "plantae.perennial",{},
                     tree ? tree->form : botanist::Form::Tuft,tree ? botanist::Stratum::Canopy : botanist::Stratum::Ground,
                     (row[2].toDouble()-.5)*land::cube::plotsPerCell,

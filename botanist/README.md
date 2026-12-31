@@ -97,6 +97,29 @@ provider converts woody cover into root counts. A narrow visual crown
 cannot increase recruitment. A sterile body, a frozen season or zero
 support admits no plants. Missing active-site inputs remain unknown.
 
+Revision 2 uses the liquid-season mean at ground elevation from
+`bodies.land-temperature`. Read `inputs.temperature_k` and `cover.crown_mix`
+in the community result. The weights apply only after a woody root survives.
+They are illustrative and smooth between these points.
+
+| Mean | Narrow conifer form | Rounded | Spreading |
+| --- | ---: | ---: | ---: |
+| 278 K or cooler | 84% | 12% | 4% |
+| 289.5 K | 24% | 52% | 24% |
+| 301 K or warmer | 4% | 12% | 84% |
+
+A separate draw keyed by root ID selects the habit. Each habit has two
+lineages and three shared variants per lineage. The same draw applies to
+full and canopy-only pages. Temperature changes the mix without changing
+root budgets. The shapes stand in for growth habits, with no species
+classification implied.
+
+The older population profiles use `botanist.pool` revision 2. Its two
+coolest lineages carry the spire habit and its warmest two carry spreading
+crowns. The established suitability calculation weighs each lineage against
+the site. IDs and thermal optima are stable, but the reassigned forms can
+change trunk spacing. An authored pool keeps its declared forms.
+
 The worker samples a nominal 16 m cell. Twelve woody and 128 clump slots
 have stable IDs and jittered positions. Grass yields to nearby woody bases.
 The canopy-only sample uses the same first twelve draws. The detailed

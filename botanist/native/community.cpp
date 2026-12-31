@@ -109,7 +109,7 @@ void registerCommunity(graph::Providers& providers, graph::Kinds kinds, PoolAt p
             Observation result(pool->id);
             result.value.whole = std::move(pool);
             return result;
-        }, true,true,"1","Candidate lineage pool for this world or habitat"});
+        }, true,true,"2","Candidate lineage pool for this world or habitat"});
     providers.add({"life.cover", "1", kinds,
         [resolve=std::move(siteAt)](graph::Sample& request, graph::Entry& target) -> Observation {
             if (request.point.frame != target.id)

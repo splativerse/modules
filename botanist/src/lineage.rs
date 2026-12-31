@@ -61,9 +61,14 @@ impl Lineages {
     pub fn traits(key: u64, index: usize) -> Traits {
         let k = mixed(key ^ index as u64);
         let draw = |name: &str| unit(keyed(k, name.as_bytes()));
-        let canopy = index >= 6;
+        let canopy = (6..Self::COUNT).contains(&index);
         let form = if canopy {
-            [Form::Pole, Form::Compact, Form::Branching][index % 3]
+            // Correlate shape with the existing thermal niches. Rank the
+            // six canopy lineages so every pool retains two of each habit.
+            let niche = |i: usize| (keyed(mixed(key ^ i as u64), b"season"), i);
+            let here = niche(index);
+            let rank = (6..Self::COUNT).filter(|&i| niche(i) < here).count();
+            [Form::Pole, Form::Compact, Form::Branching][rank / 2]
         } else {
             Form::Tuft
         };
@@ -86,12 +91,12 @@ impl Lineages {
 
 impl Provider for Lineages {
     const NAME: &'static str = "botanist.pool";
-    const REVISION: u32 = 1;
+    const REVISION: u32 = 2;
     type Input = World;
     type Output = Pool;
     fn generate(owner: u64, world: World) -> Result<Pool, Invalid> {
         let key = Self::key(owner, world.world_id.as_bytes(), world.revision.as_bytes())?;
-        let id = format!("life-{}-{key}", Self::REVISION);
+        let id = format!("life-1-{key}");
         let lineages = (0..Self::COUNT)
             .map(|i| Lineage {
                 id: format!("{id}-{i}"),
@@ -117,6 +122,15 @@ mod tests {
         .unwrap();
         assert_eq!(pool.id, "life-1-14862763889736697544");
         assert_eq!(pool.lineages.len(), 12);
+        let mut crowns = pool.lineages[6..]
+            .iter()
+            .map(|l| l.traits)
+            .collect::<Vec<_>>();
+        crowns.sort_by(|a, b| a.temperature_k.total_cmp(&b.temperature_k));
+        assert_eq!(
+            crowns.iter().map(|c| c.form as u32).collect::<Vec<_>>(),
+            [1, 1, 2, 2, 3, 3]
+        );
         assert!((pool.lineages[0].traits.potential_height_m - 0.05579740148500473).abs() < 1e-15);
     }
 }

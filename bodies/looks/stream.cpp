@@ -49,6 +49,7 @@ Prototypes shapesFor(const botanist::Pool& pool,QJsonObject& input,bool pieces) 
         }
     input["pool"]=QString::fromStdString(pool.id);
     input["morphologyRevision"]=revision;
+    input["lineageRevision"]=2;
     input["plantaeRevision"]=plantae::fieldRevision;
     input["placementRevision"]=habitat
         ? botanist::habitatPlacementRevision : botanist::placementRevision;
@@ -65,6 +66,8 @@ struct Shapes {
         : legacy(!input.contains("palette") && !input.contains("morphologyRevision")),
           placementRevision(input.contains("placementRevision") ? input["placementRevision"].toInt() : 2),
           morphologyRevision(legacy ? plantae::morphologyRevision : input["morphologyRevision"].toInt()) {
+        if (input.contains("lineageRevision") && input["lineageRevision"]!=2)
+            throw std::runtime_error("Unrecognized lineage revision");
         if (input.contains("plantaeRevision") && input["plantaeRevision"]!=plantae::fieldRevision)
             throw std::runtime_error("Unrecognized Plantae revision");
         if (placementRevision!=2 && placementRevision!=botanist::placementRevision &&
@@ -468,6 +471,7 @@ void publish(const QJsonObject& input,const Resources& resources,const QString& 
     else {
         summary["pool"]=input["pool"];
         summary["morphologyRevision"]=input["morphologyRevision"];
+        summary["lineageRevision"]=input["lineageRevision"];
         summary["plantaeRevision"]=input["plantaeRevision"];
         summary["placementRevision"]=input["placementRevision"];
         summary["rootContactRevision"]=input["rootContactRevision"];

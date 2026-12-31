@@ -175,7 +175,7 @@ int main() try {
     auto source = [&](auto&,auto&) {++pools; return std::make_shared<Pool>(pool);};
     auto conditions = [&](graph::Sample& r,auto&) {++samples; CHECK(r.point.radius == 4); return habitat;};
     registerCommunity(registry,1,source,conditions);
-    CHECK(registry.find("life.pool")->revision == "1");
+    CHECK(registry.find("life.pool")->revision == "2");
     for (auto name : {"life.cover","life.ground-dominant","life.canopy-dominant"})
         CHECK(registry.find(name)->revision == "2");
     graph::Sample request(graph,registry,point);

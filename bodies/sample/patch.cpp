@@ -59,6 +59,7 @@ Observation evaluate(Sample& s, Entry& host, const std::string& op, bool useSton
         const bool active=liquid>0 && state.text=="established";
         request["established"]=state.text=="established";
         request["liquid"]=liquid;
+        if (active) request["temperature_k"]=read("bodies.land-temperature").number;
         request["rooting"]=read("bodies.soil-rooting").number;
         request["light"]=active ? read("bodies.land-light").number : 0.;
         request["moisture"]=active ? read(moisture).number : 0.;
@@ -193,12 +194,12 @@ void Selection::install(graph::Module& module, graph::Providers& providers, QJso
             } catch (const frames::Unavailable& why) {
                 return Observation::absent(why.status,why.what());
             }
-        },true,true,"1",method});
+        },true,true,op=="community" ? "2" : "1",method});
     };
     if (community && (names.contains("botanist") || names.contains("sward") || names.contains("ground-window")))
         throw std::invalid_argument("Select one ground community");
     add("community","botanist.community","1","Grass and woody occupancy before regional or local sampling",
-        {{"bodies.land-liquid","1"},{"bodies.land-light","W/m2"},{"bodies.soil-rooting","1"},{moisture,"1"}});
+        {{"bodies.land-liquid","1"},{"bodies.land-temperature","K"},{"bodies.land-light","W/m2"},{"bodies.soil-rooting","1"},{moisture,"1"}});
     add("lithos",stones,"1","Admitted granite reference fragments from surveyed dry area",{{mineral,"m2"},{wet,""}});
     if (community)
         add("plantae",growth,"m","Potential flowering height from the resolved community",{{"botanist.community","1"}});

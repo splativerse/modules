@@ -209,7 +209,7 @@ with TemporaryDirectory() as tmp:
         return json.loads(community_files(extra, version)["surface.json"])
 
     native = community()
-    assert native["plantaeRevision"] == 1
+    assert native["plantaeRevision"] == 1 and native["lineageRevision"] == 2
     path.write_text(json.dumps(dict(native, plantaeRevision=999)))
     unknown = subprocess.run([looks, "--surface-worker", path], input=json.dumps(plain)+"\n",
                              capture_output=True, text=True, timeout=30)
@@ -224,6 +224,12 @@ with TemporaryDirectory() as tmp:
     disk, full, trees, restored = run(native, south, lower, dict(plain, woodyOnly=True, facts=False), lower)
     assert result["ground.layers"]["patch"]["decisions"] == disk["groundWindow"]["patch"]["decisions"]
     assert full == restored and full["facts"]["population"]["provider"] == "botanist.population"
+    for survey in disk["groundWindow"]["patch"]["surveys"]:
+        stand = survey["inputs"]["community"]
+        assert "bodies.land-temperature" in stand["reads"]
+        assert stand["inputs"]["temperature_k"] > 0
+        mix = stand["cover"]["crown_mix"]
+        assert set(mix) == {"pole", "compact", "branching"} and math.isclose(sum(mix.values()), 1)
     canopy = {k:v for k,_,v in records(trees)}
     assert canopy and canopy == {k:v for k,_,v in records(full) if k.startswith("stand-") and v[0]!="ground-tuft"}
     # Reducing penetrable soil leaves part of a closed canopy open to grass.

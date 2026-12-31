@@ -112,6 +112,9 @@ fn evaluate(seed: u64, request: Request) -> Value {
                 };
                 plantae::grow_grass(seed, cover.vigour, form).height_m
             };
+            if cover.canopy > 0. && cover.crown_mix.is_none() {
+                return Value::Null;
+            }
             let rows: Vec<_> = botanist::community::roots(seed, &cover, woody_only)
                 .map(|(id, woody, x, z, turn)| {
                     let variation = 0.8 + 0.4 * (id >> 11) as f64 / 9007199254740992.;
@@ -122,7 +125,12 @@ fn evaluate(seed: u64, request: Request) -> Value {
                     } else {
                         height * variation
                     };
-                    json!([id.to_string(), woody, x, z, turn, h])
+                    let form = if woody {
+                        cover.crown_mix.map(|mix| mix.form(id))
+                    } else {
+                        None
+                    };
+                    json!([id.to_string(), woody, x, z, turn, h, form])
                 })
                 .collect();
             json!({"value":rows.len(),"roots":rows})

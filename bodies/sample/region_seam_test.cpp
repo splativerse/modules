@@ -5,6 +5,7 @@
 #include <cmath>
 #include <iostream>
 #include <numbers>
+#include <optional>
 #include <set>
 #include <stdexcept>
 #include <unordered_map>
@@ -56,7 +57,7 @@ land::Region survey(Home home, const std::set<Home>& dry) {
     return out;
 }
 
-void seam(graph::Graph& world, graph::Entry& host, Home a, Home b, bool rotated, bool legacyOverlap=false) {
+void seam(graph::Graph& world, graph::Entry& host, Home a, Home b, bool rotated, std::optional<size_t> expectedContacts={}) {
     const auto first = survey(a,{a,b}), next = survey(b,{a,b});
     const auto run = [&](const land::Region& r, double seconds=0.) {
         return land::resolveRegion(world,host,r,"17305","1",seconds);
@@ -108,7 +109,7 @@ void seam(graph::Graph& world, graph::Entry& host, Home a, Home b, bool rotated,
             CHECK(std::hypot(x[0]-y[0],x[1]-y[1])>=gap);
         }
     }
-    if (legacyOverlap) {
+    if (expectedContacts) {
         auto oldA = first, oldB = next;
         oldA.rootContact = oldB.rootContact = false;
         const auto previousA = run(oldA), previousB = run(oldB);
@@ -122,8 +123,7 @@ void seam(graph::Graph& world, graph::Entry& host, Home a, Home b, bool rotated,
                 ++contacts;
             }
         }
-        // The new spacing leaves one side of the same-face pair open.
-        CHECK(contacts == (revision==botanist::habitatPlacementRevision && !rotated ? 0u : 1u));
+        CHECK(contacts == *expectedContacts);
     }
     auto verify = [&](const land::RegionPopulation& tile, const land::RegionPopulation& peer) {
         size_t borrowed = 0;
@@ -202,8 +202,11 @@ int main(int argc, char**) try {
     auto& host = *world.find("p2");
     seam(world,host,{4,54613,32768},{4,54614,32768},false);
     seam(world,host,{0,32768,0},{2,65535,32767},true);
-    seam(world,host,{0,32807,0},{0,32808,0},false,true);
-    seam(world,host,{0,32830,0},{2,65535,32705},true,true);
+    // Thermal lineage assignment leaves the historic pair open. Retain
+    // that control and exercise an actual overlap in both orientations.
+    seam(world,host,{0,32807,0},{0,32808,0},false,0);
+    seam(world,host,{0,32684,0},{0,32685,0},false,1);
+    seam(world,host,{0,32830,0},{2,65535,32705},true,1);
     vertices(17305,"p2");
     vertices(5158,"p3");
     return 0;

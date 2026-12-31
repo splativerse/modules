@@ -1,5 +1,6 @@
 //! Illustrative competition for a seasonally wet, rooted plant community.
 //! All fractions describe a fixed survey cell before drawing or thinning.
+use crate::lineage::Form;
 use crate::sward::{Site, Sward};
 use splat_provider::{fraction, Invalid, Provider};
 
@@ -14,6 +15,8 @@ pub struct Conditions {
     pub liquid: f64,
     pub light: f64,
     pub established: bool,
+    /// Liquid-season mean at the ground. Sterile and frozen sites may omit it.
+    pub temperature_k: Option<f64>,
 }
 
 #[derive(serde::Serialize, serde::Deserialize, Debug, PartialEq)]
@@ -22,11 +25,46 @@ pub struct Cover {
     pub vigour: f64,
     pub canopy: f64,
     pub crown_slots: u64,
+    pub crown_mix: Option<CrownMix>,
+}
+
+/// Illustrative crown probabilities conditional on a surviving tree.
+/// The intermediate form peaks in the overlap. Retain rare exceptions
+/// at either extreme and use a separate draw from density and pose.
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq)]
+pub struct CrownMix {
+    pub pole: f64,
+    pub compact: f64,
+    pub branching: f64,
+}
+
+impl CrownMix {
+    fn at(temperature_k: f64) -> Self {
+        let t = ((temperature_k - 278.) / 23.).clamp(0., 1.);
+        let warm = t * t * (3. - 2. * t);
+        let cool = 1. - warm;
+        Self {
+            pole: 0.04 + 0.8 * cool * cool,
+            compact: 0.12 + 1.6 * warm * cool,
+            branching: 0.04 + 0.8 * warm * warm,
+        }
+    }
+
+    pub fn form(self, root: u64) -> Form {
+        let u = crate::draw(root, 5);
+        if u < self.pole {
+            Form::Pole
+        } else if u < self.pole + self.compact {
+            Form::Compact
+        } else {
+            Form::Branching
+        }
+    }
 }
 
 impl Provider for Community {
     const NAME: &'static str = "botanist.community";
-    const REVISION: u32 = 1;
+    const REVISION: u32 = 2;
     type Input = Conditions;
     type Output = Cover;
 
@@ -55,10 +93,16 @@ impl Provider for Community {
             },
         )?;
         let canopy = woody * (1. - grass.density * (1. - woody));
+        let crown_mix = match p.temperature_k {
+            Some(k) if k.is_finite() && k > 0. => Some(CrownMix::at(k)),
+            None if canopy == 0. => None,
+            _ => return Err(Invalid("temperature_k")),
+        };
         Ok(Cover {
             density: grass.density * (1. - canopy),
             vigour: grass.vigour,
             canopy,
+            crown_mix,
             crown_slots: CROWN_SLOTS,
         })
     }
@@ -73,6 +117,7 @@ mod tests {
             density: 0.55,
             vigour: 0.7,
             canopy: 0.4,
+            crown_mix: Some(CrownMix::at(290.)),
             crown_slots: CROWN_SLOTS,
         };
         let full: Vec<_> = roots(42, &cover, false).collect();
@@ -92,6 +137,47 @@ mod tests {
         }
     }
     #[test]
+    fn season_selects_the_canopy_without_moving_roots() {
+        let site = Conditions {
+            moisture: 0.6,
+            rooting: 0.9,
+            liquid: 1.,
+            light: 180.,
+            established: true,
+            temperature_k: None,
+        };
+        assert!(Community::generate(42, site).is_err());
+        assert!(Community::generate(42, Conditions { liquid: 0., ..site })
+            .unwrap()
+            .crown_mix
+            .is_none());
+        let covers = [278., 289.5, 301.].map(|k| {
+            Community::generate(
+                42,
+                Conditions {
+                    temperature_k: Some(k),
+                    ..site
+                },
+            )
+            .unwrap()
+        });
+        for (i, c) in covers.iter().enumerate() {
+            let mix = c.crown_mix.unwrap();
+            assert!((mix.pole + mix.compact + mix.branching - 1.).abs() < 1e-12);
+            let mut counts = [0; 3];
+            for seed in 0..64 {
+                let seed = crate::mix(seed);
+                let trees = roots(seed, c, true).collect::<Vec<_>>();
+                assert_eq!(trees, roots(seed, &covers[0], true).collect::<Vec<_>>());
+                for (id, _, _, _, _) in trees {
+                    counts[mix.form(id) as usize - 1] += 1;
+                }
+            }
+            assert!(counts.iter().all(|&n| n > 0));
+            assert!(counts[i] * 100 > counts.iter().sum::<usize>() * if i == 1 { 42 } else { 75 });
+        }
+    }
+    #[test]
     fn open_ground_shade_and_limits() {
         let site = Conditions {
             moisture: 0.065,
@@ -99,6 +185,7 @@ mod tests {
             liquid: 1.,
             light: 200.,
             established: true,
+            temperature_k: Some(290.),
         };
         let resolve = |s| Community::generate(42, s).unwrap();
         let grass = resolve(site);
