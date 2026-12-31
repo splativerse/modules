@@ -3,6 +3,7 @@
 //! patches require additional observations.
 
 use serde::Serialize;
+pub mod lineage;
 pub mod prairie;
 pub mod stand;
 

@@ -1,44 +1,20 @@
-//! Borrow text and contiguous arrays for the duration of one synchronous call.
-//! All storage returned to the C++ graph adapter belongs to that caller.
+use crate::text::Text;
 use botanist::cover::{self, Candidate, Site};
-use life::{Lineages, Occurrence, Traits};
+use botanist::lineage::{Lineages, Traits};
 use std::slice;
 
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct Text {
-    data: *const u8,
-    len: usize,
-}
-impl Text {
-    // SAFETY: the graph adapter supplies a live string for the entire call.
-    unsafe fn bytes(&self) -> &[u8] {
-        unsafe { slice::from_raw_parts(self.data, self.len) }
-    }
-}
-
 #[no_mangle]
-unsafe extern "C" fn life_draw(key: Text, world: Text) -> f64 {
-    unsafe { Occurrence::draw(key.bytes(), world.bytes()).unwrap_or(f64::NAN) }
-}
-
-#[no_mangle]
-extern "C" fn life_decide(eligible: bool, age: f64, minimum: f64, share: f64, draw: f64) -> u32 {
-    Occurrence::decide(eligible, age, minimum, share, draw).map_or(u32::MAX, |v| v as u32)
-}
-
-#[no_mangle]
-unsafe extern "C" fn life_pool_key(seed: u64, world: Text, revision: Text) -> u64 {
+unsafe extern "C" fn botanist_pool_key(seed: u64, world: Text, revision: Text) -> u64 {
     // Empty keys are rejected by the graph adapter.
     unsafe { Lineages::key(seed, world.bytes(), revision.bytes()).unwrap_or_default() }
 }
 #[no_mangle]
-extern "C" fn life_pool_size() -> usize {
+extern "C" fn botanist_pool_size() -> usize {
     Lineages::COUNT
 }
 
 #[no_mangle]
-extern "C" fn life_lineage(key: u64, i: usize) -> Traits {
+extern "C" fn botanist_lineage(key: u64, i: usize) -> Traits {
     Lineages::traits(key, i)
 }
 
@@ -111,4 +87,19 @@ unsafe extern "C" fn botanist_cover(
         canopy: 0.,
         limit: u32::MAX,
     })
+}
+
+/// No pointers across this boundary. A zero height rejects an invalid request.
+#[no_mangle]
+extern "C" fn plantae_recipe(
+    key: u64,
+    form: u32,
+    variant: u32,
+    alternate: bool,
+) -> plantae::prototype::Recipe {
+    use plantae::prototype::{recipe, Habit};
+    [Habit::Tuft, Habit::Spire, Habit::Rounded, Habit::Spreading]
+        .get(form as usize)
+        .and_then(|&habit| recipe(key, habit, variant, alternate))
+        .unwrap_or_default()
 }

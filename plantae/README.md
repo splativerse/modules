@@ -1,4 +1,30 @@
-# Plantae meadow sample
+# Plantae
+
+## Streamed vegetation
+
+Botanist supplies an established root, lineage and height. The Rust
+[prototype provider](src/prototype.rs) chooses a seeded recipe within a
+tuft, spire, rounded or spreading habit. The [native growth compiler](native/reference/README.md)
+grows it once per shared model. Field meshes use a bounded tessellation.
+Ray selects representations from that same palette. Check `plantaeRevision`
+in the surface manifest for the field geometry version.
+
+Run from the modules repository root. The optional comparison uses the
+[standalone build](../README.md#exercise-partial-configurations) and a
+separate Studies checkout with its CLI dependencies installed.
+
+```sh
+cargo run --locked --example plantae -p plantae -- sample plantae.prototype 42
+python3 -B plantae/native/tests/current_studies.py ../studies build/plant-providers --gallery build/study-reference
+```
+
+The CLI check compares structural reach on Prairie grass, Open pine and
+Rainforest canopy at seed 42. The previews show the Studies output.
+The pinned [reference cases](native/reference/README.md#acceptance-data)
+cover an earlier set of 23 recipes. Neither check establishes full foliage,
+season or silhouette parity with every current Studies preset.
+
+## Meadow sample
 
 Run `cargo test --locked -p plantae` from the workspace. The pilot
 reports local shoot tips and the ground reserved at each root.

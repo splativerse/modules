@@ -31,7 +31,7 @@ void addresses() {
 
 // Neighbouring regions of dry land, wet outside. Directions are
 // computed in the owner chart, independent of which region requested them.
-int revision = life::placementRevision;
+int revision = botanist::placementRevision;
 
 land::Region survey(Home home, const std::set<Home>& dry) {
     land::Region out{home[0],home[1],home[2],6371000.,{}};
@@ -82,7 +82,7 @@ void seam(graph::Graph& world, graph::Entry& host, Home a, Home b, bool rotated,
     // must name exactly one established parent within its dispersal reach.
     using XY = std::array<double,2>;
     std::unordered_map<std::string,XY> points;
-    auto add = [&](const life::Entity& e, bool neighbor) {
+    auto add = [&](const botanist::Entity& e, bool neighbor) {
         const double x=e.eastM, z=-e.northM;
         CHECK(x>=0 && x<128 && z>=0 && z<128);
         CHECK(points.emplace(e.id,!neighbor ? XY{x,z} : rotated ? XY{128-z,x-128} : XY{128+x,z}).second);
@@ -90,13 +90,13 @@ void seam(graph::Graph& world, graph::Entry& host, Home a, Home b, bool rotated,
     for (const auto& e : left.entities()) add(e,false);
     for (const auto& e : right.entities()) add(e,true);
     // Check all primary pairs, including those on interior cell edges.
-    std::vector<life::RootContact> primary;
+    std::vector<botanist::RootContact> primary;
     for (const auto* page : {&left,&right}) for (const auto& root : page->entities())
         if (root.parentId.empty()) {
             const auto& xy = points.at(root.id);
             primary.push_back({root.id,root.stratum,xy[0],xy[1]});
         }
-    const auto excluded = life::excludedRoots(primary);
+    const auto excluded = botanist::excludedRoots(primary);
     CHECK(std::find(excluded.begin(),excluded.end(),true)==excluded.end());
     auto dist = [&](XY pos) { return rotated ? pos[1] : pos[0]-128; };
     for (const auto& p : left.entities()) {
@@ -104,7 +104,7 @@ void seam(graph::Graph& world, graph::Entry& host, Home a, Home b, bool rotated,
         if (std::abs(dist(x))>.18) continue;
         for (const auto& q : right.entities()) {
             const auto& y = points.at(q.id);
-            const auto gap = p.parentId.empty() && q.parentId.empty() ? life::stemGapM : .18;
+            const auto gap = p.parentId.empty() && q.parentId.empty() ? botanist::stemGapM : .18;
             CHECK(std::hypot(x[0]-y[0],x[1]-y[1])>=gap);
         }
     }
@@ -114,16 +114,16 @@ void seam(graph::Graph& world, graph::Entry& host, Home a, Home b, bool rotated,
         const auto previousA = run(oldA), previousB = run(oldB);
         size_t contacts = 0;
         for (const auto& p : previousA.entities()) {
-            if (!p.parentId.empty() || std::abs(dist({p.eastM,-p.northM}))>life::stemGapM) continue;
+            if (!p.parentId.empty() || std::abs(dist({p.eastM,-p.northM}))>botanist::stemGapM) continue;
             for (const auto& q : previousB.entities()) if (q.parentId.empty()) {
                 const auto peer = rotated ? XY{128+q.northM,q.eastM-128} : XY{128+q.eastM,-q.northM};
-                if (std::hypot(p.eastM-peer[0],-p.northM-peer[1])>=life::stemGapM) continue;
+                if (std::hypot(p.eastM-peer[0],-p.northM-peer[1])>=botanist::stemGapM) continue;
                 CHECK(points.contains(p.id)!=points.contains(q.id));
                 ++contacts;
             }
         }
         // The new spacing leaves one side of the same-face pair open.
-        CHECK(contacts == (revision==life::habitatPlacementRevision && !rotated ? 0u : 1u));
+        CHECK(contacts == (revision==botanist::habitatPlacementRevision && !rotated ? 0u : 1u));
     }
     auto verify = [&](const land::RegionPopulation& tile, const land::RegionPopulation& peer) {
         size_t borrowed = 0;
@@ -150,7 +150,7 @@ void seam(graph::Graph& world, graph::Entry& host, Home a, Home b, bool rotated,
     CHECK(crossings>0);
     const auto coarse = land::resolveRegion(world,host,first,"17305","1",0.,true);
     std::size_t canopy = 0;
-    for (const auto& e : left.entities()) if (e.stratum==life::Stratum::Canopy)
+    for (const auto& e : left.entities()) if (e.stratum==botanist::Stratum::Canopy)
         CHECK(coarse.entities().at(canopy++).id==e.id);
     CHECK(canopy==coarse.entities().size());
     const auto wetEdge = run(survey(a,{a}));
@@ -194,7 +194,7 @@ void vertices(int seed, const std::string& body) {
 } // namespace
 
 int main(int argc, char**) try {
-    if (argc > 1) revision = life::habitatPlacementRevision;
+    if (argc > 1) revision = botanist::habitatPlacementRevision;
     addresses();
     graph::Graph world(stars::withBiosphere(),17305);
     world.parts.insert("climate");

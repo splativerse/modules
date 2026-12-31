@@ -12,6 +12,7 @@ fn main() -> std::process::ExitCode {
         };
     }
     splat_provider_dev::main(&[
+        sample::<plantae::prototype::Prototype>(json!({"habit":"Spreading","variant":1})),
         sample::<plantae::provider::Meadow>(json!({"moisture":0.6})),
         sample::<plantae::grass::GrassEnvelope>(json!({"moisture":0.3,"form":"Buffalograss"})),
     ])

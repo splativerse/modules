@@ -4,8 +4,8 @@
 #include "../modules/surface/shoreline.h"
 #include "../system/stars.h"
 #include "../system/places.h"
-#include <life/community.h>
-#include <life/stages.h>
+#include <botanist/community.h>
+#include <botanist/stages.h>
 #include <soil.h>
 #include <QJsonArray>
 
@@ -14,22 +14,22 @@ namespace {
 using graph::Observation, graph::Status;
 constexpr auto contactKey = "bodies.land-contact";
 
-std::shared_ptr<const life::Pool> candidates(graph::Sample& sample, graph::Entry& host) {
+std::shared_ptr<const botanist::Pool> candidates(graph::Sample& sample, graph::Entry& host) {
     if (sample.graph.get(host,"biosphere").text != "established") return {};
     // The generator key identifies the planet even when a route, catalogue
     // edit or observer clock changes the enclosing request digest.
-    return std::make_shared<life::Pool>(life::Pool::generate(host.id,"1",host.seed));
+    return std::make_shared<botanist::Pool>(botanist::Pool::generate(host.id,"1",host.seed));
 }
 
-const auto growthAssumptions = life::exampleGrowthScenario();
+const auto growthAssumptions = botanist::exampleGrowthScenario();
 
 Observation growth(graph::Sample& s, graph::Entry& e) {
     const auto& cover = s.inspect(e.id,"life.cover");
     if (!cover.value.is()) return cover;
-    const auto community = std::static_pointer_cast<const life::Community>(cover.value.whole);
+    const auto community = std::static_pointer_cast<const botanist::Community>(cover.value.whole);
     if (!community) return Observation::absent(Status::Missing,"Missing resolved local community");
 
-    life::GrowthSite loads;
+    botanist::GrowthSite loads;
     if (!community->members.empty()) {
         const auto& pressure = s.graph.get(e,"climate-pressure"); // bar
         const auto& molar = s.graph.get(e,"air-weight"); // g/mol
@@ -49,8 +49,8 @@ Observation growth(graph::Sample& s, graph::Entry& e) {
                        "and seasonal ground temperature. Assumed water potential because soil fill does not "
                        "determine pressure. Assumed steady wind and gust because local wind loads are unresolved.";
     }
-    const auto report = std::make_shared<const life::GrowthReport>(
-        life::resolveGrowth(*community,loads,growthAssumptions));
+    const auto report = std::make_shared<const botanist::GrowthReport>(
+        botanist::resolveGrowth(*community,loads,growthAssumptions));
     auto result = report->viable;
     if (result.value.is()) result.value.whole = report;
     return result;
@@ -73,14 +73,14 @@ struct Fields {
         field("bodies.land-grade","1",inputs.slope,"Central differences across the surveyed footprint");
         soil::registerProviders(local,stars::Planet,[this](auto&,auto&){return inputs;},soil::exampleAssumptions());
         if (!includeLife) return local;
-        life::registerCommunity(local,stars::Planet,
-            [pool](auto&,auto&){return std::static_pointer_cast<const life::Pool>(pool.value.whole);},
+        botanist::registerCommunity(local,stars::Planet,
+            [pool](auto&,auto&){return std::static_pointer_cast<const botanist::Pool>(pool.value.whole);},
             [this](graph::Sample& s, graph::Entry& e) {
-                life::Site site;
+                botanist::Site site;
                 site.source = "Seasonal climate, static plate survey and assumed soil column";
                 const auto& state = s.graph.get(e,"biosphere").text;
-                if (state == "established") site.occupancy = life::Occupancy::Established;
-                if (state == "sterile") site.occupancy = life::Occupancy::Sterile;
+                if (state == "established") site.occupancy = botanist::Occupancy::Established;
+                if (state == "sterile") site.occupancy = botanist::Occupancy::Sterile;
                 site.temperatureK = season.temperatureK;
                 site.lightWm2 = season.lightWm2;
                 site.rooting = s.inspect(e.id,"bodies.soil-rooting");
@@ -173,26 +173,26 @@ void bindProviders(graph::Providers& registry,bool includeLife) {
 }
 
 void describe(QJsonObject& output, const graph::Value& cover) {
-    const auto community = std::static_pointer_cast<const life::Community>(cover.whole);
+    const auto community = std::static_pointer_cast<const botanist::Community>(cover.whole);
     QJsonArray members;
     for (const auto& m : community->members)
-        members.append(QJsonObject{{"id",QString::fromStdString(m.lineage.id)},{"stratum",life::nameOf(m.lineage.stratum)},
-                                   {"form",life::nameOf(m.lineage.form)},{"fraction",m.fraction}});
+        members.append(QJsonObject{{"id",QString::fromStdString(m.lineage.id)},{"stratum",botanist::nameOf(m.lineage.stratum)},
+                                   {"form",botanist::nameOf(m.lineage.form)},{"fraction",m.fraction}});
     output["members"] = members;
     output["patchWidthM"] = community->patchWidthM();
 }
 
 void describeGrowth(QJsonObject& output, const graph::Value& growth) {
-    const auto report = std::static_pointer_cast<const life::GrowthReport>(growth.whole);
-    const auto budget = [](const life::Budget& b) {
+    const auto report = std::static_pointer_cast<const botanist::GrowthReport>(growth.whole);
+    const auto budget = [](const botanist::Budget& b) {
         return QJsonObject{{"liftPa",b.liftPa},{"flowLossPa",b.flowLossPa},{"remainingPa",b.remainingPa},
                            {"steadyNm",b.steadyNm},{"gustNm",b.gustNm},{"stemRemainingNm",b.stemRemainingNm},
                            {"anchorageRemainingNm",b.anchorageRemainingNm},{"heightRemainingM",b.heightRemainingM}};
     };
     QJsonArray shapes, rejected;
     for (const auto& shape : report->shapes)
-        shapes.append(QJsonObject{{"id",QString::fromStdString(shape.lineageId)},{"form",life::nameOf(shape.form)},
-                                  {"stratum",life::nameOf(shape.stratum)},{"fraction",shape.fraction},
+        shapes.append(QJsonObject{{"id",QString::fromStdString(shape.lineageId)},{"form",botanist::nameOf(shape.form)},
+                                  {"stratum",botanist::nameOf(shape.stratum)},{"fraction",shape.fraction},
                                   {"heightM",shape.heightM},{"crownRadiusM",shape.crownRadiusM},{"budget",budget(shape.budget)}});
     for (const auto& trial : report->trials) if (!trial.exclusions.empty()) {
         QJsonArray reasons;
@@ -214,7 +214,7 @@ void describeGrowth(QJsonObject& output, const graph::Value& growth) {
     for (double f : scenario.heightFractions) fractions.append(f);
     QJsonObject forms;
     for (const auto& [kind,f] : scenario.forms)
-        forms[life::nameOf(kind)] = QJsonObject{{"crownRadiusRatio",f.crownRadiusRatio},
+        forms[botanist::nameOf(kind)] = QJsonObject{{"crownRadiusRatio",f.crownRadiusRatio},
             {"stemRadiusRatio",f.stemRadiusRatio},{"frontalFraction",f.frontalFraction},
             {"crownLeverRatio",f.crownLeverRatio},{"crownDrag",f.crownDrag}};
     output["assumptions"] = QJsonObject{{"source",QString::fromStdString(scenario.source)},

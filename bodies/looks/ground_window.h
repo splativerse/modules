@@ -28,12 +28,12 @@ public:
     bool tallgrass() const { return tall; }
     bool stands() const { return heights.contains({"stand",0}); }
     struct Groups {
-        std::vector<life::Entity> draws;
+        std::vector<botanist::Entity> draws;
         std::map<std::string,int> variants;
         QJsonObject links;
     };
     Groups group(const land::Region&,const land::RegionPopulation&,bool audit) const;
-    std::optional<land::Community> community(const life::Pool&) const;
+    std::optional<land::Community> community(const botanist::Pool&) const;
     double height(const QString& kind,int variant) const { return heights.at({kind,variant}); }
     QJsonObject append(const QJsonObject&, const QJsonArray&, RegionRecords&, int& limited, bool audit) const;
     QJsonObject draw(graph::Graph&, graph::Entry&, const land::Region&, double, const QJsonArray&);

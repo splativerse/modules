@@ -4,11 +4,11 @@
 
 namespace land {
 
-life::GrowthReport forPlacement(const life::GrowthReport& growth, double& tuftCover) {
+botanist::GrowthReport forPlacement(const botanist::GrowthReport& growth, double& tuftCover) {
     tuftCover = 0;
-    life::GrowthReport population{growth.viable,growth.shapes,{},growth.site};
+    botanist::GrowthReport population{growth.viable,growth.shapes,{},growth.site};
     for (auto& shape : population.shapes)
-        if (shape.form == life::Form::Tuft) {
+        if (shape.form == botanist::Form::Tuft) {
             tuftCover += shape.fraction;
             // Mature clump plus its spreading margin. The dimensions
             // are ecological assumptions independent of mesh bounds.
@@ -17,8 +17,8 @@ life::GrowthReport forPlacement(const life::GrowthReport& growth, double& tuftCo
     return population;
 }
 
-double stageHeight(const life::GrowthReport& growth, const life::GrowthShape& shape, const std::string& id) {
-    if (shape.form != life::Form::Tuft) return life::woodyHeight(growth,shape,id);
+double stageHeight(const botanist::GrowthReport& growth, const botanist::GrowthShape& shape, const std::string& id) {
+    if (shape.form != botanist::Form::Tuft) return botanist::woodyHeight(growth,shape,id);
     // Retain the tuft stages used by spreading and organic deposition.
     const auto draw = graph::keyed(0,id) % 6;
     const double aim = shape.heightM * (draw == 0 ? .5 : draw <= 2 ? .75 : 1.);
@@ -55,17 +55,17 @@ Cover resolveCover(const Grid& survey, std::uint64_t seed, const std::vector<Plo
     Cover out;
     out.fine = survey.resolve(seed);
     std::vector<double> layer(out.fine.size());
-    std::vector<life::Stem> stems;
+    std::vector<botanist::Stem> stems;
     auto established = [&](double x, double z, const std::string& id) {
-        return life::establishTuft(Grid::at(out.fine,x,z),id);
+        return botanist::establishTuft(Grid::at(out.fine,x,z),id);
     };
     for (const auto& plot : plots) {
         const auto& growth = *plot.growth;
         double cover = 0;
         const auto population = forPlacement(growth,cover);
-        for (const auto& plant : life::place(population,plot.id,Grid::pitchM,6,128)) {
+        for (const auto& plant : botanist::place(population,plot.id,Grid::pitchM,6,128)) {
             const auto& shape = growth.shapes.at(plant.shape);
-            const bool tuft = shape.form == life::Form::Tuft;
+            const bool tuft = shape.form == botanist::Form::Tuft;
             const double x = plot.x*Grid::pitchM+plant.eastM, z = plot.north*Grid::pitchM+plant.northM;
             if (tuft && !established(x,z,plant.id)) { ++out.primaryRejected; continue; }
             const double height = stageHeight(growth,shape,plant.id);
@@ -74,21 +74,21 @@ Cover resolveCover(const Grid& survey, std::uint64_t seed, const std::vector<Plo
     }
     // Resolve cell-edge contacts before assigning parent indices or
     // depositing any organic material. Keep the surviving order intact.
-    std::vector<life::RootContact> contacts;
+    std::vector<botanist::RootContact> contacts;
     for (const auto& r : out.roots)
         contacts.push_back({r.id,r.shape.stratum,r.eastM,r.northM});
-    const auto excluded = life::excludedRoots(contacts);
+    const auto excluded = botanist::excludedRoots(contacts);
     size_t kept = 0;
     for (size_t i=0; i<out.roots.size(); ++i) {
         if (excluded[i]) { ++out.contactRejected; continue; }
         if (i!=kept) out.roots[kept] = std::move(out.roots[i]);
         const auto& r = out.roots[kept++];
-        const bool tuft = r.shape.form==life::Form::Tuft;
+        const bool tuft = r.shape.form==botanist::Form::Tuft;
         if (tuft) deposit(layer,r.eastM,r.northM,r.heightM);
         stems.push_back({r.id,r.eastM,r.northM,tuft ? r.heightM : 0.,tuft ? r.shape.fraction : 0.});
     }
     out.roots.resize(kept);
-    for (auto& shoot : life::spread(stems,2*Grid::halfWidthM,8*stems.size())) {
+    for (auto& shoot : botanist::spread(stems,2*Grid::halfWidthM,8*stems.size())) {
         if (!established(shoot.eastM,shoot.northM,shoot.id)) { ++out.secondaryRejected; continue; }
         deposit(layer,shoot.eastM,shoot.northM,shoot.heightM);
         out.shoots.push_back(std::move(shoot));
@@ -98,19 +98,19 @@ Cover resolveCover(const Grid& survey, std::uint64_t seed, const std::vector<Plo
         out.mat.push_back(std::uint8_t(255*(1.-std::exp(-1.4*layer[i]))*std::min(1.,out.fine[i]/104.)));
     return out;
 }
-std::shared_ptr<const life::Population> resolvePopulation(const Cover& cover, const graph::Point& origin,
+std::shared_ptr<const botanist::Population> resolvePopulation(const Cover& cover, const graph::Point& origin,
                                                          const std::string& pool, const std::string& patchId) {
-    std::vector<life::Entity> members;
+    std::vector<botanist::Entity> members;
     members.reserve(cover.roots.size()+cover.shoots.size());
     for (const auto& r : cover.roots)
         members.push_back({r.id,r.shape.lineageId,{},r.shape.form,r.shape.stratum,
-                           r.eastM,r.northM,r.turnDeg,r.heightM,r.shape.form == life::Form::Tuft});
+                           r.eastM,r.northM,r.turnDeg,r.heightM,r.shape.form == botanist::Form::Tuft});
     for (const auto& s : cover.shoots) {
         const auto& r = cover.roots.at(s.parent);
-        const auto stand = life::stand(s,patchId,r.shape.heightM,r.tuftCover);
+        const auto stand = botanist::stand(s,patchId,r.shape.heightM,r.tuftCover);
         members.push_back({s.id,r.shape.lineageId,r.id,r.shape.form,r.shape.stratum,
                            s.eastM,s.northM,s.turnDeg,stand.heightM,stand.dense});
     }
-    return std::make_shared<const life::Population>(origin,pool,std::move(members));
+    return std::make_shared<const botanist::Population>(origin,pool,std::move(members));
 }
 } // namespace land

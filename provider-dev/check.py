@@ -51,8 +51,8 @@ def check(directory):
                 assert wide == call(binary, *args, "-", data=json.dumps(wide["input"]))
     call(directory / "materia", "sample", "materia.tiles", str(2**32), error=True)
     # Pass only the traits Botanist uses. A locally absent lineage keeps
-    # its identity in Life even when no member of it establishes here.
-    pool = call(directory / "life", "sample", "life.pool", "42")["output"]
+    # its identity in the pool even when no member of it establishes here.
+    pool = call(directory / "botanist", "sample", "botanist.pool", "42")["output"]
     assert pool["id"] == "life-1-14862763889736697544"
     cover = next(x["example"] for x in call(directory / "botanist", "list")
                  if x["name"] == "botanist.cover")

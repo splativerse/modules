@@ -218,3 +218,4 @@ mod tests {
 }
 
 pub mod provider;
+pub mod prototype;

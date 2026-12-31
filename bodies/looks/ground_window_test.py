@@ -209,6 +209,11 @@ with TemporaryDirectory() as tmp:
         return json.loads(community_files(extra, version)["surface.json"])
 
     native = community()
+    assert native["plantaeRevision"] == 1
+    path.write_text(json.dumps(dict(native, plantaeRevision=999)))
+    unknown = subprocess.run([looks, "--surface-worker", path], input=json.dumps(plain)+"\n",
+                             capture_output=True, text=True, timeout=30)
+    assert "Unrecognized Plantae revision" in unknown.stdout + unknown.stderr, unknown
     assert native["canopyPalette"] == 1 and len(native["palette"]) < len(surface["palette"])
     assert native["groundProfile"] == json.loads((here.parents[1]/"patch/community.json").read_text())
     community_args = [sample, *("--with="+name.removeprefix("bodies.") for name in native["groundProfile"]["modules"]),

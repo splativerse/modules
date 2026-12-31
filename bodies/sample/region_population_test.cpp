@@ -38,7 +38,7 @@ int main() try {
         return land::resolveRegion(world,*host,input,"17305","1",seconds);
     };
     const auto west = bank(54613);
-    std::weak_ptr<const life::Population> released;
+    std::weak_ptr<const botanist::Population> released;
     std::vector<std::string> expected;
     {
         const auto page = run(west);
@@ -49,7 +49,7 @@ int main() try {
         CHECK(at.radius==64. && at.resolutionM==16.);
         CHECK(std::abs(std::hypot(at.metres[0],at.metres[1],at.metres[2])-west.radiusM)<1e-6);
         CHECK(at.metres[0]>0 && at.metres[1]<0 && at.metres[2]>0);
-        CHECK(patch.poolId==life::Pool::generate(host->id,"1",host->seed).id);
+        CHECK(patch.poolId==botanist::Pool::generate(host->id,"1",host->seed).id);
         CHECK(&page.entities()==&patch.entities());
         for (const auto& e : page.entities()) {
             CHECK(patch.find(e.id)==&e);
@@ -117,7 +117,7 @@ int main() try {
     std::cout << coarse.entities().size() << " canopy members in "
               << std::chrono::duration<double,std::milli>(coarseTime).count() << " ms\n";
     std::size_t trees = 0;
-    for (const auto& e : first.entities()) if (e.stratum==life::Stratum::Canopy) {
+    for (const auto& e : first.entities()) if (e.stratum==botanist::Stratum::Canopy) {
         const auto& tree = coarse.entities().at(trees++);
         CHECK(e.id==tree.id && e.form==tree.form && e.lineageId==tree.lineageId &&
               e.eastM==tree.eastM && e.northM==tree.northM && e.turnDeg==tree.turnDeg &&
@@ -166,7 +166,7 @@ int main() try {
         CHECK(out.entities().size()==again.entities().size());
         for (size_t i=0; i<out.entities().size(); ++i) {
             const auto& e = out.entities()[i];
-            CHECK(e.stratum==life::Stratum::Canopy && e.id==again.entities()[i].id);
+            CHECK(e.stratum==botanist::Stratum::Canopy && e.id==again.entities()[i].id);
             CHECK(e.eastM>=0 && e.eastM<128 && e.northM<=0 && e.northM>-112);
         }
         for (auto& c : far.cells) c.seaLevelM = 5;

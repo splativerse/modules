@@ -2,10 +2,10 @@
 #include <set>
 
 int main() {
-    std::vector<life::Entity> items;
+    std::vector<botanist::Entity> items;
     for (int i=0;i<40000;++i)
         items.push_back({std::to_string(i),"line",i<200 ? "" : std::to_string(i%200),
-                         life::Form::Tuft,life::Stratum::Ground,0,0,0,.3,false});
+                         botanist::Form::Tuft,botanist::Stratum::Ground,0,0,0,.3,false});
     auto reverse=items;
     std::reverse(reverse.begin(),reverse.end());
     auto check=[](const auto& population, size_t reserved) {

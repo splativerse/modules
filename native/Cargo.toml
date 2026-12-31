@@ -10,9 +10,11 @@ crate-type = ["staticlib"]
 
 [features]
 shaders = ["patch", "patch/splat-shaders"]
-habitat = ["dep:life", "dep:botanist"]
+biosphere = ["dep:life"]
+habitat = [ "dep:botanist", "dep:plantae"]
 
 [dependencies]
 life = { path = "../life", optional = true }
+plantae = { path = "../plantae", optional = true }
 botanist = { path = "../botanist", optional = true }
 patch = { path = "../patch", optional = true }

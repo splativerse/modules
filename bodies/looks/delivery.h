@@ -1,5 +1,5 @@
 #pragma once
-#include <life/entity.h>
+#include <botanist/entity.h>
 #include <algorithm>
 #include <stdexcept>
 
@@ -7,7 +7,7 @@ namespace looks {
 // Preserve the entire census for inspection and ground exclusions. Visit
 // records by reference, allocating a selection only for oversized pages.
 template<class Visit>
-size_t deliver(const std::vector<life::Entity>& items, size_t reserved, Visit visit) {
+size_t deliver(const std::vector<botanist::Entity>& items, size_t reserved, Visit visit) {
     if (reserved>32768) throw std::runtime_error("Surface record limit exceeded");
     const size_t limit=32768-reserved;
     if (items.size()<=limit) {

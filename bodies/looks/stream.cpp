@@ -10,7 +10,7 @@
 #endif
 #ifdef BODIES_HAS_PLACEMENT
 #include "prototypes.h"
-#include <life/surface.h>
+#include <plantae/surface.h>
 #include "delivery.h"
 #include "../sample/region_population.h"
 #include "../sample/frames.h"
@@ -35,22 +35,23 @@ QString hash(const QByteArray& data) {
 
 #ifdef BODIES_HAS_PLACEMENT
 // Serialize the mesh library once when publishing the scene. Workers
-// verify the pool-bound table against Life before accepting requests.
-Prototypes shapesFor(const life::Pool& pool,QJsonObject& input,bool pieces) {
+// verify the pool-bound table against Plantae before accepting requests.
+Prototypes shapesFor(const botanist::Pool& pool,QJsonObject& input,bool pieces) {
     Prototypes resources;
     QJsonArray palette;
     const bool habitat = qgetenv("SPLATIVERSE_SURFACE_PROFILE")=="habitat-v1";
-    const int revision = habitat ? life::surface::habitatMorphologyRevision : life::surface::morphologyRevision;
-    const auto mode = pieces ? life::surface::Pieces::Include : life::surface::Pieces::Omit;
+    const int revision = habitat ? plantae::surface::habitatMorphologyRevision : plantae::surface::morphologyRevision;
+    const auto mode = pieces ? plantae::surface::Pieces::Include : plantae::surface::Pieces::Omit;
     for (const auto& l : pool.lineages)
-        for (const auto& spec : life::surface::palette(l,revision,mode)) {
+        for (const auto& spec : plantae::surface::palette(l,revision,mode)) {
             const auto model=resources.add(spec,spec.modelKey());
             palette.append(QJsonArray{QString::fromStdString(l.id),model.variant,model.name,model.height});
         }
     input["pool"]=QString::fromStdString(pool.id);
     input["morphologyRevision"]=revision;
+    input["plantaeRevision"]=plantae::fieldRevision;
     input["placementRevision"]=habitat
-        ? life::habitatPlacementRevision : life::placementRevision;
+        ? botanist::habitatPlacementRevision : botanist::placementRevision;
     input["palette"]=palette;
     return resources;
 }
@@ -60,23 +61,25 @@ struct Shapes {
     std::map<std::string,double> legacyBaseRatio;
     bool legacy;
     int placementRevision, morphologyRevision;
-    Shapes(const life::Pool& pool,const QJsonObject& input)
+    Shapes(const botanist::Pool& pool,const QJsonObject& input)
         : legacy(!input.contains("palette") && !input.contains("morphologyRevision")),
           placementRevision(input.contains("placementRevision") ? input["placementRevision"].toInt() : 2),
-          morphologyRevision(legacy ? life::morphologyRevision : input["morphologyRevision"].toInt()) {
-        if (placementRevision!=2 && placementRevision!=life::placementRevision &&
-            placementRevision!=life::habitatPlacementRevision)
+          morphologyRevision(legacy ? plantae::morphologyRevision : input["morphologyRevision"].toInt()) {
+        if (input.contains("plantaeRevision") && input["plantaeRevision"]!=plantae::fieldRevision)
+            throw std::runtime_error("Unrecognized Plantae revision");
+        if (placementRevision!=2 && placementRevision!=botanist::placementRevision &&
+            placementRevision!=botanist::habitatPlacementRevision)
             throw std::runtime_error("Unrecognized surface placement revision");
         if (input["pool"].toString()!=QString::fromStdString(pool.id))
             throw std::runtime_error("Surface resource belongs to a different species pool");
-        if (morphologyRevision!=life::morphologyRevision && morphologyRevision!=life::surface::morphologyRevision &&
-            morphologyRevision!=life::surface::habitatMorphologyRevision)
+        if (morphologyRevision!=plantae::morphologyRevision && morphologyRevision!=plantae::surface::morphologyRevision &&
+            morphologyRevision!=plantae::surface::habitatMorphologyRevision)
             throw std::runtime_error("Unrecognized surface morphology");
         const auto palette=input["palette"].toArray();
         int i=0;
         for (const auto& l : pool.lineages) {
-            if (legacy && l.form!=life::Form::Tuft) continue;
-            for (const auto& spec : life::surface::palette(l,morphologyRevision)) {
+            if (legacy && l.form!=botanist::Form::Tuft) continue;
+            for (const auto& spec : plantae::surface::palette(l,morphologyRevision)) {
                 const auto key=spec.modelKey();
                 const auto name=modelName(key);
                 const auto v=spec.variant;
@@ -107,9 +110,9 @@ struct Shapes {
         }
         if (i!=palette.size() || i>64) throw std::runtime_error("Invalid surface palette size");
     }
-    Model model(const life::Entity& e) const {
-        if (!legacy || e.form==life::Form::Tuft)
-            if (const auto spec=life::surface::select(e,morphologyRevision))
+    Model model(const botanist::Entity& e) const {
+        if (!legacy || e.form==botanist::Form::Tuft)
+            if (const auto spec=plantae::surface::select(e,morphologyRevision))
                 return variants.at(spec->modelKey()).at(spec->variant);
         return stock(e.form,e.heightM,e.lineageId);
     }
@@ -126,7 +129,7 @@ struct Habitat {
     bool ownerHalo, rootContact, basalContact;
     std::string reality, revision;
     double seconds;
-    life::Pool pool;
+    botanist::Pool pool;
     std::unique_ptr<MineralRegions> minerals;
     std::vector<frames::GroundDisk> reservations;
 
@@ -134,11 +137,11 @@ struct Habitat {
         : ownerHalo(input.contains("vertexHalo")), rootContact(input.contains("rootContactRevision")),
           basalContact(input.contains("basalContactRevision")), seconds(input["seconds"].toDouble()) {
         if (basalContact && (!input.contains("plateFragments") ||
-                             input["basalContactRevision"]!=life::basalContactRevision))
+                             input["basalContactRevision"]!=botanist::basalContactRevision))
             throw std::runtime_error("Unrecognized basal contact revision");
         if (input["version"].toInt()!=1 || !input["seconds"].isDouble())
             throw std::runtime_error("Unknown surface resource");
-        if (rootContact && input["rootContactRevision"]!=life::rootContactRevision)
+        if (rootContact && input["rootContactRevision"]!=botanist::rootContactRevision)
             throw std::runtime_error("Unrecognized root contact revision");
         if (ownerHalo && input["vertexHalo"]!=1)
             throw std::runtime_error("Unrecognized vertex halo revision");
@@ -171,13 +174,13 @@ struct Habitat {
             throw std::runtime_error("Unconfirmed surface host");
         if (input.contains("groundReservations") || input.contains("groundProfile"))
             reservations=frames::groundDisks(*world,*host);
-        pool = life::Pool::generate(host->id,"1",host->seed);
+        pool = botanist::Pool::generate(host->id,"1",host->seed);
 #ifdef BODIES_HAS_PATCH
         if (input.contains("canopyPalette")) {
             if (input["canopyPalette"]!=1 ||
                 !input["groundProfile"].toObject()["modules"].toArray().contains("bodies.community"))
                 throw std::invalid_argument("Canopy palette requires community placement");
-            std::erase_if(pool.lineages,[](const auto& l){ return l.stratum!=life::Stratum::Canopy; });
+            std::erase_if(pool.lineages,[](const auto& l){ return l.stratum!=botanist::Stratum::Canopy; });
         }
         community=ground.community(pool);
 #endif
@@ -203,7 +206,7 @@ land::RegionTrace traceRequest(const QJsonObject& request) {
     return trace;
 }
 
-QJsonObject explainPopulation(const land::RegionTrace& trace, const life::Population& census,
+QJsonObject explainPopulation(const land::RegionTrace& trace, const botanist::Population& census,
                               const Habitat& habitat, const Shapes& shapes) {
     const bool community=habitat.module.extensions.contains("community.patch");
     QJsonArray decisions;
@@ -218,15 +221,15 @@ QJsonObject explainPopulation(const land::RegionTrace& trace, const life::Popula
         if (d.fraction) row["coverFraction"]=*d.fraction;
         if (d.ceilingM) row["growthCeilingM"]=*d.ceilingM;
         if (d.fine) {
-            const auto test=life::tuftDecision(*d.fine,d.id);
+            const auto test=botanist::tuftDecision(*d.fine,d.id);
             row["soil"]=QJsonObject{{"fineFraction",*d.fine},{"draw",test.draw},
                                     {"probability",test.probability},{"passed",test.passes()}};
         }
         if (entity) {
             row["heightM"]=entity->heightM;
-            row["form"]=life::nameOf(entity->form);
-            row["stratum"]=life::nameOf(entity->stratum);
-            if (auto f=community ? std::nullopt : life::surface::floweringDecision(*entity,shapes.morphologyRevision))
+            row["form"]=botanist::nameOf(entity->form);
+            row["stratum"]=botanist::nameOf(entity->stratum);
+            if (auto f=community ? std::nullopt : plantae::surface::floweringDecision(*entity,shapes.morphologyRevision))
                 row["floweringHabit"]=QJsonObject{{"draw",int(f->draw)},{"threshold",int(f->threshold)},
                                                   {"bins",int(f->bins)},{"passed",f->passes()}};
         }
@@ -236,7 +239,7 @@ QJsonObject explainPopulation(const land::RegionTrace& trace, const life::Popula
             {"body",QString::fromStdString(habitat.host->id)},{"seconds",habitat.seconds},
             {"reality",QString::fromStdString(habitat.reality)},{"revision",QString::fromStdString(habitat.revision)},
             {"placementRevision",community ? 1 : shapes.placementRevision},{"morphologyRevision",shapes.morphologyRevision},
-            {"tuftEstablishmentRevision",community ? QJsonValue::Undefined : QJsonValue(life::tuftEstablishmentRevision)},
+            {"tuftEstablishmentRevision",community ? QJsonValue::Undefined : QJsonValue(botanist::tuftEstablishmentRevision)},
             {"considered",trace.considered},{"decisions",decisions},
             {"status",trace.considered>trace.limit ? "truncated" : "complete"}};
 }
@@ -321,7 +324,7 @@ QJsonObject resolve(Habitat& h, const Shapes& shapes, const QJsonObject& request
             labels.emplace("plantae.perennial",records.label({{"lineageId","plantae.perennial"},{"form","tuft"},{"stratum","ground"}}));
         for (const auto& l : h.pool.lineages)
             labels.emplace(l.id,records.label({{"lineageId",QString::fromStdString(l.id)},
-                                               {"form",life::nameOf(l.form)},{"stratum",life::nameOf(l.stratum)}}));
+                                               {"form",botanist::nameOf(l.form)},{"stratum",botanist::nameOf(l.stratum)}}));
     }
     if (h.minerals && !region.surveyLevel && !woodyOnly) {
         // Reserve the contacts of all established stems before limiting
@@ -333,7 +336,7 @@ QJsonObject resolve(Habitat& h, const Shapes& shapes, const QJsonObject& request
             const double x=e.eastM, z=-e.northM;
             double radius;
             if (region.community) radius=region.community->contact(e);
-            else if (h.basalContact) radius=life::basalRadiusM(e.form,e.heightM);
+            else if (h.basalContact) radius=botanist::basalRadiusM(e.form,e.heightM);
             else {
                 const auto found=shapes.legacyBaseRatio.find(e.lineageId);
                 radius=found==shapes.legacyBaseRatio.end() ? .04 : found->second*e.heightM;
@@ -361,10 +364,10 @@ QJsonObject resolve(Habitat& h, const Shapes& shapes, const QJsonObject& request
         if (region.community) detail["populationProvider"]=QStringLiteral("botanist.population");
     }
 #endif
-    const auto omitted=deliver(*draws,records.size(),[&](const life::Entity& e) {
+    const auto omitted=deliver(*draws,records.size(),[&](const botanist::Entity& e) {
         auto model = [&]{
 #ifdef BODIES_HAS_PATCH
-            if (region.community && e.form==life::Form::Tuft) {
+            if (region.community && e.form==botanist::Form::Tuft) {
                 if (auto it=groups.variants.find(e.id); it!=groups.variants.end())
                     return Model{"ground-stand",it->second,h.ground.height("stand",it->second),0.,"plantae.stand"};
                 const int variant=graph::keyed(1,e.id)%2;
@@ -381,7 +384,7 @@ QJsonObject resolve(Habitat& h, const Shapes& shapes, const QJsonObject& request
         if (!model.detail.isEmpty()) {
             auto [it,added]=detailLabels.try_emplace(model.name);
             if (added) it->second=records.label({{"lineageId",QString::fromStdString(e.lineageId)},
-                {"form",life::nameOf(e.form)},{"stratum",life::nameOf(e.stratum)},{"morphology",model.detail}});
+                {"form",botanist::nameOf(e.form)},{"stratum",botanist::nameOf(e.stratum)},{"morphology",model.detail}});
             label=it->second;
         }
         if (e.parentId.empty()) {
@@ -465,6 +468,7 @@ void publish(const QJsonObject& input,const Resources& resources,const QString& 
     else {
         summary["pool"]=input["pool"];
         summary["morphologyRevision"]=input["morphologyRevision"];
+        summary["plantaeRevision"]=input["plantaeRevision"];
         summary["placementRevision"]=input["placementRevision"];
         summary["rootContactRevision"]=input["rootContactRevision"];
         if (input.contains("basalContactRevision")) summary["basalContactRevision"]=input["basalContactRevision"];
@@ -572,8 +576,8 @@ void attachStream(const QJsonArray& catalogue,const QJsonObject& body,double sec
 #ifdef BODIES_HAS_PLACEMENT
     input["key"]=body["biosphere-key"].toObject()["value"];
     input["vertexHalo"]=1;
-    input["rootContactRevision"]=life::rootContactRevision;
-    if (plate) input["basalContactRevision"]=life::basalContactRevision;
+    input["rootContactRevision"]=botanist::rootContactRevision;
+    if (plate) input["basalContactRevision"]=botanist::basalContactRevision;
 #ifdef BODIES_HAS_PATCH
     if (detail && !scene.terrain.value("radiusExplicit").toBool()) {
         const bool tall=qgetenv("SPLATIVERSE_SURFACE_PROFILE")=="community-v3";

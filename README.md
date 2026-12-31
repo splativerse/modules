@@ -51,7 +51,15 @@ SPLATIVERSE_INSTALLATIONS="$PWD/build/bare/graphs.json" ../splativerse/splat mod
 cmake -S life -B build/life -DLATENTVERSE:PATH="$PWD/../latentverse"
 cmake --build build/life --parallel 4
 ctest --test-dir build/life --output-on-failure --no-tests=error
+cmake -S plantae/native -B build/plant-providers -DLATENTVERSE="$PWD/../latentverse"
+cmake --build build/plant-providers --parallel 4
+ctest --test-dir build/plant-providers --output-on-failure --no-tests=error
 ```
+
+The `--with-life` application profile bundles three separate providers.
+[Life](life/README.md) evaluates occurrence, [Botanist](botanist/native/README.md)
+selects populations and [Plantae](plantae/README.md) grows their geometry.
+The standalone plant tests above run without Life.
 
 ## Source history and ownership
 
@@ -62,7 +70,7 @@ The revisions below reproduce the initial comparison independently.
 | --- | --- | --- |
 | [Structures](structures/README.md) | [8c476d9](https://github.com/splativerse/structures/commit/8c476d9) | Optional Rust adapter for attaching an authored scene to a frame |
 | [Bodies](bodies/README.md) | [75721e3](https://github.com/splativerse/bodies/commit/75721e3) | Catalogue, systems, physical observations, surface and scene generation |
-| [Life](life/README.md) | [1a0bcdb](https://github.com/splativerse/life/commit/1a0bcdb) | Optional habitat, vegetation and population generation |
+| [Life](life/README.md) | [1a0bcdb](https://github.com/splativerse/life/commit/1a0bcdb) | World biosphere occurrence |
 | [Events](events/README.md) | [af2bd72](https://github.com/splativerse/events/commit/af2bd72) | Design notes for future time-dependent events |
 
 Keep new Rust providers independently selectable. Use Latentverse

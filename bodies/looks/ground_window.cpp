@@ -113,17 +113,17 @@ QJsonObject GroundWindow::inspect(graph::Graph& world,graph::Entry& host,const l
 }
 
 namespace looks {
-std::optional<land::Community> GroundWindow::community(const life::Pool& pool) const {
+std::optional<land::Community> GroundWindow::community(const botanist::Pool& pool) const {
     const auto* provider=providers.find("botanist.community");
     if (!provider) return {};
     // Pool entries are visual references only. A palette change cannot
     // seed, move or remove a single root.
-    std::vector<life::Lineage> trees;
+    std::vector<botanist::Lineage> trees;
     for (const auto& l : pool.lineages)
-        if (l.stratum==life::Stratum::Canopy) trees.push_back(l);
+        if (l.stratum==botanist::Stratum::Canopy) trees.push_back(l);
     if (trees.empty()) throw std::invalid_argument("Incomplete community palette");
     return land::Community{*provider,pool.id,
-        [](const life::Entity& e){ return e.stratum==life::Stratum::Canopy ? .025*e.heightM : .04; },
+        [](const botanist::Entity& e){ return e.stratum==botanist::Stratum::Canopy ? .025*e.heightM : .04; },
         [trees,tallgrass=tall](const graph::Value& value,const std::string& id,bool woodyOnly) {
             const auto cover=std::static_pointer_cast<const QJsonObject>(value.whole)->value("cover").toObject();
             land::RegionalStand stand{value.number,cover["canopy"].toDouble(),cover["crown_slots"].toInt(),{}};
@@ -135,7 +135,7 @@ std::optional<land::Community> GroundWindow::community(const life::Pool& pool) c
                 const auto key="stand-1-"+row[0].toString().toStdString();
                 const auto* tree=row[1].toBool() ? &trees[graph::keyed(1,key)%trees.size()] : nullptr;
                 stand.roots.push_back({key,tree ? tree->id : "plantae.perennial",{},
-                    tree ? tree->form : life::Form::Tuft,tree ? life::Stratum::Canopy : life::Stratum::Ground,
+                    tree ? tree->form : botanist::Form::Tuft,tree ? botanist::Stratum::Canopy : botanist::Stratum::Ground,
                     (row[2].toDouble()-.5)*land::cube::plotsPerCell,
                     (.5-row[3].toDouble())*land::cube::plotsPerCell,
                     row[4].toDouble(),row[5].toDouble(),!row[1].toBool()});

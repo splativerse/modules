@@ -1,6 +1,6 @@
 #pragma once
-#include <life/entity.h>
-#include <life/placement.h>
+#include <botanist/entity.h>
+#include <botanist/placement.h>
 #include <array>
 #include <optional>
 #include <span>
@@ -20,12 +20,12 @@ struct RegionCell {
 struct RegionalStand {
     double ground, canopy;
     int crownSlots;
-    std::vector<life::Entity> roots; // east/north relative to cell centre
+    std::vector<botanist::Entity> roots; // east/north relative to cell centre
 };
 struct Community {
     graph::Provider provider;
     std::string pool;
-    std::function<double(const life::Entity&)> contact;
+    std::function<double(const botanist::Entity&)> contact;
     std::function<RegionalStand(const graph::Value&,const std::string&,bool)> expand;
 };
 struct Region {
@@ -39,7 +39,7 @@ struct Region {
     // wide. Each observation represents one central planting plot.
     // Returned offsets remain in the 8 x 8 sample chart, never world IDs.
     int surveyLevel = 0;
-    int placementRevision = life::placementRevision;
+    int placementRevision = botanist::placementRevision;
     // Earlier stream manifests evaluated all halo roots in the request
     // chart, even when two neighbours shared an edge at a cube vertex.
     bool ownerHalo = true;
@@ -58,13 +58,13 @@ std::optional<CellAddress> cellAddress(int face, int x, int z);
 struct RegionPopulation {
     // Full pages keep the immutable life.population result. Canopy
     // requests are partial surveys and never publish a patch census.
-    std::shared_ptr<const life::Population> population;
-    std::vector<life::Entity> canopy;
-    struct CanopyCell { life::CanopyDemand demand; int established = 0; };
+    std::shared_ptr<const botanist::Population> population;
+    std::vector<botanist::Entity> canopy;
+    struct CanopyCell { botanist::CanopyDemand demand; int established = 0; };
     std::vector<std::optional<CanopyCell>> canopyCells;
     // Nominal chart metres from the northwest corner. East is +x in
     // [0,128), north is -z in (-128,0]. Heights are physical metres.
-    const std::vector<life::Entity>& entities() const {
+    const std::vector<botanist::Entity>& entities() const {
         return population ? population->entities() : canopy;
     }
     std::array<double,64> fines{}, mat{}; // area fractions in input cell order
@@ -73,7 +73,7 @@ struct RegionPopulation {
     std::string key;
 };
 
-// Optional, page-local inspection of decisions after life::place. Use the
+// Optional, page-local inspection of decisions after botanist::place. Use the
 // same nominal coordinates as the census. Clip rectangles are half open
 // so a disk can be partitioned without counting a candidate twice.
 struct RegionTrace {

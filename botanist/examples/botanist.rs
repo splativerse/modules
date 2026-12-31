@@ -2,6 +2,7 @@ use splat_provider_dev::{json, sample};
 
 fn main() -> std::process::ExitCode {
     splat_provider_dev::main(&[
+        sample::<botanist::lineage::Lineages>(json!({"world_id":"garden","revision":"1"})),
         sample::<botanist::cover::Cover>(json!({
             "site":{"metres":[0,0,0],"width_m":8,"temperature_k":294,"moisture":0.65,
                     "light_w_m2":180,"rooting":0.8},

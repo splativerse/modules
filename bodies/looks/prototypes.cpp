@@ -6,15 +6,15 @@ namespace looks {
 // Existing meshes stand in for the selected growth stage. Scale is relative
 // to each mesh's measured top above its root in metres. The simulator keeps
 // the actual plant properties separately from this approximation.
-Model stock(life::Form form,double h,const std::string& lineage) {
+Model stock(botanist::Form form,double h,const std::string& lineage) {
     switch (form) {
-    case life::Form::Tuft: {
+    case botanist::Form::Tuft: {
         static const Model grass[] = {{"grass",0,.6656,.728},{"grass",1,.6680,.632},{"grass",2,.6517,.649}};
         return grass[graph::keyed(0,lineage)%3];
     }
-    case life::Form::Compact: return h < 18 ? Model{"maple",0,14.1296,3.426} : Model{"maple",2,25.6006,6.619};
-    case life::Form::Pole: return h < 16 ? Model{"subalpine-fir",0,10.2385,1.265} : Model{"subalpine-fir",2,23.0965,2.633};
-    case life::Form::Branching: return h < 16 ? Model{"aspen",0,11.1530,1.260} : Model{"aspen",2,21.2829,3.290};
+    case botanist::Form::Compact: return h < 18 ? Model{"maple",0,14.1296,3.426} : Model{"maple",2,25.6006,6.619};
+    case botanist::Form::Pole: return h < 16 ? Model{"subalpine-fir",0,10.2385,1.265} : Model{"subalpine-fir",2,23.0965,2.633};
+    case botanist::Form::Branching: return h < 16 ? Model{"aspen",0,11.1530,1.260} : Model{"aspen",2,21.2829,3.290};
     }
     throw std::runtime_error("Unknown growth form");
 }
@@ -23,14 +23,14 @@ QString modelName(const std::string& lineage) {
     return "shape-" + QString::number(graph::keyed(0,lineage),16) + "-";
 }
 
-std::optional<Model> Prototypes::select(const life::Entity& entity) {
+std::optional<Model> Prototypes::select(const botanist::Entity& entity) {
     // Retain stock trees on the original fixed-patch path.
-    if (entity.form!=life::Form::Tuft) return std::nullopt;
-    const auto spec = life::prototypeOf(entity);
+    if (entity.form!=botanist::Form::Tuft) return std::nullopt;
+    const auto spec = plantae::prototypeOf(entity);
     if (!spec) return std::nullopt;
     return add(*spec,spec->lineageId);
 }
-Model Prototypes::add(const life::Prototype& spec,const std::string& modelKey) {
+Model Prototypes::add(const plantae::Prototype& spec,const std::string& modelKey) {
     const auto key = std::pair{modelKey,spec.variant};
     if (auto it = cache.find(key); it != cache.end()) return it->second;
     if (cache.size()>=64 || spec.variant>3) throw std::runtime_error("Surface prototype limit exceeded");

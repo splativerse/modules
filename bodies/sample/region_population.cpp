@@ -16,7 +16,7 @@ namespace {
 using cube::faceRegions, cube::frames;
 constexpr int span = cube::cellsPerRegion, pitch = cube::plotsPerCell, width = span*pitch;
 constexpr double degree = 180./std::numbers::pi;
-using Growth = std::shared_ptr<const life::GrowthReport>;
+using Growth = std::shared_ptr<const botanist::GrowthReport>;
 
 constexpr int faceCells = span*faceRegions, side = span+2;
 bool inside(int col,int row) { return col>=0 && row>=0 && col<span && row<span; }
@@ -179,16 +179,16 @@ void survey(graph::Graph& world, graph::Entry& host, const Region& region,
         const auto& growth = query.inspect(host.id,"life.growth");
         if (growth.status == graph::Status::Inapplicable) continue; // no liquid season
         if (!growth.value.whole) throw std::runtime_error("Unresolved regional growth: "+growth.value.none);
-        plot.growth = std::static_pointer_cast<const life::GrowthReport>(growth.value.whole);
+        plot.growth = std::static_pointer_cast<const botanist::GrowthReport>(growth.value.whole);
     }
 }
 
 struct Candidate {
-    life::Placement root;
+    botanist::Placement root;
     const RegionPlot* plot;
     double x, z; // metres in the receiving chart
 
-    const life::GrowthShape& shape() const { return plot->growth->shapes[root.shape]; }
+    const botanist::GrowthShape& shape() const { return plot->growth->shapes[root.shape]; }
 };
 
 // Only stems within a stem gap of a cell edge can touch a neighbour.
@@ -199,12 +199,12 @@ std::vector<bool> contacts(const std::vector<Candidate>& roots, double pitchM) {
     std::map<Key,std::vector<size_t>> edges;
     for (size_t i=0; i<roots.size(); ++i) {
         const auto& p = roots[i].root;
-        if (std::max(std::abs(p.eastM),std::abs(p.northM)) < .5*pitchM-life::stemGapM) continue;
+        if (std::max(std::abs(p.eastM),std::abs(p.northM)) < .5*pitchM-botanist::stemGapM) continue;
         const auto& cell = *roots[i].plot->owner;
         edges[{cell.face,cell.x,cell.z}].push_back(i);
     }
     std::vector<bool> excluded(roots.size());
-    std::vector<life::RootContact> local;
+    std::vector<botanist::RootContact> local;
     for (const auto& [key,own] : edges) {
         local.clear();
         const auto [face,x,z] = key;
@@ -225,7 +225,7 @@ std::vector<bool> contacts(const std::vector<Candidate>& roots, double pitchM) {
             }
         }
         if (local.size()==own.size()) continue;
-        const auto lost = life::excludedRoots(local);
+        const auto lost = botanist::excludedRoots(local);
         for (size_t k=0; k<own.size(); ++k) excluded[own[k]] = lost[k];
     }
     return excluded;
@@ -320,7 +320,7 @@ RegionPopulation resolveRegion(graph::Graph& world, graph::Entry& host, const Re
     // Never retain rejected records outside the requested footprint.
     // Use owner pages only. Halo candidates still participate in competition.
     auto record = [&](const RegionPlot& plot, double x, double z, const std::string& id,
-                      const std::string& lineage, const char* reason, const life::GrowthShape* shape,
+                      const std::string& lineage, const char* reason, const botanist::GrowthShape* shape,
                       const std::string& parent, bool soilTest) {
         if (!inside(plot.col,plot.row) || !trace->contains(x/scale,z/scale)) return;
         if (++trace->considered > trace->limit) return;
@@ -335,10 +335,10 @@ RegionPopulation resolveRegion(graph::Graph& world, graph::Entry& host, const Re
     };
     RegionPopulation out;
     if (region.inspectCanopy) out.canopyCells.resize(span*span);
-    std::vector<life::Entity> members;
-    life::ExternalParents links;
-    std::vector<life::Stem> stems;
-    struct Source { const life::GrowthShape& shape; const RegionPlot& plot; };
+    std::vector<botanist::Entity> members;
+    botanist::ExternalParents links;
+    std::vector<botanist::Stem> stems;
+    struct Source { const botanist::GrowthShape& shape; const RegionPlot& plot; };
     std::vector<Source> sources;
     std::vector<Candidate> roots;
     if (!region.community) roots.reserve(woodyOnly ? 512 : 8192);
@@ -375,7 +375,7 @@ RegionPopulation resolveRegion(graph::Graph& world, graph::Entry& host, const Re
                 census->demand.expected=stand.canopy*stand.crownSlots;
             }
             for (auto e : stand.roots) {
-                const bool woody=e.stratum==life::Stratum::Canopy;
+                const bool woody=e.stratum==botanist::Stratum::Canopy;
                 if (census && woody) ++census->demand.admitted;
                 const double x=(col+.5)*field.pitchM+e.eastM,z=(row+.5)*field.pitchM-e.northM;
                 const bool cleared=!region.reservations.empty() &&
@@ -394,22 +394,22 @@ RegionPopulation resolveRegion(graph::Graph& world, graph::Entry& host, const Re
         // Life preserves ground competition in the placement order even
         // when the caller only wants the canopy.
         auto* demand = region.inspectCanopy && local ? &out.canopyCells[row*span+col].emplace().demand : nullptr;
-        const int limit = region.placementRevision == life::habitatPlacementRevision ? 12 : 6;
-        for (auto& p : life::place(population,id,field.pitchM,limit,woodyOnly ? 0 : 128,region.placementRevision,demand)) {
+        const int limit = region.placementRevision == botanist::habitatPlacementRevision ? 12 : 6;
+        for (auto& p : botanist::place(population,id,field.pitchM,limit,woodyOnly ? 0 : 128,region.placementRevision,demand)) {
             const auto& shape = growth.shapes[p.shape];
             const auto [dx,dz] = rotate(p.eastM,p.northM,cell.turns);
             const double x = (col+.5)*field.pitchM+dx, z = (row+.5)*field.pitchM+dz;
             // Keep one additional stem gap for neighbours that can veto
             // a borrowed parent but cannot reach this region themselves.
-            const double margin = 4. + (compete ? life::stemGapM : 0.);
+            const double margin = 4. + (compete ? botanist::stemGapM : 0.);
             if (!local && std::max(std::abs(x-half),std::abs(z-half))>half+margin) continue;
-            if (shape.form==life::Form::Tuft && !life::establishTuft(field.fine(x,z),p.id)) {
+            if (shape.form==botanist::Form::Tuft && !botanist::establishTuft(field.fine(x,z),p.id)) {
                 if (trace) record(plot,x,z,p.id,shape.lineageId,"soil",&shape,{},true);
                 continue;
             }
             if (!region.reservations.empty() &&
-                reserved(plot,x,z,life::basalRadiusM(shape.form,stageHeight(growth,shape,p.id)))) {
-                if (trace) record(plot,x,z,p.id,shape.lineageId,"authored-exclusion",&shape,{},shape.form==life::Form::Tuft);
+                reserved(plot,x,z,botanist::basalRadiusM(shape.form,stageHeight(growth,shape,p.id)))) {
+                if (trace) record(plot,x,z,p.id,shape.lineageId,"authored-exclusion",&shape,{},shape.form==botanist::Form::Tuft);
                 continue;
             }
             roots.push_back({std::move(p),&plot,x,z});
@@ -419,10 +419,10 @@ RegionPopulation resolveRegion(graph::Graph& world, graph::Entry& host, const Re
         if (woodyOnly) out.canopy=std::move(members);
         else {
             const graph::Point origin{host.id,centre(region),seconds,half,field.pitchM,reality,revision};
-            auto snapshot=std::make_shared<const life::Population>(origin,region.community->pool,std::move(members));
-            life::registerPopulation(land,stars::Planet,snapshot,"botanist.population");
+            auto snapshot=std::make_shared<const botanist::Population>(origin,region.community->pool,std::move(members));
+            botanist::registerPopulation(land,stars::Planet,snapshot,"botanist.population");
             graph::Sample census(world,land,origin);
-            out.population=std::static_pointer_cast<const life::Population>(census.get(host.id,"botanist.population").whole);
+            out.population=std::static_pointer_cast<const botanist::Population>(census.get(host.id,"botanist.population").whole);
             out.key=field.pageKey(region.face,region.x,region.z);
         }
         return out;
@@ -434,14 +434,14 @@ RegionPopulation resolveRegion(graph::Graph& world, graph::Entry& host, const Re
         if (trace) {
             const auto& shape = roots[i].shape();
             record(*plot,x,z,p.id,shape.lineageId,excluded ? "contact" : "established",
-                   &shape,{},shape.form==life::Form::Tuft);
+                   &shape,{},shape.form==botanist::Form::Tuft);
         }
         if (excluded) continue;
         const bool local = inside(plot->col,plot->row);
         if (!local && (woodyOnly || std::max(std::abs(x-half),std::abs(z-half))>half+4.)) continue;
         const auto& shape = roots[i].shape();
-        const bool tuft = shape.form==life::Form::Tuft;
-        if (region.inspectCanopy && local && shape.stratum == life::Stratum::Canopy)
+        const bool tuft = shape.form==botanist::Form::Tuft;
+        if (region.inspectCanopy && local && shape.stratum == botanist::Stratum::Canopy)
             ++out.canopyCells[plot->row*span+plot->col]->established;
         const double height = stageHeight(*plot->growth,shape,p.id);
         if (tuft) deposit(out.mat,x/field.pitchM,z/field.pitchM,height,field.pitchM);
@@ -457,14 +457,14 @@ RegionPopulation resolveRegion(graph::Graph& world, graph::Entry& host, const Re
         return out;
     }
     const double pad = field.border ? field.pitchM : 0.;
-    for (auto shoot : life::spread(stems,2*(half+pad),8*stems.size())) {
+    for (auto shoot : botanist::spread(stems,2*(half+pad),8*stems.size())) {
         const double x = shoot.eastM+half, z = shoot.northM+half;
         const int col = int(std::floor(x/field.pitchM)), row = int(std::floor(z/field.pitchM));
         if (col < -1 || col>span || row < -1 || row>span) continue;
         auto& plot = field.at(col,row);
         const auto& source = sources[shoot.parent];
         const auto& parentId = stems[shoot.parent].id;
-        if (!plot.growth || !life::establishTuft(field.fine(x,z),shoot.id)) {
+        if (!plot.growth || !botanist::establishTuft(field.fine(x,z),shoot.id)) {
             if (trace) record(plot,x,z,shoot.id,source.shape.lineageId,plot.growth ? "soil" : "no-growth",
                               nullptr,parentId,bool(plot.growth));
             continue;
@@ -478,7 +478,7 @@ RegionPopulation resolveRegion(graph::Graph& world, graph::Entry& host, const Re
             return shape.lineageId == source.shape.lineageId;
         });
         if (target!=shapes.end() && !region.reservations.empty() &&
-            reserved(plot,x,z,life::basalRadiusM(life::Form::Tuft,shoot.heightM))) {
+            reserved(plot,x,z,botanist::basalRadiusM(botanist::Form::Tuft,shoot.heightM))) {
             if (trace) record(plot,x,z,shoot.id,source.shape.lineageId,"authored-exclusion",&*target,parentId,true);
             continue;
         }
@@ -490,11 +490,11 @@ RegionPopulation resolveRegion(graph::Graph& world, graph::Entry& host, const Re
         const auto [east,north] = field.position(plot,x,z);
         shoot.eastM = east;
         shoot.northM = north;
-        const auto stand = life::stand(shoot,field.faces[cell.face],target->heightM,std::min(1.,plot.tuftCover));
+        const auto stand = botanist::stand(shoot,field.faces[cell.face],target->heightM,std::min(1.,plot.tuftCover));
         deposit(out.mat,x/field.pitchM,z/field.pitchM,stand.heightM,field.pitchM);
         if (!inside(col,row)) continue;
         if (!inside(source.plot.col,source.plot.row) && !links.contains(parentId))
-            links.emplace(parentId,life::ExternalPrimary{field.pageKey(owner.face,owner.x/span,owner.z/span),
+            links.emplace(parentId,botanist::ExternalPrimary{field.pageKey(owner.face,owner.x/span,owner.z/span),
                                                         source.shape.lineageId,source.shape.form,source.shape.stratum});
         members.push_back({shoot.id,target->lineageId,parentId,target->form,target->stratum,
                                 x/scale,-z/scale,shoot.turnDeg,stand.heightM,stand.dense});
@@ -506,12 +506,12 @@ RegionPopulation resolveRegion(graph::Graph& world, graph::Entry& host, const Re
     const auto pool = graph::Sample(world,land,origin).inspect(host.id,"life.pool");
     if (pool.status==graph::Status::Inapplicable && members.empty()) return out;
     if (!pool.value.is()) throw std::runtime_error("Unresolved regional pool: "+pool.value.none);
-    life::registerPopulation(land,stars::Planet,std::make_shared<const life::Population>(
+    botanist::registerPopulation(land,stars::Planet,std::make_shared<const botanist::Population>(
         origin,pool.value.text,std::move(members),std::move(links)));
     graph::Sample census(world,land,origin);
     const auto& count = census.get(host.id,"life.population");
     if (!count.whole) throw std::runtime_error("Unresolved regional population: "+count.none);
-    out.population = std::static_pointer_cast<const life::Population>(count.whole);
+    out.population = std::static_pointer_cast<const botanist::Population>(count.whole);
     out.key = field.pageKey(region.face,region.x,region.z);
     return out;
 }

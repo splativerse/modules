@@ -1036,8 +1036,8 @@ returns the registered population. Its lifetime is independent of the
 trace. The [worker format](../looks/README.md#explain-a-bounded-plant-population)
 documents coordinates and outcomes.
 
-The trace starts with primary candidates returned by `life::place` and
-shoots returned by `life::spread`. Earlier spacing and quota decisions
+The trace starts with primary candidates returned by `botanist::place` and
+shoots returned by `botanist::spread`. Earlier spacing and quota decisions
 inside those generators are outside its scope. The sampler records
 soil failures before discarding candidates, tests contacts across
 the halo and only reports local owners. It keeps the original cover
@@ -1159,7 +1159,7 @@ leave `page.population` empty.
   counts the primary and supplies its placement.
   Soil blends across faces. Stand variation uses the destination face.
 - After soil establishment, compare primary stems across cell edges in
-  each owner's chart. Life excludes contacts closer than 10 cm before
+  each owner's chart. Botanist excludes contacts closer than 10 cm before
   spread and deposition. Canopy wins over ground, then stable IDs decide
   priority within a layer. A rejected stem still participates in that
   single comparison pass. A neighbour up to 10 cm outside the 4 m strip

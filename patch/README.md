@@ -267,9 +267,9 @@ to return to the previous selection.
 
 [Botanist](../botanist/README.md#regional-competition) owns regional
 placement. Read `ground.layers.patch.surveys[].inputs.community` to see
-local inputs and cover. The physical survey skips Life's pool, cover
+local inputs and cover. The physical survey skips the historical pool, cover
 and growth queries. Plantae supplies the grass and flower meshes. The
-adapter retains the existing canopy palette for visual references and
+adapter binds the Plantae canopy palette by lineage and
 uses the existing population container for indexing. It omits the old
 tuft prototypes. Authored geographic exclusions run before delivery.
 [Replay](../shaders/README.md#distinguish-a-changed-answer-from-an-intentional-clearing)

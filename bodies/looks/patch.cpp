@@ -7,7 +7,7 @@
 #include "../system/biosphere.h"
 #include "../system/places.h"
 #include "../system/stars.h"
-#include <life/placement.h>
+#include <botanist/placement.h>
 #include <QCryptographicHash>
 #include <QJsonDocument>
 
@@ -34,7 +34,7 @@ struct Coast {
     }
 };
 
-Model proxy(const life::GrowthShape& shape) {
+Model proxy(const botanist::GrowthShape& shape) {
     return stock(shape.form,shape.heightM,shape.lineageId);
 }
 
@@ -111,7 +111,7 @@ QJsonObject build(const QJsonArray& catalogue, const QJsonObject& body, int perc
         const auto& reading = sample.inspect(key,"life.growth");
         if (reading.status == graph::Status::Inapplicable) { ++flooded; continue; }
         if (!reading.value.is() || !reading.value.whole) throw std::runtime_error(reading.value.none);
-        const auto growth = std::static_pointer_cast<const life::GrowthReport>(reading.value.whole);
+        const auto growth = std::static_pointer_cast<const botanist::GrowthReport>(reading.value.whole);
         ++dry;
         const auto cell = "plate-coast/1/" + std::to_string(host->seed) + "/" + std::to_string(plates.percent) + "/" + std::to_string(x) + "/" + std::to_string(z);
         if (!x && !z) {
@@ -133,7 +133,7 @@ QJsonObject build(const QJsonArray& catalogue, const QJsonObject& body, int perc
     const auto mixId = "surface-v1-" + QString::fromLatin1(digest(QJsonDocument(mix).toJson(QJsonDocument::Compact)));
     mix["id"] = mixId;
     report["surfaceMixId"] = mixId;
-    report["establishmentRevision"] = life::tuftEstablishmentRevision;
+    report["establishmentRevision"] = botanist::tuftEstablishmentRevision;
     report["primaryRejected"] = population.primaryRejected;
     report["secondaryRejected"] = population.secondaryRejected;
     report["establishedShoots"] = int(population.shoots.size());
@@ -143,23 +143,23 @@ QJsonObject build(const QJsonArray& catalogue, const QJsonObject& body, int perc
     graph::Sample poolSample(world,providers,origin);
     const auto pool = poolSample.get(key,"life.pool").text;
     const auto patchId = pool + "/plate-coast/1/" + std::to_string(plates.percent);
-    life::registerPopulation(providers,stars::Planet,land::resolvePopulation(population,origin,pool,patchId));
+    botanist::registerPopulation(providers,stars::Planet,land::resolvePopulation(population,origin,pool,patchId));
     graph::Sample census(world,providers,origin);
     const auto& reading = census.get(key,"life.population");
     if (!reading.whole) throw std::runtime_error(reading.none);
-    const auto members = std::static_pointer_cast<const life::Population>(reading.whole);
+    const auto members = std::static_pointer_cast<const botanist::Population>(reading.whole);
     summary = {{"count",reading.number},{"host",QString::fromStdString(key)},{"pool",QString::fromStdString(pool)},
                {"seconds",seconds},{"revision",QString::fromStdString(revision)},{"reality",QString::fromStdString(origin.reality)},
                {"centre",QJsonArray{coast.origin.latitude,coast.origin.longitude}},{"widthM",2*soil::FinePatch::halfWidthM}};
-    summary["rootContactRevision"] = life::rootContactRevision;
+    summary["rootContactRevision"] = botanist::rootContactRevision;
     summary["contactRejected"] = population.contactRejected;
     if (!population.roots.empty()) summary["firstId"] = QString::fromStdString(population.roots.front().id);
     if (!population.shoots.empty()) summary["firstShootId"] = QString::fromStdString(population.shoots.front().id);
     if (!entityId.isEmpty()) {
         if (const auto* e = members->find(entityId.toStdString())) {
             summary["entity"] = QJsonObject{{"id",entityId},{"parentId",QString::fromStdString(e->parentId)},
-                {"lineageId",QString::fromStdString(e->lineageId)},{"form",life::nameOf(e->form)},
-                {"stratum",life::nameOf(e->stratum)},{"eastM",e->eastM},{"northM",e->northM},
+                {"lineageId",QString::fromStdString(e->lineageId)},{"form",botanist::nameOf(e->form)},
+                {"stratum",botanist::nameOf(e->stratum)},{"eastM",e->eastM},{"northM",e->northM},
                 {"turnDeg",e->turnDeg},{"heightM",e->heightM},{"dense",e->dense}};
         } else summary["missingId"] = entityId;
     }
@@ -171,12 +171,12 @@ QJsonObject build(const QJsonArray& catalogue, const QJsonObject& body, int perc
         const auto& shape = root.shape;
         const auto supplied = custom ? shapes.select(*members->find(root.id)) : std::nullopt;
         const auto model = supplied ? *supplied : proxy(shape);
-        if (mode == Scatter::Strict && shape.form == life::Form::Tuft && ++low[{root.x,root.north}] > 13) continue;
+        if (mode == Scatter::Strict && shape.form == botanist::Form::Tuft && ++low[{root.x,root.north}] > 13) continue;
         const double scale = std::min({2.,52./model.height,root.heightM/model.height});
         if (scale < .01) { ++limited; continue; }
         if (scale < root.heightM/model.height) ++limited;
         if (!root.x && !root.north) {
-            const auto layer = shape.stratum == life::Stratum::Ground ? 0 : 1;
+            const auto layer = shape.stratum == botanist::Stratum::Ground ? 0 : 1;
             const double crown = scale*model.radius;
             ++centreCounts[layer];
             centreArea[layer] += places::pi*crown*crown;
@@ -200,7 +200,7 @@ QJsonObject build(const QJsonArray& catalogue, const QJsonObject& body, int perc
             const auto parent = proxy(sourceRoot.shape);
             const auto lineage = QString::fromStdString(sourceRoot.shape.lineageId);
             const auto& entity = *members->find(shoot.id);
-            const auto stand = meadow ? life::Stand{entity.heightM,entity.dense} : life::Stand{shoot.heightM,false};
+            const auto stand = meadow ? botanist::Stand{entity.heightM,entity.dense} : botanist::Stand{shoot.heightM,false};
             const auto v = parent.variant;
             const bool longBlades = meadow && stand.heightM > .46;
             const bool full = stand.dense || stand.heightM > 2*parent.height;
@@ -236,7 +236,7 @@ QJsonObject build(const QJsonArray& catalogue, const QJsonObject& body, int perc
         content += QJsonDocument(shapes.declarations).toJson(QJsonDocument::Compact);
         content += QJsonDocument(shapes.files).toJson(QJsonDocument::Compact);
         report["prototypeCount"] = shapes.declarations.size();
-        report["morphologyRevision"] = life::morphologyRevision;
+        report["morphologyRevision"] = plantae::morphologyRevision;
     }
     const auto id = (shapes.declarations.isEmpty() ? "coast-v2-" : "coast-v3-") + QString::fromLatin1(digest(content));
     report["id"] = id;

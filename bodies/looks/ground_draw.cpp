@@ -50,9 +50,9 @@ void GroundWindow::models(const QJsonObject& table,bool grouped) {
 GroundWindow::Groups GroundWindow::group(const land::Region& region,const land::RegionPopulation& page,bool audit) const {
     Groups result;
     constexpr int side=32, pitch=4;
-    std::array<std::vector<const life::Entity*>,side*side> bins;
+    std::array<std::vector<const botanist::Entity*>,side*side> bins;
     for (const auto& e : page.entities()) {
-        if (e.form!=life::Form::Tuft) {
+        if (e.form!=botanist::Form::Tuft) {
             result.draws.push_back(e);
             continue;
         }
