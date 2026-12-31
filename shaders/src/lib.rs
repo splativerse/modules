@@ -17,6 +17,7 @@ const PROVIDERS: &[(&str, &str, &str)] = &[
     ("botanist", "claims", "ground-claims"),
     ("lithos", "surface", "surface-moments-22f"),
     ("atmos", "volume", "extinction-per-m"),
+    ("planet", "planet", "upper-transfer-veil-2f"),
     ("hydros", "hydros", "height-m-foam-ice"),
     ("orbis", "field", "gaussian-light-22f"),
     ("astra", "field", "gaussian-light-22f"),
@@ -37,7 +38,10 @@ pub fn catalogue() -> Value {
                                 "sha256":format!("{:x}",Sha256::digest(s.code))})
                 })
                 .collect();
-            assert!(!stages.is_empty());
+            if kernel == "planet" && stages.is_empty() {
+                continue;
+            }
+            assert!(!stages.is_empty(), "missing stages for {owner}");
             entries.push(json!({"owner":owner,"kernel":kernel,"output":output,"stages":stages}));
         }
     }
@@ -55,8 +59,10 @@ mod tests {
             assert!(entries.is_empty());
             return;
         }
-        assert_eq!(entries.len(), 10);
-        assert_eq!(STAGES.len(), 17);
+        let planet = STAGES.iter().any(|s| s.name == "planet");
+        assert_eq!(entries.len(), 10 + usize::from(planet));
+        assert_eq!(STAGES.len(), 17 + usize::from(planet));
+        assert_eq!(entries.iter().any(|p| p["owner"] == "planet"), planet);
         for stage in STAGES {
             assert!(stage.code.starts_with(&0x07230203u32.to_le_bytes()));
             assert!(entries.iter().any(|p| p["stages"]

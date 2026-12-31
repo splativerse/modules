@@ -12,6 +12,7 @@ bin=$out/bodies/bin
 "$bin/splat-shaders" list
 "$bin/sample" --with=shaders --schema
 "$bin/sample" --with=shader-plantae --with=shader-botanist --schema
+"$bin/sample" --with=shader-planet --schema
 SPLATIVERSE_INSTALLATIONS="$PWD/$out/graphs.json" ../splativerse/splat module verify --all --profile shaders/profile.json
 python3 shaders/check.py "$bin/sample" "$bin/splat-shaders"
 ```
@@ -22,19 +23,30 @@ capabilities without a GPU or access to the checkout. A provider such as
 one form per stage with its Vulkan target and binary SHA-256. The four
 astronomical and planetary field producers share the same binary. The
 selection includes Sonus and excludes animal generation. Preview raster
-shaders remain in Studies. Rebuild after changing the shader sources.
+shaders remain in Studies. Rebuild both `sample` and `looks` after changing
+the shader sources. Earlier checkouts without `vulkan/planet.comp` can
+still build the original ten providers. Use current Studies for the
+single Planet Lab selector and the [catalogue check](STUDIES.md).
 
 Use `splat-shaders export NEW_DIRECTORY` to obtain the exact programs and
 manifest. To dispatch a sample per provider, prepare trusted local fixtures
 and the native Vulkan runner in the **same** Studies checkout using
-`make -C vulkan engine-test` there. The following check requires NumPy.
+`make -C vulkan engine` and `node vulkan/engine.mjs` there. Regenerate
+fixtures after switching revisions. The dispatch check requires NumPy.
 It verifies the exported programs against the sampler and uses the Studies
 runner to compare buffers with reference values. It also checks the shared
 stand's blade, head and pose counts.
 
 ```sh
+python3 shaders/check.py "$bin/sample" "$bin/splat-shaders" --studies ../studies
 python3 shaders/check.py "$bin/sample" "$bin/splat-shaders" --dispatch ../studies
 ```
+
+Both modes check the landing page, CLI and Vulkan module names, fixture
+owners and kernels, graph forms and stage digests before any dispatch.
+Compile both sides with the same `glslc`. A null `dispatch` means the
+check only inspected registration and assets. A measured result describes
+execution by the standalone runner. Neither mode starts Ray.
 
 ## Inspect a running worker
 

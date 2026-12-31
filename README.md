@@ -5,6 +5,7 @@ graph contract. Applications select the capabilities they use. The build
 can include several independent providers.
 See [one square metre](patch/README.md) to try the optional Rust providers.
 See [compute shader registration](shaders/README.md) to inspect and replay the optional Studies stages.
+Compare [Studies with the live providers](shaders/STUDIES.md) for coverage, test sites and known gaps.
 See [the native provider contract](provider/README.md) for Rust study ports.
 Use [the development commands](provider-dev/README.md) to list generators and replay a sample from JSON.
 

@@ -154,11 +154,14 @@ with TemporaryDirectory() as tmp:
         assert trace["evaluations"] and trace["cacheHits"] and not trace["changed"]
     assert audited == one and len(omitted) + len(lo) == one["detail"]["admitted"]
     assert not lo.keys() & {key for key, _ in omitted}
-    if b'plantae.compute' in subprocess.run([sample, '--with=shaders', '--schema'], capture_output=True).stdout:
+    shaders = subprocess.run([sample, '--with=shaders', '--schema'], capture_output=True)
+    if b'plantae.compute' in shaders.stdout:
+        providers = [p["provider"] for p in json.loads(shaders.stdout)["capabilities"]
+                     if p["provider"].endswith(".compute")]
         enabled = json.loads(subprocess.check_output([looks, 'p3', '--scenes', scenes, '--ray-forms', offer],
                              input=catalogue, env=dict(env, SPLATIVERSE_SURFACE_SHADERS='1')))
         active, = run(json.loads(enabled["files"]["surface.json"]), lower)
-        assert len(active["detail"].pop("registeredCompute")) == 10
+        assert sorted(active["detail"].pop("registeredCompute")) == sorted(providers)
         assert active == one
     assert lo and hi and not lo.keys() & hi.keys()
     assert {k:v for k,v in lo.items() if v[2]>=40} == {k:v for k,v in moved.items() if v[2]<46}

@@ -295,14 +295,16 @@ observer approaches from. The [surface sampler](../sample/README.md) owns
 ground influence and cross-boundary placement. Static resources remain
 readable for historical scenes and compatibility tests.
 
-For living surfaces, `looks` prepares the [Life shapes](https://github.com/splativerse/life#generate-a-rooted-plant)
+[Life](../../life/README.md) determines biosphere occurrence.
+[Botanist](../../botanist/native/README.md) supplies established roots.
+For living surfaces, `looks` prepares [Plantae shapes](../../plantae/README.md)
 for the scene. Revision 2 provides 24 tuft meshes and 18 woody meshes,
 including pole, compact and branching forms. The material library
 distinguishes opaque bark and translucent foliage. A positive trunk
 radius gives the renderer a solid contact dimension. Each worker checks
 the pool ID and reads a compact `palette` in `surface.json`. Each entry
 holds lineage ID, variant, model name and measured height in metres.
-At startup each worker checks the height against the matching Life
+At startup each worker checks the height against the matching Plantae
 prototype and discards the geometry. Regional requests reuse the verified
 table and need no OBJ files. Older manifests without a palette or
 morphology revision use the original tuft names and stock trees.
@@ -310,7 +312,7 @@ morphology revision use the original tuft names and stock trees.
 Revision 3 adds six flexible flowering herbs. The table now has 48
 plant models and can share a scene with the 12 mineral shapes. A
 lineage can have multiple models with the same variant index. Use
-the model name and variant together when resolving geometry. Life
+the model name and variant together when resolving geometry. Plantae
 chooses the shape after establishment and supplies the measured top.
 The worker preserves the lineage, root ID, parent and supported
 height. For an accepted flowering root, inspection adds
@@ -391,7 +393,7 @@ resources without this field use the original half-degree relief slope.
 A frozen sea still assumes a level interface.
 
 For living surfaces, `placementRevision` in the receipt and resource
-selects Life's root placement rules. Revision 3 uses the expected crown
+selects Botanist's root placement rules. Revision 3 uses the expected crown
 area over supported sizes. The worker reads older resources without that
 field as revision 2, which budgets mature crown area. The resource hash
 changes when placement rules change. The species pool and stable root
@@ -399,7 +401,7 @@ keys use their original revisions.
 
 ### Habitat profile for review
 
-Build with the matching Life provider on `feature/habitat-populations`.
+Use the [integrated build](../../README.md) with `--with-life`.
 Set `SPLATIVERSE_SURFACE_PROFILE=habitat-v1` when producing a **new**
 scene. Living surfaces record placement and morphology revisions 4.
 Surveyed mineral plates also record `chipSupplyRevision` 1. Leaving the
@@ -411,7 +413,7 @@ budget. Inspection can report `upright-tuft`, `layered-crown`,
 Send `"inspectCanopy": true` on a living region request for a row-major
 `canopyCells` array. Each resolved plot reports projected `cover`,
 expected stems from crown size (`expected`), local `limit`, roots
-`admitted` by Life and `established` after regional competition.
+`admitted` by Botanist and `established` after regional competition.
 A null entry means the plot had no growth report. These counts precede
 renderer selection. Omit the flag for ordinary delivery.
 
@@ -473,7 +475,7 @@ one shape can appear at many sizes. Older manifests without this field
 retain the 12 cm diameter. Unknown revisions fail to load. Block and
 plant placement keys stay fixed. The new size can change which chips fit.
 
-On mixed pages `basalContactRevision: 1` reserves Life's basal disk for
+On mixed pages `basalContactRevision: 1` reserves Botanist's basal disk for
 each established root and shoot before delivery limits. It uses growth
 form and resolved height. A change in the visible trunk base alone leaves
 stone placement intact. Resources without the field retain the previous
