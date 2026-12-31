@@ -56,7 +56,7 @@ pub struct Repeat {
 
 // Studies plantae/src/grow.js randomStream. Keep this crate independent
 // of the growth implementation. Only the two placement streams use it.
-fn stream(mut seed: u32) -> impl FnMut() -> f64 {
+pub(super) fn stream(mut seed: u32) -> impl FnMut() -> f64 {
     move || {
         seed = seed.wrapping_add(0x6d2b79f5);
         let mut t = (seed ^ (seed >> 15)).wrapping_mul(seed | 1);
@@ -74,30 +74,8 @@ impl Provider for GrassRepeats {
     type Output = Vec<Repeat>;
 
     fn generate(owner: u64, mut site: Site) -> Result<Vec<Repeat>, Invalid> {
-        fraction("density", site.density)?;
-        if !site.side_m.is_finite() || site.side_m <= 0. {
-            return Err(Invalid("side_m"));
-        }
-        // Canonical order fixes both accumulation and nearest-parent ties.
-        site.founders.sort_unstable_by_key(|f| f.id);
-        if site.founders.windows(2).any(|p| p[0].id == p[1].id) {
-            return Err(Invalid("duplicate founder"));
-        }
-        for f in &site.founders {
-            if !f.x.is_finite() || !f.y.is_finite() {
-                return Err(Invalid("founder position"));
-            }
-            if !f.reach_m.is_finite() || f.reach_m <= 0. {
-                return Err(Invalid("reach_m"));
-            }
-            fraction("water", f.water)?;
-        }
-        if site.founders.is_empty() || site.density == 0. {
-            return Ok(Vec::new());
-        }
         let seed = owner as u32 ^ ((owner >> 32) as u32).wrapping_mul(0x9e3779b9);
-        let mut candidates = grass_patch(owner, seed, &site);
-
+        let mut candidates = candidates(owner, &mut site)?;
         // botanist/src/space.js populate(): take a shuffled prefix of
         // full-density candidates before any local rejections.
         let count = (candidates.len() as f64 * site.density).round() as usize;
@@ -111,6 +89,39 @@ impl Provider for GrassRepeats {
     }
 }
 
+/// Apply the stand's density to the stable draw of each cell. Unlike
+/// the fixed-budget survey, admitted locations survive a density increase.
+pub fn stand_repeats(owner: u64, mut site: Site) -> Result<Vec<Repeat>, Invalid> {
+    let mut result = candidates(owner, &mut site)?;
+    result.retain(|r| r.draw < site.density * r.probability);
+    Ok(result)
+}
+
+fn candidates(owner: u64, site: &mut Site) -> Result<Vec<Repeat>, Invalid> {
+    fraction("density", site.density)?;
+    if !site.side_m.is_finite() || site.side_m <= 0. {
+        return Err(Invalid("side_m"));
+    }
+    // Canonical order fixes both accumulation and nearest-parent ties.
+    site.founders.sort_unstable_by_key(|f| f.id);
+    if site.founders.windows(2).any(|p| p[0].id == p[1].id) {
+        return Err(Invalid("duplicate founder"));
+    }
+    for f in &site.founders {
+        if !f.x.is_finite() || !f.y.is_finite() {
+            return Err(Invalid("founder position"));
+        }
+        if !f.reach_m.is_finite() || f.reach_m <= 0. {
+            return Err(Invalid("reach_m"));
+        }
+        fraction("water", f.water)?;
+    }
+    if site.founders.is_empty() || site.density == 0. {
+        return Ok(Vec::new());
+    }
+    let seed = owner as u32 ^ ((owner >> 32) as u32).wrapping_mul(0x9e3779b9);
+    Ok(grass_patch(owner, seed, site))
+}
 // plantae/src/prairie.js grassPatch at full density, without canRoot.
 // Keep cells crossing an owner edge for the common occupancy resolver.
 fn grass_patch(owner: u64, seed: u32, site: &Site) -> Vec<Repeat> {

@@ -69,3 +69,57 @@ negative Z north. Coordinates are in metres. The stem reaches the
 recorded flower tip and the tallest folded blade reaches the tuft height.
 The gold disk and petals extend beyond the stem tip. These thin surfaces
 are intended for viewing, without enclosed volumes or collision hulls.
+
+## Export a seed-head stand
+
+From the modules workspace, compare the mature upright Prairie grass
+preset with [Studies a02a0b8](https://github.com/splativerse/studies/tree/a02a0b8/plantae).
+The example calls Plantae for each crown, Botanist for water, light and
+repeat placement, and Plantae again for the resolved shoots and organs.
+Only the development example depends on both crates. The nine-root
+layout is a comparison fixture. World roots come from the placement query.
+
+```sh
+cargo run --locked --release -p plantae --example plantae -- stand \
+  --preset "Prairie grass" --seed 42 --set mode=Stand \
+  --set "reproduction=Seed heads" --set grassDensity=70 \
+  --preview heads.png --export glb=heads.glb --json heads.json \
+  --export blades=blades.bin --export poses=poses.bin
+```
+
+Each output is optional. The seed is an unsigned 32-bit integer. Density
+ranges from 0 to 150 and defaults to 100. Set it to zero to see only the
+founders. Other presets, organs and settings are outside this comparison.
+Use the seed and density in the native JSON to repeat the command.
+
+The PNG is a CPU inspection view with simple lighting and a flat soil
+swatch. Only the plants go into the GLB. Use a viewer with
+`EXT_mesh_gpu_instancing` support. One detailed focal plant and eight
+lighter neighbours supply the shapes for 98 additional poses at seed
+42 and density 70. Repeats use fewer stem segments. The expanded
+scene has 220,805 vertices and 223,394 triangles.
+
+### Inspect blade records
+
+The raw buffers are headerless, little endian and Y up in metres. The
+JSON gives each plant's zero-based `first_blade` and its array of blades.
+The 64-byte shape matches the four vectors of the Studies Vulkan
+`BLADE` record for upright grass, in founder-local coordinates.
+
+| Offset | Three floats | Fourth float |
+| --- | --- | --- |
+| 0 | Root of blade | Length |
+| 16 | Direction | Half width |
+| 32 | Side vector | Bend |
+| 48 | Linear RGB | Twist (style zero) |
+
+Each 16-byte pose contains a zero-based founder index (u32), x, z and
+turn in radians (three f32). The first nine poses are the founders.
+Rotate the three vectors about Y and translate the origin by (x, 0, z)
+once. Keep colour unchanged. Stems and seed heads are in the JSON and
+GLB. These buffers are for comparison with a shader experiment. They
+do not add a Ray scene format.
+
+For local CPU timings use
+`cargo test --locked --release -p plantae --example plantae -- --ignored --nocapture`.
+The three measurements exclude file output, graphics transfers and drawing.

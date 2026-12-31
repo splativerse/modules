@@ -4,6 +4,7 @@
 
 use serde::Serialize;
 pub mod prairie;
+pub mod stand;
 
 #[derive(Debug, Serialize, PartialEq)]
 pub struct Decision {

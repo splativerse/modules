@@ -47,6 +47,11 @@ either representation. Keep them lossless through replay.
 
 ## Compare with Studies
 
+For an instanced GLB, inspection PNG and raw blade and pose buffers,
+[export a seed-head stand](../plantae/README.md#export-a-seed-head-stand).
+The provider smoke check compares three densities and validates the
+exported geometry counts and binary layouts.
+
 For the [Studies CLI](https://github.com/splativerse/studies/tree/572616e/cli),
 run the following from its checkout with Three.js available to Plantae.
 Compare `scale.reachM` against `output.reach_m` in the first grass

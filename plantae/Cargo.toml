@@ -11,3 +11,7 @@ serde = { version = "1", features = ["derive"] }
 
 [dev-dependencies]
 splat-provider-dev = { path = "../provider-dev" }
+botanist = { path = "../botanist" }
+serde_json = { version = "1", features = ["float_roundtrip"] }
+glam = "0.30"
+png = "0.17"

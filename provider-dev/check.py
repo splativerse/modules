@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 import subprocess
 import sys
+from stand import check_stand
 
 
 def call(binary, *args, data=None, error=False):
@@ -62,6 +63,7 @@ def check(directory):
                   "-", data=json.dumps(cover))["output"]
     assert abs(answer["ground"] - 0.6808346862359432) < 1e-14
     assert abs(answer["canopy"] - 0.3959475760855745) < 1e-14
+    check_stand(directory / "plantae")
     print("Replayed", len(names), "providers:", ", ".join(sorted(names)))
 
 

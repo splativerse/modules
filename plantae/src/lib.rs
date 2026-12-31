@@ -5,6 +5,7 @@
 use serde::Serialize;
 pub mod grass;
 pub mod mesh;
+pub mod organ;
 pub use grass::{grow_grass, Grass, GrassGrowth};
 
 /// Heights end at the shoot tip. Radii reserve ground at the base.

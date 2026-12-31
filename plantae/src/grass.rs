@@ -1,4 +1,5 @@
 //! Mature prairie shoot and crown envelopes, Studies aa54ea8.
+use super::organ::{self, Blade, Organs};
 use super::{around, energy, fold_seed, shoot, unit, Stream, Vector, TURN};
 use serde::Serialize;
 use splat_provider::{fraction, Invalid, Provider};
@@ -56,15 +57,14 @@ impl Provider for GrassEnvelope {
 }
 
 // grow.js leaf geometry and season.js applyCondition() before ageing.
-// Only the leaf endpoint affects this envelope. Advance the study stream
-// over its side, colour and twist draws without constructing a mesh.
+// Sharing the stream keeps envelope queries and detailed growth in sync.
 fn measure_blades(
     growth: &mut GrassGrowth,
     points: &[Vector; 19],
     rng: &mut Stream,
     turn: f64,
-    spread: f64,
-    length: f64,
+    (spread, blade, length): (f64, f64, f64),
+    mut organs: Option<&mut Organs>,
     count: usize,
 ) {
     for k in 0..count {
@@ -78,12 +78,25 @@ fn measure_blades(
         dir = unit(dir);
         dir[1] = dir[1].max(0.96 - 0.76 * spread);
         dir = unit(dir);
-        rng.draw(); // Side.
+        let rotation = (rng.draw() - 0.5) * 1.48;
         let len = length * ((0.65 + 0.58 * rng.draw()) * (1.24 - 0.5 * f));
-        rng.draw(); // Colour.
-        rng.draw(); // Chlorophyll.
+        let brightness = 0.28 + rng.draw() * 0.73 + f * 0.24;
+        let tint = 0.09 * f.powi(3) * rng.draw();
         let bend = (0.18 + 0.39 * rng.draw()) * (1.0 - 0.17 * 0.7);
-        rng.draw(); // Twist.
+        let twist = rng.draw() * 2. - 1.;
+        if let Some(out) = organs.as_deref_mut() {
+            out.blades.push(Blade {
+                origin,
+                dir,
+                side: organ::side(dir, rotation),
+                len,
+                half: (0.002 + blade * 0.019).min(len * (0.008 + 0.056 * blade)),
+                brightness,
+                tint,
+                bend,
+                twist,
+            });
+        }
         growth.include([
             origin[0] + len * dir[0],
             origin[1] + len * (dir[1] - bend),
@@ -109,6 +122,34 @@ pub fn grow_grass(seed: u64, moisture: f64, form: Grass) -> GrassGrowth {
 // The pilot consumes primary tips and bases only. Skip leaf tangents
 // and radial distances unless a caller needs the full crown.
 pub(super) fn grow(seed: u64, moisture: f64, form: Grass, crown: bool) -> GrassGrowth {
+    develop(seed, energy(moisture), form, crown, None)
+}
+
+/// Materialize organs once per founder. Input light is the fraction of
+/// incident daylight reaching its crown after neighbour occlusion.
+pub fn seed_grass(
+    seed: u64,
+    moisture: f64,
+    transmission: f64,
+    form: Grass,
+) -> Result<(GrassGrowth, Organs), Invalid> {
+    let water = fraction("moisture", moisture)?;
+    let light = fraction("transmission", transmission)?;
+    let daylight = 900. * (0.27 * 0.87 + 0.30 * 0.46 + 0.31 + 0.12 * 0.12);
+    let available = energy(water) * (light * (daylight + 310.) / (daylight * light + 310.)).sqrt();
+    let mut organs = Organs::default();
+    let growth = develop(seed, available, form, true, Some(&mut organs));
+    organs.ripen(fold_seed(seed), growth.reach_m);
+    Ok((growth, organs))
+}
+
+fn develop(
+    seed: u64,
+    energy: f64,
+    form: Grass,
+    crown: bool,
+    mut organs: Option<&mut Organs>,
+) -> GrassGrowth {
     // botanist/src/model.js form traits over the Prairie grass preset.
     let (stature, habit, spread, blade): (f64, f64, f64, f64) = match form {
         Grass::Grama => (0.32, 0.25, 0.70, 0.11),
@@ -121,7 +162,7 @@ pub(super) fn grow(seed: u64, moisture: f64, form: Grass, crown: bool) -> GrassG
         Grass::Indiangrass => (1.85, 0.42, 0.44, 0.21),
         Grass::Perennial => (1.10, 0.31, 0.44, 0.18),
     };
-    let energy = energy(moisture);
+
     let reach = stature * (0.12 + 0.88 * energy);
     let shoots = 1 + (31.0 * (1.0 - habit).powi(2)).round() as usize;
     let count = ((5.0 + energy * 8.0) * (1.37 - 0.52 * blade)).round() as usize;
@@ -164,6 +205,9 @@ pub(super) fn grow(seed: u64, moisture: f64, form: Grass, crown: bool) -> GrassG
         if !crown {
             continue;
         }
+        if let Some(out) = organs.as_deref_mut() {
+            out.shoots.push(points);
+        }
         for point in points {
             growth.include(point);
         }
@@ -174,8 +218,8 @@ pub(super) fn grow(seed: u64, moisture: f64, form: Grass, crown: bool) -> GrassG
             &points,
             &mut axis,
             turn,
-            spread,
-            length * (0.32 + 0.36 * blade),
+            (spread, blade, length * (0.32 + 0.36 * blade)),
+            organs.as_deref_mut(),
             count,
         );
     }
