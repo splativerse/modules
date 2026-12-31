@@ -8,8 +8,8 @@ for its seed, coordinates or asset.
 ## Run the comparison
 
 From the modules checkout, use the [build prerequisites](../README.md).
-The integrated example also needs the application review branch and the
-Ray CPU terrain probe. The subshell keeps installation changes local.
+The integrated example also needs [the application](https://github.com/splativerse/splativerse)
+on `main` and the Ray CPU terrain probe. The subshell keeps installation changes local.
 
 ```sh
 python3 build.py --latentverse ../latentverse --with-life --with-patch

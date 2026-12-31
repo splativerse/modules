@@ -18,9 +18,9 @@ cargo test --locked --workspace
 cargo build --release --locked -p scene-attach
 ```
 
-With [the application](https://github.com/splativerse/splativerse) on the
-M7.1 review branch, select this build for one shell. The last command
-uses the atlas example bundled with Bodies.
+Check out [the application](https://github.com/splativerse/splativerse)
+on `main` alongside this repository. Select this build for one shell.
+The last command uses the atlas example bundled with Bodies.
 
 ```sh
 export SPLATIVERSE_INSTALLATIONS="$PWD/build/live/graphs.json"
