@@ -34,6 +34,13 @@ def check(directory):
             assert result == call(binary, *args, saved)
             assert result == call(binary, *args, "-", data=saved)
             call(binary, *args, json.dumps({**spec["example"], "typo": 0}), error=True)
+            if name == "materia.tiles":
+                site = result["input"].copy()
+                assert site.pop("world_sampler") == 2
+                v1 = call(binary, *args, json.dumps(site))["output"]
+                assert v1 != result["output"]
+                assert v1 == call(binary, *args, json.dumps(dict(site, world_sampler=1)))["output"]
+                call(binary, *args, json.dumps(dict(site, world_sampler=3)), error=True)
             if name == "botanist.grass_repeats":
                 site = result["input"]
                 site["founders"][0]["id"] = 2**64 - 1

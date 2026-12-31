@@ -42,17 +42,28 @@ pub struct Coordinates {
     pub z_m: f64,
     pub tile_m: f64,
     pub world: bool,
+    #[serde(default = "original_sampler")]
+    pub world_sampler: u8,
+}
+
+fn original_sampler() -> u8 {
+    1
 }
 
 impl Provider for Tiles {
     const NAME: &'static str = "materia.tiles";
-    const REVISION: u32 = 1;
+    const REVISION: u32 = 2;
     type Input = Coordinates;
     type Output = Vec<crate::tiling::Tap>;
 
     fn generate(owner: u64, site: Coordinates) -> Result<Self::Output, Invalid> {
         let seed = u32::try_from(owner).map_err(|_| Invalid("seed"))?;
-        let patch = crate::tiling::patch_samples(site.x_m, site.z_m, site.tile_m, seed, site.world)
+        let sample = match site.world_sampler {
+            1 => crate::tiling::patch_samples,
+            2 => crate::tiling::rotated_samples,
+            _ => return Err(Invalid("world_sampler")),
+        };
+        let patch = sample(site.x_m, site.z_m, site.tile_m, seed, site.world)
             .ok_or(Invalid("coordinates"))?;
         Ok(patch.taps().to_vec())
     }

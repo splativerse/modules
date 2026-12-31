@@ -57,3 +57,25 @@ The compact ice control holds 917 kg, 1 m³ and 9.81 m/s² fixed. It floats
 fixture (422 kg/m³). These are prescribed densities. Phase, pressure and
 temperature checks belong to the medium provider. The prediction omits
 surface tension, air buoyancy, drag, contacts and time integration.
+
+## Select a sampler from a Studies export
+
+Pass the exported tile seed, width and the recipe's `worldSampler` as
+`world_sampler` to the [development command](../provider-dev/README.md).
+Revision 2 of `materia.tiles` accepts both algorithms. Omit the field or
+use 1 to replay the original translation. Use 2 for the bent lattice and
+rotations in [Studies 572616e](https://github.com/splativerse/studies/blob/572616e/materials/tiling.js).
+Both versions return the same grid when `world` is false.
+
+```sh
+cargo run -q --locked -p materia --example materia -- sample materia.tiles 263056 \
+  '{"x_m":-0.3,"z_m":0.2,"tile_m":1,"world":true,"world_sampler":2}'
+```
+
+In Rust use `tiling::rotated_samples` for version 2. Iterate over
+`taps()` for directional channels. Each tap gives a rotation in radians
+from world X/Z to image X/Y, omitted from JSON at zero. For a top-left
+image and tangent +Y normals, flip the vertical component into the
+image frame, undo the rotation and transform back before accumulating.
+The scalar `blend` helper has no normal conversion. A renderer that
+only translates tiles can use the source maps with different placement.

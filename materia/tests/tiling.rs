@@ -110,3 +110,29 @@ fn invalid_scale_or_coordinates_have_no_samples() {
     }
     assert!(patch_samples(1e20, 0.0, 1.0, 0, true).is_none());
 }
+
+#[test]
+fn rotated_sampler_matches_studies_and_preserves_grid_mode() {
+    use materia::tiling::rotated_samples;
+    // Studies 572616e, materials/tiling.js patchSamples, worldSampler 2.
+    let patch = rotated_samples(-0.3, 0.2, 1., 263056, true).unwrap();
+    let expected = [
+        [1.3165224298616802, 0.3241935851112454, 0.11371035230742023],
+        [0.18024550382870314, 0.3781347842900877, 0.8787169413800511],
+        [
+            0.26343191612202516,
+            -0.30875730662741036,
+            0.007572706312528632,
+        ],
+    ];
+    for (tap, [u, v, w]) in patch.taps().iter().zip(expected) {
+        assert!((tap.u - u).abs() < 1e-12 && (tap.v - v).abs() < 1e-12);
+        assert!((tap.weight - w).abs() < 1e-12);
+        assert!(tap.rotation_rad.abs() <= 0.86);
+    }
+    assert_eq!(
+        rotated_samples(-0.3, 0.2, 1., 263056, false),
+        patch_samples(-0.3, 0.2, 1., 263056, false)
+    );
+    assert!(rotated_samples(f64::MAX, 0., 1., 1, true).is_none());
+}

@@ -7,6 +7,13 @@ pub struct Tap {
     pub u: f64,
     pub v: f64,
     pub weight: f64,
+    /// Rotation from world X/Z into the top-left image frame.
+    #[serde(skip_serializing_if = "zero")]
+    pub rotation_rad: f64,
+}
+
+fn zero(angle: &f64) -> bool {
+    *angle == 0.0
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -47,9 +54,11 @@ impl PatchSamples {
     }
 }
 
-fn offset(i: u32, j: u32, seed: u32) -> (f64, f64) {
+fn offset(i: u32, j: u32, seed: u32, rotated: bool) -> (f64, f64) {
     // Math.imul and >>> in the study retain the low 32 bits.
-    let mut h = i.wrapping_mul(1_597_334_677) ^ j.wrapping_mul(3_812_015_801) ^ seed;
+    let x = i.wrapping_mul(1_597_334_677);
+    let y = j.wrapping_mul(3_812_015_801);
+    let mut h = (if rotated { x.wrapping_add(y) } else { x ^ y }) ^ seed;
     h = (h ^ (h >> 16)).wrapping_mul(0x7feb352d);
     h = (h ^ (h >> 15)).wrapping_mul(0x846ca68b);
     h ^= h >> 16;
@@ -78,6 +87,29 @@ pub fn patch_samples(
     seed: u32,
     world: bool,
 ) -> Option<PatchSamples> {
+    sample(x_m, z_m, tile_m, seed, world, false)
+}
+
+/// Studies worldSampler 2. Bend the weight lattice while preserving the
+/// physical scale of each patch. Use each tap's rotation for normal maps.
+pub fn rotated_samples(
+    x_m: f64,
+    z_m: f64,
+    tile_m: f64,
+    seed: u32,
+    world: bool,
+) -> Option<PatchSamples> {
+    sample(x_m, z_m, tile_m, seed, world, true)
+}
+
+fn sample(
+    x_m: f64,
+    z_m: f64,
+    tile_m: f64,
+    seed: u32,
+    world: bool,
+    rotated: bool,
+) -> Option<PatchSamples> {
     if !tile_m.is_finite() || tile_m <= 0.0 {
         return None;
     }
@@ -91,19 +123,23 @@ pub fn patch_samples(
             u: u + 0.5,
             v: v + 0.5,
             weight: 1.0,
+            rotation_rad: 0.0,
         }));
     }
 
-    let a = (u - v * 0.57735026919) * 1.35;
-    let b = v * 1.55884572681;
+    let mut a = (u - v * 0.57735026919) * 1.35;
+    let mut b = v * 1.55884572681;
+    if rotated {
+        a += 0.31 * (2.17 * v + 0.51 * u).sin();
+        b += 0.27 * (1.43 * u - 0.84 * v).sin();
+    }
     let (i, j) = (a.floor(), b.floor());
-    if i.abs().max(j.abs()) >= (1_u64 << 53) as f64 {
+    if !i.is_finite() || !j.is_finite() || i.abs().max(j.abs()) >= (1_u64 << 53) as f64 {
         return None;
     }
     let (s, t) = (a - i, b - j);
-    // Cast through signed integers so negative indices wrap like JS bitwise operands.
-    let (i, j) = (i as i64 as u32, j as i64 as u32);
-    let (next_i, next_j) = (i.wrapping_add(1), j.wrapping_add(1));
+    // Keep signed coordinates for rotation about the lattice vertex.
+    let (next_i, next_j) = (i + 1.0, j + 1.0);
     let triangle = if s + t <= 1.0 {
         [(i, j, 1.0 - s - t), (next_i, j, s), (i, next_j, t)]
     } else {
@@ -114,11 +150,21 @@ pub fn patch_samples(
         ]
     };
     let taps = triangle.map(|(i, j, w)| {
-        let (du, dv) = offset(i, j, seed);
+        let (du, dv) = offset(i as i64 as u32, j as i64 as u32, seed, rotated);
+        let (u, v, rotation_rad) = if rotated {
+            let angle = ((du * 7.0).fract() - 0.5) * 1.72;
+            let (sin, cos) = angle.sin_cos();
+            let x = u - (i + j * 0.5) / 1.35;
+            let z = v - j / 1.55884572681;
+            (du + cos * x - sin * z, dv + sin * x + cos * z, angle)
+        } else {
+            (u + 0.5 + du, v + 0.5 + dv, 0.0)
+        };
         Tap {
-            u: u + 0.5 + du,
-            v: v + 0.5 + dv,
+            u,
+            v,
             weight: w.powi(4),
+            rotation_rad,
         }
     });
     let total = taps.iter().map(|tap| tap.weight).sum::<f64>();
