@@ -24,6 +24,8 @@ public:
     GroundWindow(const GroundWindow&) = delete;
     void install(graph::Module&, const QJsonObject&);
     void models(const QJsonObject&);
+    std::optional<land::Community> community(const life::Pool&) const;
+    double height(const QString& kind,int variant) const { return heights.at({kind,variant}); }
     QJsonObject append(const QJsonObject&, RegionRecords&, int& limited, bool audit) const;
     QJsonObject draw(graph::Graph&, graph::Entry&, const land::Region&, double, const QJsonArray&);
     QJsonObject inspect(graph::Graph&, graph::Entry&, const land::Region&, double, const QJsonObject&);

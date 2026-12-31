@@ -241,3 +241,36 @@ still compete for page capacity, and the original population does not
 yet participate in the new graph's per-root occupancy. This is an
 intermediate comparison for near detail. Continuous cover through
 the horizon and visual parity with the dense stand are still open.
+
+## Try Botanist as the population provider
+
+The [community profile](community.json) is optional. From the Modules
+checkout with adjacent application, Latentverse and Ray checkouts, build
+the native patch installation as above. Check the registration, then
+visit the installed prairie route.
+
+```sh
+export SPLATIVERSE_INSTALLATIONS="$PWD/build/live-patch/graphs.json"
+export SPLATIVERSE_TERRAIN_PROBE="$PWD/../ray/build/wind_fetch"
+../splativerse/splat module verify --all --profile patch/community.json
+SPLATIVERSE_SURFACE_PROFILE=community-v1 ../splativerse/splat 5158 --with biosphere --run prairie
+```
+
+For the [compute build](../shaders/README.md), select
+`build/live-patch-shaders/graphs.json` and add
+`SPLATIVERSE_SURFACE_SHADERS=1`. Shader registration is independent of
+the placement choice. Check `terrain.surfaceStream.detail.populationProvider`
+for `botanist.population` on a settled detail page. New living plates
+resources with detail support use this selection. Other resources keep
+their existing paths. Drop the profile variable and start a new visit
+to return to the previous selection.
+
+[Botanist](../botanist/README.md#regional-competition) owns regional
+placement. Read `ground.layers.patch.surveys[].inputs.community` to see
+local inputs and cover. The physical survey skips Life's pool, cover
+and growth queries. Plantae supplies the grass and flower meshes. The
+adapter retains the existing canopy palette for visual references and
+uses the existing population container for indexing. It omits the old
+tuft prototypes. Authored geographic exclusions run before delivery.
+[Replay](../shaders/README.md#distinguish-a-changed-answer-from-an-intentional-clearing)
+can also identify scene-local clear boxes applied by Ray.

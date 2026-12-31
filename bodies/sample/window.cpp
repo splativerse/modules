@@ -52,6 +52,15 @@ QJsonObject habitat(Sample& outer, Entry& host, const Providers& rules, Address 
             inputs["liquid"] = liquid;
             if (liquid<=0) return inputs;
         }
+        if (layers && rules.find("botanist.community")) {
+            const auto& community=read("botanist.community");
+            const auto& answer=*std::static_pointer_cast<const QJsonObject>(community.whole);
+            const auto cover=answer["cover"].toObject();
+            inputs["canopy"]=cover["canopy"];
+            inputs["community"]=answer;
+            if (community.number>0) inputs["plants"]=QJsonArray{cover["vigour"],community.number};
+            return inputs;
+        }
         const auto& cover = read("life.cover").list;
         const auto density = cover.at(0);
         if (layers) inputs["canopy"] = cover.at(1);

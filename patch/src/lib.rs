@@ -11,6 +11,11 @@ enum Request {
     Palette,
     #[cfg(feature = "splat-shaders")]
     Shaders,
+    Community(botanist::community::Conditions),
+    Regional {
+        cover: botanist::community::Cover,
+        woody_only: bool,
+    },
     Sward(botanist::sward::Site),
     Window(window::Window),
     Lithos {
@@ -57,6 +62,33 @@ fn evaluate(seed: u64, request: Request) -> Value {
         #[cfg(feature = "splat-shaders")]
         Request::Shaders => {
             json!({"value":splat_shaders::STAGES.len(),"catalogue":splat_shaders::catalogue()})
+        }
+        Request::Community(input) => {
+            use splat_provider::Provider;
+            let Ok(c) = botanist::community::Community::generate(seed, input) else {
+                return Value::Null;
+            };
+            json!({"value":c.density,"cover":c})
+        }
+        Request::Regional { cover, woody_only } => {
+            let height = if woody_only {
+                0.
+            } else {
+                plantae::grass::grow_grass(seed, cover.vigour, plantae::grass::Grass::Perennial)
+                    .height_m
+            };
+            let rows: Vec<_> = botanist::community::roots(seed, &cover, woody_only)
+                .map(|(id, woody, x, z, turn)| {
+                    let variation = 0.8 + 0.4 * (id >> 11) as f64 / 9007199254740992.;
+                    let h = if woody {
+                        4. + 12. * cover.vigour
+                    } else {
+                        height
+                    };
+                    json!([id.to_string(), woody, x, z, turn, h * variation])
+                })
+                .collect();
+            json!({"value":rows.len(),"roots":rows})
         }
         Request::Sward(site) => {
             use botanist::sward::Sward;

@@ -15,6 +15,19 @@ struct RegionCell {
     std::array<double,3> up;
     double groundM, seaLevelM, grade, wetShare;
 };
+// A registered alternative supplies a cell summary and its stable root
+// proposals. The shared survey owns terrain, coordinates and reservations.
+struct RegionalStand {
+    double ground, canopy;
+    int crownSlots;
+    std::vector<life::Entity> roots; // east/north relative to cell centre
+};
+struct Community {
+    graph::Provider provider;
+    std::string pool;
+    std::function<double(const life::Entity&)> contact;
+    std::function<RegionalStand(const graph::Value&,const std::string&,bool)> expand;
+};
 struct Region {
     int face, x, z; // tangent cube, level zero, 65536 regions per face axis
     double radiusM;
@@ -34,6 +47,7 @@ struct Region {
     bool rootContact = true;
     bool inspectCanopy = false;
     std::span<const frames::GroundDisk> reservations{};
+    const Community* community = nullptr;
 };
 struct CellAddress {
     int face, x, z; // 524288 cells per face axis

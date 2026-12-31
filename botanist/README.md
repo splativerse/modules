@@ -79,3 +79,29 @@ or no living cover gives zero trials. The host checks for liquid and
 growth before asking for plants. Contact, canopy shade and authored gaps
 still apply to the proposed roots. The original layers profile remains
 available for comparison.
+
+## Regional competition
+
+Use the development CLI to sample one community independently of the renderer.
+
+```sh
+cargo run --locked -q -p botanist --example botanist -- sample botanist.community 42
+```
+
+The opt-in [community profile](../patch/community.json) uses an established
+biosphere, fraction of the orbit with liquid water, seasonal light in W/m²,
+soil fill and rooting support. These are illustrative responses for a
+water-based meadow. Light saturates at 80 W/m². Woody recruitment ramps
+from 0.10 to 0.45 soil fill. Grass competes for open ground before the
+provider converts woody cover into root counts. A narrow visual crown
+cannot increase recruitment. A sterile body, a frozen season or zero
+support admits no plants. Missing active-site inputs remain unknown.
+
+The worker samples a nominal 16 m cell. Twelve woody and 128 clump slots
+have stable IDs and jittered positions. Grass yields to nearby woody bases.
+The canopy-only sample uses the same first twelve draws. The detailed
+window consumes the same cover model, then runs the bounded Plantae,
+Botanist and Lithos placement tests at metre scale. Regional clumps are
+proxies for the stand. They do not yet summarize the individual IDs or
+shadows in the detail window. A second placement pass on the same ground
+can still show through at the transition.

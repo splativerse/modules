@@ -17,6 +17,7 @@
 #include "../system/biosphere.h"
 #include "../system/stars.h"
 #endif
+#include <algorithm>
 #include <QCryptographicHash>
 #include <QFile>
 #include "region_records.h"
@@ -118,6 +119,7 @@ struct Habitat {
     graph::Module module = stars::withBiosphere();
 #ifdef BODIES_HAS_PATCH
     GroundWindow ground;
+    std::optional<land::Community> community;
 #endif
     std::unique_ptr<graph::Graph> world;
     graph::Entry* host = nullptr;
@@ -168,6 +170,15 @@ struct Habitat {
         if (input.contains("groundReservations") || input.contains("groundProfile"))
             reservations=frames::groundDisks(*world,*host);
         pool = life::Pool::generate(host->id,"1",host->seed);
+#ifdef BODIES_HAS_PATCH
+        if (input.contains("canopyPalette")) {
+            if (input["canopyPalette"]!=1 ||
+                !input["groundProfile"].toObject()["modules"].toArray().contains("bodies.community"))
+                throw std::invalid_argument("Canopy palette requires community placement");
+            std::erase_if(pool.lineages,[](const auto& l){ return l.stratum!=life::Stratum::Canopy; });
+        }
+        community=ground.community(pool);
+#endif
         if (input.contains("plateFragments")) minerals = std::make_unique<MineralRegions>(input);
     }
 };
@@ -192,6 +203,7 @@ land::RegionTrace traceRequest(const QJsonObject& request) {
 
 QJsonObject explainPopulation(const land::RegionTrace& trace, const life::Population& census,
                               const Habitat& habitat, const Shapes& shapes) {
+    const bool community=habitat.module.extensions.contains("community.patch");
     QJsonArray decisions;
     for (const auto& d : trace.decisions) {
         const auto* entity=census.find(d.id);
@@ -212,17 +224,17 @@ QJsonObject explainPopulation(const land::RegionTrace& trace, const life::Popula
             row["heightM"]=entity->heightM;
             row["form"]=life::nameOf(entity->form);
             row["stratum"]=life::nameOf(entity->stratum);
-            if (auto f=life::surface::floweringDecision(*entity,shapes.morphologyRevision))
+            if (auto f=community ? std::nullopt : life::surface::floweringDecision(*entity,shapes.morphologyRevision))
                 row["floweringHabit"]=QJsonObject{{"draw",int(f->draw)},{"threshold",int(f->threshold)},
                                                   {"bins",int(f->bins)},{"passed",f->passes()}};
         }
         decisions.append(row);
     }
-    return {{"version",1},{"provider","life.population"},{"pool",QString::fromStdString(census.poolId)},
+    return {{"version",1},{"provider",community ? "botanist.population" : "life.population"},{"pool",QString::fromStdString(census.poolId)},
             {"body",QString::fromStdString(habitat.host->id)},{"seconds",habitat.seconds},
             {"reality",QString::fromStdString(habitat.reality)},{"revision",QString::fromStdString(habitat.revision)},
-            {"placementRevision",shapes.placementRevision},{"morphologyRevision",shapes.morphologyRevision},
-            {"tuftEstablishmentRevision",life::tuftEstablishmentRevision},
+            {"placementRevision",community ? 1 : shapes.placementRevision},{"morphologyRevision",shapes.morphologyRevision},
+            {"tuftEstablishmentRevision",community ? QJsonValue::Undefined : QJsonValue(life::tuftEstablishmentRevision)},
             {"considered",trace.considered},{"decisions",decisions},
             {"status",trace.considered>trace.limit ? "truncated" : "complete"}};
 }
@@ -236,6 +248,9 @@ QJsonObject resolve(Habitat& h, const Shapes& shapes, const QJsonObject& request
     region.inspectCanopy = request["inspectCanopy"].toBool();
     region.placementRevision = shapes.placementRevision;
     region.ownerHalo = h.ownerHalo;
+#ifdef BODIES_HAS_PATCH
+    if (h.community) region.community=&*h.community;
+#endif
     const auto cells = request["cells"].toArray();
     if (cells.size()!=64) throw std::runtime_error("Expected 64 surface samples");
     auto measurement = [](const QJsonArray& c) -> land::RegionCell {
@@ -296,6 +311,8 @@ QJsonObject resolve(Habitat& h, const Shapes& shapes, const QJsonObject& request
     std::unordered_map<std::string_view,quint16> roots;
     if (facts) {
         records.beginFacts("land.population/1",{"heightM"});
+        if (region.community)
+            labels.emplace("plantae.perennial",records.label({{"lineageId","plantae.perennial"},{"form","tuft"},{"stratum","ground"}}));
         for (const auto& l : h.pool.lineages)
             labels.emplace(l.id,records.label({{"lineageId",QString::fromStdString(l.id)},
                                                {"form",life::nameOf(l.form)},{"stratum",life::nameOf(l.stratum)}}));
@@ -309,7 +326,8 @@ QJsonObject resolve(Habitat& h, const Shapes& shapes, const QJsonObject& request
         for (const auto& e : members) {
             const double x=e.eastM, z=-e.northM;
             double radius;
-            if (h.basalContact) radius=life::basalRadiusM(e.form,e.heightM);
+            if (region.community) radius=region.community->contact(e);
+            else if (h.basalContact) radius=life::basalRadiusM(e.form,e.heightM);
             else {
                 const auto found=shapes.legacyBaseRatio.find(e.lineageId);
                 radius=found==shapes.legacyBaseRatio.end() ? .04 : found->second*e.heightM;
@@ -328,10 +346,19 @@ QJsonObject resolve(Habitat& h, const Shapes& shapes, const QJsonObject& request
         for (const auto& [id,forms] : h.module.capabilities)
             if (forms.contains("compute")) registered.append(QString::fromStdString(id));
         if (!registered.isEmpty()) detail["registeredCompute"]=registered;
+        if (region.community) detail["populationProvider"]=QStringLiteral("botanist.population");
     }
 #endif
     const auto omitted=deliver(members,records.size(),[&](const life::Entity& e) {
-        const auto model = shapes.model(e);
+        auto model = [&]{
+#ifdef BODIES_HAS_PATCH
+            if (region.community && e.form==life::Form::Tuft) {
+                const int variant=graph::keyed(1,e.id)%2;
+                return Model{"ground-tuft",variant,h.ground.height("tuft",variant),0.,"plantae"};
+            }
+#endif
+            return shapes.model(e);
+        }();
         const double scale = std::clamp(e.heightM/model.height,.01,std::min(2.,52./model.height));
         limited += scale != e.heightM/model.height;
         const auto row=records.append(e.id,model.name,model.variant,e.eastM,-e.northM,scale,e.turnDeg,!e.parentId.empty());
@@ -369,7 +396,7 @@ QJsonObject resolve(Habitat& h, const Shapes& shapes, const QJsonObject& request
     if (facts && page.population) {
         auto metadata=reply["facts"].toObject();
         metadata["population"]=QJsonObject{
-            {"provider","life.population"},{"count",qint64(members.size())},
+            {"provider",region.community ? "botanist.population" : "life.population"},{"count",qint64(members.size())},
             {"externalParents",qint64(page.population->externalParents.size())},
             {"pool",QString::fromStdString(page.population->poolId)}};
         reply["facts"]=metadata;
@@ -400,6 +427,8 @@ void publish(const QJsonObject& input,const Resources& resources,const QString& 
     QJsonObject summary{{"id",id},{"host",input["body"]},{"seconds",input["seconds"]},
                         {"prototypeCount",resources.declarations.size()},{"regionWidth",128}};
     if (input.contains("detailModels")) summary["detailSpan"]=16;
+    if (input["groundProfile"].toObject()["modules"].toArray().contains("bodies.community"))
+        summary["populationProvider"]="botanist.population";
     if (input.contains("groundReservations")) summary["groundReservations"]=input["groundReservations"];
     if (input.contains("referenceRadiusM")) summary["referenceRadiusM"]=input["referenceRadiusM"];
     if (input.contains("dryGrade")) summary["dryGrade"]=input["dryGrade"];
@@ -500,7 +529,8 @@ void attachStream(const QJsonArray& catalogue,const QJsonObject& body,double sec
     if (plate) input["basalContactRevision"]=life::basalContactRevision;
 #ifdef BODIES_HAS_PATCH
     if (detail && !scene.terrain.value("radiusExplicit").toBool()) {
-        QFile profile(":/ground/sward.json");
+        const bool community=qgetenv("SPLATIVERSE_SURFACE_PROFILE")=="community-v1";
+        QFile profile(community ? ":/ground/community.json" : ":/ground/sward.json");
         if (!profile.open(QIODevice::ReadOnly)) throw std::runtime_error("Missing ground profile");
         auto selected=QJsonDocument::fromJson(profile.readAll()).object();
         if (qgetenv("SPLATIVERSE_SURFACE_SHADERS")=="1") {
@@ -508,6 +538,7 @@ void attachStream(const QJsonArray& catalogue,const QJsonObject& body,double sec
             modules.append("bodies.shaders");
             selected["modules"]=modules;
         }
+        if (community) input["canopyPalette"]=1;
         input["groundProfile"]=selected;
     }
 #endif

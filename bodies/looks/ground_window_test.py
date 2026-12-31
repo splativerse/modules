@@ -14,6 +14,7 @@ here = Path(__file__).resolve().parent
 catalogue = subprocess.check_output([system, "5158", "--with", "climate", "--with", "biosphere"])
 env = dict(os.environ, SPLATIVERSE_REGION_WORKER=looks)
 env.pop('SPLATIVERSE_SURFACE_SHADERS', None)
+env.pop('SPLATIVERSE_SURFACE_PROFILE', None)
 forms = "planet bare ice air scatter-v1 scatter-sample scatter-layered scatter-prototypes scatter-stream\nsun toward"
 scene = json.loads(subprocess.check_output([looks, "p3", "--scenes", scenes, "--ray-forms", forms],
                                            input=catalogue, env=env))
@@ -195,6 +196,34 @@ with TemporaryDirectory() as tmp:
         assert outside
         return hits
 
+    # The same abiotic inputs drive a regional survey and a detailed
+    # graph request. Life never supplies growth or placement in this profile.
+    def community(extra=b''):
+        out = json.loads(subprocess.check_output([looks, "p3", "--scenes", scenes, "--ray-forms", offer],
+                         input=catalogue+extra, env=dict(env, SPLATIVERSE_SURFACE_PROFILE="community-v1")))
+        return json.loads(out["files"]["surface.json"])
+
+    native = community()
+    assert native["canopyPalette"] == 1 and len(native["palette"]) < len(surface["palette"])
+    assert native["groundProfile"] == json.loads((here.parents[1]/"patch/community.json").read_text())
+    community_args = [sample, *("--with="+name.removeprefix("bodies.") for name in native["groundProfile"]["modules"]),
+                      "site", "0", "0", "0", "0", "2", "p3"]
+    result = json.loads(subprocess.check_output(community_args, input=catalogue+json.dumps(site).encode(),
+                        env=dict(env, SPLATIVERSE_TERRAIN_PROBE=str(probe), PROBE_RESULT="plain")))["targets"][0]
+    assert "botanist.community" in result and not any(k.startswith("life.") for k in result)
+    disk, full, trees, restored = run(native, south, lower, dict(plain, woodyOnly=True, facts=False), lower)
+    assert result["ground.layers"]["patch"]["decisions"] == disk["groundWindow"]["patch"]["decisions"]
+    assert full == restored and full["facts"]["population"]["provider"] == "botanist.population"
+    canopy = {k:v for k,_,v in records(trees)}
+    assert canopy and canopy == {k:v for k,_,v in records(full) if k.startswith("stand-") and v[0]!="ground-tuft"}
+    # Reducing penetrable soil leaves part of a closed canopy open to grass.
+    mixed = dict(plain, **{k: [row[:-1]+[0.45] for row in lower[k]] for k in ("cells", "halo")})
+    mixed_page, = run(native, mixed)
+    assert any(k.startswith("stand-") and v[0]=="ground-tuft" for k,_,v in records(mixed_page))
+    assert all(not k.startswith("growth-") for k,_,_ in records(full))
+    with_clear = community(b"\n"+json.dumps(reserved).encode())
+    for reply, page in zip(run(with_clear, lower, upper), (lower,upper)):
+        assert not inside(reply, page)
     mask = with_disk(offer)
     assert mask["catalogue"][-1] == reserved
     empty, opposite, coarse = run(mask, lower, upper, plain)

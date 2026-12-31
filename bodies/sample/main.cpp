@@ -322,7 +322,11 @@ int main(int argc, char** argv) try {
         landscape::registerExposure(module,providers);
     }
 #ifdef BODIES_HAS_LIFE
-    if (biosphere) land::registerProviders(module, providers);
+    bool includeLife = true;
+#ifdef BODIES_HAS_PATCH
+    includeLife = !selected.names.contains("community");
+#endif
+    if (biosphere) land::registerProviders(module, providers,includeLife);
 #endif
 #ifdef BODIES_HAS_PATCH
     selected.install(module, providers, shoreline);

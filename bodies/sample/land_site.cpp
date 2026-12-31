@@ -61,7 +61,7 @@ Observation growth(graph::Sample& s, graph::Entry& e) {
 struct Fields {
     climate::Season season;
     soil::Inputs inputs;
-    graph::Providers rules(const Observation& pool) const {
+    graph::Providers rules(const Observation& pool,bool includeLife=true) const {
         graph::Providers local;
         const auto field = [&](const char* name, const char* unit, const Observation& value, const char* method) {
             local.add({name,unit,stars::Planet,[value](auto&,auto&){return value;},true,true,"1",method});
@@ -72,6 +72,7 @@ struct Fields {
         field("bodies.land-rain","kg/m2/day",season.precipitationKgM2Day,"Potential liquid supply before runoff");
         field("bodies.land-grade","1",inputs.slope,"Central differences across the surveyed footprint");
         soil::registerProviders(local,stars::Planet,[this](auto&,auto&){return inputs;},soil::exampleAssumptions());
+        if (!includeLife) return local;
         life::registerCommunity(local,stars::Planet,
             [pool](auto&,auto&){return std::static_pointer_cast<const life::Pool>(pool.value.whole);},
             [this](graph::Sample& s, graph::Entry& e) {
@@ -92,7 +93,7 @@ struct Fields {
     }
 };
 using Readings = std::map<std::string,Observation>;
-Observation contact(graph::Sample& s, graph::Entry& e) {
+Observation contact(graph::Sample& s, graph::Entry& e,bool life) {
     if (!s.point.radius)
         return Observation::absent(Status::Unsupported,"Select a positive footprint radius to sample land");
     const auto& wet = s.inspect(e.id,"ray.terrain.wet-share");
@@ -122,7 +123,8 @@ Observation contact(graph::Sample& s, graph::Entry& e) {
     in.lightWm2 = f.season.lightWm2;
     in.liquidFraction = f.season.liquidFraction;
     in.yearDays = s.graph.get(e,"period");
-    const auto rules = f.rules(s.inspect(e.id,"life.pool"));
+    // Physical-only profiles never evaluate the lineage pool or growth trials.
+    const auto rules = f.rules(life ? s.inspect(e.id,"life.pool") : Observation(0.),life);
     graph::Sample local(s.graph,rules,point);
     auto fields = std::make_shared<Readings>();
     for (const auto& [key,_] : rules.registered())
@@ -135,19 +137,19 @@ Observation contact(graph::Sample& s, graph::Entry& e) {
 }
 } // namespace
 
-void registerProviders(graph::Module& module, graph::Providers& registry) {
+void registerProviders(graph::Module& module, graph::Providers& registry,bool includeLife) {
     using R = graph::Requirement;
     module.extend("bodies.sample.land",{{R::Property,"planet","period","day"},{R::Property,"planet","biosphere"},
         {R::Property,"planet","gravity","m/s2"},{R::Property,"planet","air-weight","g/mol"},
         {R::Property,"planet","climate-pressure","bar"},{R::Property,"planet","sea-of"},{R::Property,"planet","sea-phase"}},[](auto&){});
-    bindProviders(registry);
+    bindProviders(registry,includeLife);
 }
 
-void bindProviders(graph::Providers& registry) {
+void bindProviders(graph::Providers& registry,bool includeLife) {
     registry.add({contactKey,"m",stars::Planet,
-        contact,true,true,"1","Body-fixed ground position on surveyed terrain"});
+        [includeLife](auto& s,auto& e){return contact(s,e,includeLife);},true,true,"1","Body-fixed ground position on surveyed terrain"});
     const Fields schema{{0.,0.,0.,0.},{}};
-    const auto local = schema.rules(0.);
+    const auto local = schema.rules(0.,includeLife);
     for (auto [key,rule] : local.registered()) {
         if (key == "life.pool") {
             rule.evaluate = [](auto& s,auto& e) -> Observation {

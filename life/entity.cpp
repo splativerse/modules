@@ -60,9 +60,9 @@ const Entity* Population::find(const std::string& id) const {
     return it == byId.end() ? nullptr : &roots[it->second];
 }
 
-void registerPopulation(graph::Providers& providers, graph::Kinds kinds, std::shared_ptr<const Population> population) {
+void registerPopulation(graph::Providers& providers, graph::Kinds kinds, std::shared_ptr<const Population> population, std::string name) {
     if (!population) throw std::invalid_argument("Supply a resolved population");
-    providers.add({"life.population", "1", kinds,
+    providers.add({std::move(name), "1", kinds,
         [patch=std::move(population)](graph::Sample& request, graph::Entry& target) {
             if (target.id != patch->origin.frame || !samePoint(request.point,patch->origin))
                 return graph::Observation::absent(graph::Status::Unsupported,

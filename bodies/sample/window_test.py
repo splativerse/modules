@@ -139,6 +139,11 @@ with tempfile.TemporaryDirectory() as temp:
     assert removed
     geology = ['lithos','ground-layers']
     assert query(0,30,0,1,layers,sterile)['patch']['decisions'] == query(0,30,0,1,geology)['patch']['decisions']
+    community = ['biosphere','community','lithos','plantae','ground-layers']
+    assert query(0,30,0,1,community,sterile)['patch']['decisions'] == query(0,30,0,1,geology)['patch']['decisions']
+    community_disk = query(45,90,0,2,community)['patch']
+    assert clipped(45,90,community_disk['decisions'],.35,community[::-1])
+    assert query(0,30,0,2,community,reserve=25)['patch']['decisions'] == []
     sward = layers + ['sward']
     assert query(0,30,0,1,sward,sterile)['patch']['decisions'] == query(0,30,0,1,geology)['patch']['decisions']
     stand = query(45,90,0,2,sward)['patch']
@@ -154,3 +159,4 @@ with tempfile.TemporaryDirectory() as temp:
     assert frozen['decisions'] == query(0,30,0,2,geology)['patch']['decisions']
     assert query(0,30,0,2,sward)['patch']['decisions'] == frozen['decisions']
     assert stones(frozen) and all(s['inputs']['liquid']==0 for s in frozen['surveys'])
+    assert query(0,30,0,2,community)["patch"]["decisions"] == frozen["decisions"]

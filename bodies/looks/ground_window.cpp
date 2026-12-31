@@ -39,7 +39,7 @@ void GroundWindow::install(graph::Module& module,const QJsonObject& profile) {
     providers.add({"ray.terrain.wet-share","",stars::Planet,
         [this](auto& s,auto&){ return measure(s.point); },true,true,"1","Measured regional wet fraction"});
     surface::registerShoreFragments(module,providers);
-    land::registerProviders(module,providers);
+    land::registerProviders(module,providers,!selection.names.contains("community"));
     selection.install(module,providers,shoreline,&bounds);
 }
 
@@ -108,5 +108,38 @@ QJsonObject GroundWindow::inspect(graph::Graph& world,graph::Entry& host,const l
     if (result.value.is()) patch::describe(out,"ground.layers",result.value);
     else out["reason"]=QString::fromStdString(result.value.none);
     return out;
+}
+}
+
+namespace looks {
+std::optional<land::Community> GroundWindow::community(const life::Pool& pool) const {
+    const auto* provider=providers.find("botanist.community");
+    if (!provider) return {};
+    // Pool entries are visual references only. A palette change cannot
+    // seed, move or remove a single root.
+    std::vector<life::Lineage> trees;
+    for (const auto& l : pool.lineages)
+        if (l.stratum==life::Stratum::Canopy) trees.push_back(l);
+    if (trees.empty()) throw std::invalid_argument("Incomplete community palette");
+    return land::Community{*provider,pool.id,
+        [](const life::Entity& e){ return e.stratum==life::Stratum::Canopy ? .025*e.heightM : .04; },
+        [trees](const graph::Value& value,const std::string& id,bool woodyOnly) {
+            const auto cover=std::static_pointer_cast<const QJsonObject>(value.whole)->value("cover").toObject();
+            land::RegionalStand stand{value.number,cover["canopy"].toDouble(),cover["crown_slots"].toInt(),{}};
+            if (!stand.canopy && (woodyOnly || !stand.ground)) return stand;
+            const auto seed=graph::keyed(graph::keyed(1,"botanist.population/1"),id);
+            const auto reply=patch::invoke(seed,{{"op","regional"},{"cover",cover},{"woody_only",woodyOnly}});
+            for (const auto& item : reply["roots"].toArray()) {
+                const auto row=item.toArray();
+                const auto key="stand-1-"+row[0].toString().toStdString();
+                const auto* tree=row[1].toBool() ? &trees[graph::keyed(1,key)%trees.size()] : nullptr;
+                stand.roots.push_back({key,tree ? tree->id : "plantae.perennial",{},
+                    tree ? tree->form : life::Form::Tuft,tree ? life::Stratum::Canopy : life::Stratum::Ground,
+                    (row[2].toDouble()-.5)*land::cube::plotsPerCell,
+                    (.5-row[3].toDouble())*land::cube::plotsPerCell,
+                    row[4].toDouble(),row[5].toDouble(),!row[1].toBool()});
+            }
+            return stand;
+        }};
 }
 }

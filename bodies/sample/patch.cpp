@@ -24,7 +24,7 @@ QJsonObject detail(const Value& v) {
 
 // The graph caches every input for this request. Missing evidence propagates
 // with its status. It never becomes a dry site or a measured zero.
-Observation evaluate(Sample& s, Entry& host, const std::string& op, bool useStones) {
+Observation evaluate(Sample& s, Entry& host, const std::string& op, bool useStones, bool community) {
     if (s.point.radius != 0.5)
         return Observation::absent(Status::Unsupported,"One metre patch requires a 0.5 m survey radius");
     const auto site = frames::radialSite(s,host);
@@ -51,6 +51,21 @@ Observation evaluate(Sample& s, Entry& host, const std::string& op, bool useSton
         // The dry shore model rejects wet neighbours. Surface wetness is
         // independent of soil and is available even in a build without Life.
         request["moisture"] = read(wet).number;
+    } else if (op=="community") {
+        const auto& state=s.graph.get(host,"biosphere");
+        if (!state.is() || (state.text!="established" && state.text!="sterile"))
+            return Observation::absent(Status::Unknown,"Unknown biosphere");
+        const double liquid=read("bodies.land-liquid").number;
+        const bool active=liquid>0 && state.text=="established";
+        request["established"]=state.text=="established";
+        request["liquid"]=liquid;
+        request["rooting"]=read("bodies.soil-rooting").number;
+        request["light"]=active ? read("bodies.land-light").number : 0.;
+        request["moisture"]=active ? read(moisture).number : 0.;
+    } else if (community && op=="plantae") {
+        const auto& stand=read("botanist.community");
+        if (stand.number<=0) return Observation::absent(Status::Inapplicable,"No viable ground cover");
+        request["moisture"]=detail(stand)["cover"].toObject()["vigour"];
     } else {
         request["moisture"] = read(moisture).number;
         if (op == "sward") {
@@ -106,7 +121,7 @@ bool Selection::accept(std::string_view arg) {
 #ifdef BODIES_HAS_SHADERS
     if (op=="shaders" || op.starts_with("shader-")) return names.emplace(op).second;
 #endif
-    if (op!="lithos" && op!="plantae" && op!="botanist" && op!="materia" && op!="sward" && op!="ground-window" && op!="ground-layers" && op!="ground-founders") return false;
+    if (op!="community" && op!="lithos" && op!="plantae" && op!="botanist" && op!="materia" && op!="sward" && op!="ground-window" && op!="ground-layers" && op!="ground-founders") return false;
     return names.emplace(op).second;
 }
 
@@ -143,6 +158,7 @@ void Selection::install(graph::Module& module, graph::Providers& providers, QJso
         if (!requested.empty()) throw std::invalid_argument("Unknown shader provider "+*requested.begin());
     }
 #endif
+    const bool community=names.contains("community");
     const bool occupied = names.contains("lithos");
     auto add = [&](std::string op, const char* name, const char* unit, const char* method,
                    std::vector<std::pair<std::string,std::string>> inputs) {
@@ -156,6 +172,7 @@ void Selection::install(graph::Module& module, graph::Providers& providers, QJso
             needs.push_back({R::Property,"scene","height","m"});
             needs.push_back({R::Property,"scene","ground-radius","m"});
         }
+        if (op=="community") needs.push_back({R::Property,"planet","biosphere"});
         if (op=="botanist" && occupied) inputs.emplace_back(stones,"1");
         for (const auto& [source,units] : inputs) {
             const auto* rule = providers.find(source);
@@ -166,20 +183,26 @@ void Selection::install(graph::Module& module, graph::Providers& providers, QJso
             needs.push_back({R::Capability,source,"observation",{}, {units.empty() ? "unitless" : units}});
         }
         module.extend(op+".patch",needs,[](auto&){});
-        const bool plants = names.contains("botanist");
-        providers.add({name,unit,stars::Planet,[op,occupied,plants,layers,draw,&providers,&shoreline](Sample& s, Entry& host) {
+        const bool plants = community || names.contains("botanist");
+        providers.add({name,unit,stars::Planet,[op,occupied,community,plants,layers,draw,&providers,&shoreline](Sample& s, Entry& host) {
             try {
                 if (op=="ground-window" || layers)
                     return window(s,host,providers,shoreline,occupied,plants,layers,op=="ground-layers",
                                   draw && (*draw)[3]>(*draw)[1] ? draw : nullptr);
-                return evaluate(s,host,op,occupied);
+                return evaluate(s,host,op,occupied,community);
             } catch (const frames::Unavailable& why) {
                 return Observation::absent(why.status,why.what());
             }
         },true,true,"1",method});
     };
+    if (community && (names.contains("botanist") || names.contains("sward") || names.contains("ground-window")))
+        throw std::invalid_argument("Select one ground community");
+    add("community","botanist.community","1","Grass and woody occupancy before regional or local sampling",
+        {{"bodies.land-liquid","1"},{"bodies.land-light","W/m2"},{"bodies.soil-rooting","1"},{moisture,"1"}});
     add("lithos",stones,"1","Admitted granite reference fragments from surveyed dry area",{{mineral,"m2"},{wet,""}});
-    add("plantae",growth,"m","Potential flowering shoot height using a meadow reference",{{moisture,"1"},{cover,"1"},{"life.growth","1"}});
+    if (community)
+        add("plantae",growth,"m","Potential flowering height from the resolved community",{{"botanist.community","1"}});
+    else add("plantae",growth,"m","Potential flowering shoot height using a meadow reference",{{moisture,"1"},{cover,"1"},{"life.growth","1"}});
     add("botanist",roots,"1","Established meadow bases after ground competition",{{moisture,"1"},{cover,"1"},{growth,"m"}});
     add("sward","botanist.sward","1","Mature grass trial density and vigour under canopy",{{moisture,"1"},{cover,"1"}});
     add("materia",finish,"1","Reference ground roughness under seasonal wetting",{{moisture,"1"}});
@@ -190,6 +213,10 @@ void Selection::install(graph::Module& module, graph::Providers& providers, QJso
         if (occupied) inputs = {{mineral,"m2"},{wet,""}};
         if (names.contains("botanist"))
             inputs.insert(inputs.end(),{{moisture,"1"},{cover,"1"},{"life.growth","1"}});
+        if (community) {
+            inputs.emplace_back("botanist.community","1");
+            inputs.emplace_back("bodies.land-liquid","1");
+        }
         if (inputs.empty()) throw std::invalid_argument("ground-window requires lithos or botanist");
         add("ground-window","ground.occupied","1","Admitted centres in a body-fixed disk",inputs);
         if (names.contains("botanist")) inputs.emplace_back("bodies.land-liquid","1");
@@ -200,7 +227,7 @@ void Selection::install(graph::Module& module, graph::Providers& providers, QJso
 }
 
 void describe(QJsonObject& out, const std::string& name, const graph::Value& v) {
-    if (v.whole && (name==stones || name==growth || name==roots || name==finish || name=="botanist.sward" || name=="ground.occupied" || name=="ground.layers"))
+    if (v.whole && (name==stones || name==growth || name==roots || name==finish || name=="botanist.community" || name=="botanist.sward" || name=="ground.occupied" || name=="ground.layers"))
         out["patch"] = detail(v);
 }
 } // namespace patch

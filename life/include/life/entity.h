@@ -42,6 +42,7 @@ private:
 
 // Bind one resolved patch. Only a request at its original sample point
 // and host can read the count and the Population in value.whole.
-void registerPopulation(graph::Providers&, graph::Kinds, std::shared_ptr<const Population>);
+void registerPopulation(graph::Providers&, graph::Kinds, std::shared_ptr<const Population>,
+                        std::string name="life.population");
 
 } // namespace life

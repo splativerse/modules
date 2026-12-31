@@ -65,6 +65,7 @@ struct RegionPlot {
     int col, row;
     std::optional<CellAddress> owner;
     Growth growth;
+    std::optional<graph::Value> community;
     double rooting = 0, tuftCover = 0;
 };
 
@@ -155,15 +156,26 @@ void survey(graph::Graph& world, graph::Entry& host, const Region& region,
             throw std::invalid_argument("Invalid terrain measurement in cell " + std::to_string(row*span+col));
         if (c.groundM <= c.seaLevelM || c.wetShare == 1.) continue;
         wet = graph::Observation(c.wetShare);
-        wet.resolutionM = field.pitchM;
+        wet.resolutionM = region.community ? 2. : field.pitchM;
         wet.value.whole = std::make_shared<const surface::Footprint>(surface::Footprint{
             degree*std::atan2(y,std::hypot(x,z)),degree*std::atan2(x,z),region.radiusM,
             c.groundM,c.seaLevelM,c.grade,false});
         const auto r = region.radiusM+c.groundM;
-        graph::Sample query(world,rules,{host.id,{r*x,r*y,r*z},seconds,.5*field.pitchM,field.pitchM,reality,revision});
+        graph::Point point{host.id,{r*x,r*y,r*z},seconds,.5*field.pitchM,field.pitchM,reality,revision};
+        if (region.community) {
+            point.radius=.5;
+            point.resolutionM.reset();
+        }
+        graph::Sample query(world,rules,point);
         const auto& soil = query.inspect(host.id,"bodies.soil-rooting");
         if (!soil.value.is()) throw std::runtime_error("Unresolved regional soil: "+soil.value.none);
         plot.rooting = soil.value.number;
+        if (region.community) {
+            if (!local) continue;
+            plot.community=query.get(host.id,region.community->provider.name);
+            if (!plot.community->is() || !plot.community->whole) throw std::runtime_error("Unresolved community: "+plot.community->none);
+            continue;
+        }
         const auto& growth = query.inspect(host.id,"life.growth");
         if (growth.status == graph::Status::Inapplicable) continue; // no liquid season
         if (!growth.value.whole) throw std::runtime_error("Unresolved regional growth: "+growth.value.none);
@@ -283,7 +295,7 @@ RegionPopulation resolveRegion(graph::Graph& world, graph::Entry& host, const Re
     };
     // A distant survey samples separated plots. Their neighbours in the
     // reduction grid are not neighbours on the ground.
-    const bool compete = region.rootContact && !region.surveyLevel;
+    const bool compete = !region.community && region.rootContact && !region.surveyLevel;
     field.border = region.halo.has_value() && (!woodyOnly || compete);
     field.ownerHalo = region.ownerHalo;
     for (int face=0; face<6; ++face) {
@@ -291,7 +303,14 @@ RegionPopulation resolveRegion(graph::Graph& world, graph::Entry& host, const Re
         field.soilSeeds[face] = graph::keyed(key,field.faces[face]);
     }
     graph::Providers land;
-    if (world.module.extensions.contains("bodies.sample.land")) bindProviders(land);
+    if (region.community) {
+        if (region.radiusM!=surface::terrainRadiusM || !world.module.extensions.contains("bodies.sample.land"))
+            throw std::invalid_argument("Community requires a reference terrain survey");
+        bindProviders(land,false);
+        land.add(region.community->provider);
+        // The provider owns whole cells with an inset along every edge.
+        // Keep soil interpolation on the shared halo.
+    } else if (world.module.extensions.contains("bodies.sample.land")) bindProviders(land);
     else {
         auto module = world.module;
         registerProviders(module,land);
@@ -322,7 +341,7 @@ RegionPopulation resolveRegion(graph::Graph& world, graph::Entry& host, const Re
     struct Source { const life::GrowthShape& shape; const RegionPlot& plot; };
     std::vector<Source> sources;
     std::vector<Candidate> roots;
-    roots.reserve(woodyOnly ? 512 : 8192);
+    if (!region.community) roots.reserve(woodyOnly ? 512 : 8192);
     const double half = .5*width*scale;
     for (auto& plot : field.plots) {
         if (!plot.owner) continue;
@@ -334,9 +353,34 @@ RegionPopulation resolveRegion(graph::Graph& world, graph::Entry& host, const Re
             for (int b=0; b<4; ++b) for (int a=0; a<4; ++a)
                 out.fines[row*span+col] += field.fine((col+(a+.5)/4)*field.pitchM,(row+(b+.5)/4)*field.pitchM)/16;
         }
-        if (!plot.growth) continue;
+        if (!plot.growth && !plot.community) continue;
         const auto& cell = *plot.owner;
         const auto id = field.pageKey(cell.face,cell.x/span,cell.z/span)+"/"+std::to_string(cell.z%span*span+cell.x%span);
+        if (plot.community) {
+            const auto stand=region.community->expand(*plot.community,id,woodyOnly);
+            const int index=row*span+col;
+            if (!woodyOnly) out.mat[index]=stand.ground;
+            auto* census=region.inspectCanopy ? &out.canopyCells[index].emplace() : nullptr;
+            if (census) {
+                census->demand.cover=stand.canopy;
+                census->demand.limit=stand.crownSlots;
+                census->demand.expected=stand.canopy*stand.crownSlots;
+            }
+            for (auto e : stand.roots) {
+                const bool woody=e.stratum==life::Stratum::Canopy;
+                if (census && woody) ++census->demand.admitted;
+                const double x=(col+.5)*field.pitchM+e.eastM,z=(row+.5)*field.pitchM-e.northM;
+                const bool cleared=!region.reservations.empty() &&
+                    reserved(plot,x,z,region.community->contact(e));
+                if (trace) record(plot,x,z,e.id,e.lineageId,cleared ? "authored-exclusion" : "established",nullptr,{},false);
+                if (cleared) continue;
+                if (census && woody) ++census->established;
+                e.eastM=x;
+                e.northM=-z;
+                members.push_back(std::move(e));
+            }
+            continue;
+        }
         const auto& growth = *plot.growth;
         const auto population = forPlacement(growth,plot.tuftCover);
         // Life preserves ground competition in the placement order even
@@ -362,6 +406,18 @@ RegionPopulation resolveRegion(graph::Graph& world, graph::Entry& host, const Re
             }
             roots.push_back({std::move(p),&plot,x,z});
         }
+    }
+    if (region.community) {
+        if (woodyOnly) out.canopy=std::move(members);
+        else {
+            const graph::Point origin{host.id,centre(region),seconds,half,field.pitchM,reality,revision};
+            auto snapshot=std::make_shared<const life::Population>(origin,region.community->pool,std::move(members));
+            life::registerPopulation(land,stars::Planet,snapshot,"botanist.population");
+            graph::Sample census(world,land,origin);
+            out.population=std::static_pointer_cast<const life::Population>(census.get(host.id,"botanist.population").whole);
+            out.key=field.pageKey(region.face,region.x,region.z);
+        }
+        return out;
     }
     const auto lost = compete ? contacts(roots,field.pitchM) : std::vector<bool>{};
     for (size_t i=0; i<roots.size(); ++i) {
