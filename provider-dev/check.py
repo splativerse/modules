@@ -1,0 +1,49 @@
+"""Replay each advertised native example in fresh processes after cargo build --examples."""
+import json
+from pathlib import Path
+import subprocess
+import sys
+
+
+def call(binary, *args, data=None, error=False):
+    proc = subprocess.run([binary, *args], input=data or "", capture_output=True,
+                          text=True, timeout=20)
+    if error:
+        assert proc.returncode == 2 and not proc.stdout and json.loads(proc.stderr)["error"]
+        return
+    assert proc.returncode == 0 and not proc.stderr, (args, proc.stderr)
+    return json.loads(proc.stdout)
+
+
+def check(directory):
+    names = set()
+    for module in ["plantae", "botanist", "lithos", "materia"]:
+        binary = directory / module
+        listings = call(binary, "list")
+        assert listings
+        for spec in listings:
+            name = spec["name"]
+            assert name.startswith(module + ".") and name not in names
+            names.add(name)
+            args = ("sample", name, "263056")
+            result = call(binary, *args)
+            assert result["name"] == name and result["revision"] == spec["revision"]
+            assert result["input"] == spec["example"] and result["seed"] == args[-1]
+            assert result["output"] is not None
+            saved = json.dumps(result["input"])
+            assert result == call(binary, *args, saved)
+            assert result == call(binary, *args, "-", data=saved)
+            call(binary, *args, json.dumps({**spec["example"], "typo": 0}), error=True)
+            if name == "botanist.grass_repeats":
+                site = result["input"]
+                site["founders"][0]["id"] = 2**64 - 1
+                wide = call(binary, *args, json.dumps(site))
+                assert wide["output"] and all(r["source_id"] == str(2**64 - 1)
+                                              for r in wide["output"])
+                assert wide == call(binary, *args, "-", data=json.dumps(wide["input"]))
+    call(directory / "materia", "sample", "materia.tiles", str(2**32), error=True)
+    print("Replayed", len(names), "providers:", ", ".join(sorted(names)))
+
+
+if __name__ == "__main__":
+    check(Path(sys.argv[1] if len(sys.argv) > 1 else "target/debug/examples"))

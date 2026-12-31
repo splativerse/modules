@@ -44,7 +44,11 @@ jobs:
           cmake -S life -B build/life -DLATENTVERSE:PATH="$PWD/engine"
           cmake --build build/life --parallel 4
           ctest --test-dir build/life --output-on-failure --no-tests=error
-      - run: cargo test --locked --workspace
+      - name: Test Rust providers and replay development samples
+        run: |
+          cargo test --locked --workspace
+          cargo build --locked --workspace --examples
+          python3 provider-dev/check.py
         if: matrix.profile == 'live'
       # CMake leaves tests out when it misses a tool, and says little about it.
       - name: Check that no test is missing

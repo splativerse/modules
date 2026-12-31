@@ -8,3 +8,6 @@ publish = false
 [dependencies]
 splat-provider = { path = "../provider" }
 serde = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+splat-provider-dev = { path = "../provider-dev" }

@@ -4,8 +4,25 @@ use super::mix;
 use serde::Serialize;
 use splat_provider::{fraction, Invalid, Provider};
 
-#[derive(Clone, Copy, Debug)]
+// A JS client must be able to pass a full-width identity back as decimal text.
+fn founder_id<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u64, D::Error> {
+    use serde::Deserialize;
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Id {
+        Number(u64),
+        Decimal(String),
+    }
+    match Id::deserialize(d)? {
+        Id::Number(n) => Ok(n),
+        Id::Decimal(s) => s.parse().map_err(serde::de::Error::custom),
+    }
+}
+
+#[derive(Clone, Copy, Debug, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Founder {
+    #[serde(deserialize_with = "founder_id")]
     pub id: u64,
     /// Horizontal coordinates relative to the square's centre in metres.
     pub x: f64,
@@ -14,6 +31,8 @@ pub struct Founder {
     pub water: f64,
 }
 
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Site {
     pub side_m: f64,
     /// Fraction of the full trial sequence, equivalent to grassDensity / 150.

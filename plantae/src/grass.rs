@@ -4,7 +4,7 @@ use serde::Serialize;
 use splat_provider::{fraction, Invalid, Provider};
 use std::f64::consts::{PI, TAU};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize)]
 pub enum Grass {
     Grama,
     Buffalograss,
@@ -33,6 +33,8 @@ pub struct GrassGrowth {
 
 pub struct GrassEnvelope;
 
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Site {
     pub moisture: f64,
     pub form: Grass,

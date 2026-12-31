@@ -5,6 +5,7 @@ graph contract. Applications select the capabilities they use. The build
 can include several independent providers.
 See [one square metre](patch/README.md) to try the optional Rust providers.
 See [the native provider contract](provider/README.md) for Rust study ports.
+Use [the development commands](provider-dev/README.md) to list generators and replay a sample from JSON.
 
 ## Try the consolidated providers
 

@@ -20,6 +20,8 @@ from a camera position, traversal index, display budget or page arrival.
 The key is a stream input. Object IDs also retain their owner and local
 identity. A profile can select the same provider with different inputs.
 
+See [the provider development guide](../provider-dev/README.md) for sample commands, input fixtures and replay checks.
+
 ## First ports
 
 | Study | Native generator or utility | Current use |

@@ -1,0 +1,11 @@
+[package]
+name = "splat-provider-dev"
+version = "0.1.0"
+edition = "2021"
+publish = false
+license = "MIT"
+
+[dependencies]
+splat-provider = { path = "../provider" }
+serde = "1"
+serde_json = { version = "1", features = ["float_roundtrip"] }

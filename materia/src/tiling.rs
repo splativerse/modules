@@ -2,7 +2,7 @@
 //! Use a shared origin, tile width and seed across adjacent terrain patches.
 
 /// Unwrapped texture coordinates with a top-left image origin.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize)]
 pub struct Tap {
     pub u: f64,
     pub v: f64,

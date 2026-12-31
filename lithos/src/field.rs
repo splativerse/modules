@@ -8,7 +8,8 @@ use std::f64::consts::{PI, TAU};
 
 pub struct RiverBed;
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Habitat {
     pub side_m: f64,
     /// Total ground available to mineral disks, including the coarse bands.

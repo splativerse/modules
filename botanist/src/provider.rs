@@ -2,6 +2,8 @@ use splat_provider::{fraction, Invalid, Provider};
 
 pub struct RootTrials;
 
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Site {
     pub moisture: f64,
     pub density: f64,

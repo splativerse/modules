@@ -8,6 +8,7 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "splat-provider",
+ "splat-provider-dev",
 ]
 
 [[package]]
@@ -22,6 +23,7 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "splat-provider",
+ "splat-provider-dev",
 ]
 
 [[package]]
@@ -30,6 +32,7 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "splat-provider",
+ "splat-provider-dev",
 ]
 
 [[package]]
@@ -57,6 +60,7 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "splat-provider",
+ "splat-provider-dev",
 ]
 
 [[package]]
@@ -131,6 +135,15 @@ dependencies = [
 [[package]]
 name = "splat-provider"
 version = "0.1.0"
+
+[[package]]
+name = "splat-provider-dev"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "splat-provider",
+]
 
 [[package]]
 name = "syn"

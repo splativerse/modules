@@ -2,6 +2,8 @@ use splat_provider::{fraction, Invalid, Provider};
 
 pub struct FragmentTrials;
 
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Site {
     pub mineral_share: f64,
     pub wet_share: f64,
