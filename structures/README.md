@@ -34,6 +34,15 @@ degrees and unit scale. The optional `terrain` key requires a matching
 `shoreline.terrain` from the sampler when the asset depends on a particular
 surface. Set `SPLATIVERSE_TERRAIN_PROBE` to a compatible terrain probe in that case.
 
+To reserve ground, add an optional positive `ground_radius_m` at the
+top level of a geographic attachment. For example, a radius of 0.2 in
+asset metres at scale 2 projects a 0.4 m disk. The adapter writes
+`ground-radius` once in placed metres on the graph scene. The
+[shared ground sampler](../patch/README.md#inspect-shared-ground) checks
+direct children of the sampled body. Reservations follow the geographic
+anchor regardless of height or yaw. Omit the field for an elevated object
+that leaves the ground free. Live population streaming is separate.
+
 ### Visit the marker
 
 Continue in the same shell with the Splativerse application beside the

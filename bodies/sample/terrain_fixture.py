@@ -28,6 +28,9 @@ if radius:
     arc = math.degrees(float(radius[0])/6371000)
     center = dict(result, name="center")
     if mode in ("dry","exposed","plain"): center.update(groundM=4, depthM=0, seaCovered=False)
+    if mode == "plain":
+        center["groundM"] = float(os.environ.get("PLAIN_HEIGHT_M", 4))
+        grade = float(os.environ.get("PLAIN_GRADE", 0))
     points = [center]
     for name, east, north in [("east",1,0),("west",-1,0),("north",0,1),("south",0,-1)]:
         covered = mode not in ("exposed","plain") and east + north > 0
@@ -37,7 +40,8 @@ if radius:
             y = math.sin(a)*math.cos(d) + north*math.cos(a)*math.sin(d)
             z = math.cos(a)*math.cos(d) - north*math.sin(a)*math.sin(d)
             x = east*math.sin(d)
-            points.append(dict(center, name=name, latitudeDeg=math.degrees(math.atan2(y, math.hypot(x,z))),
+            points.append(dict(center, name=name, groundM=center["groundM"] + east*float(radius[0])*grade,
+                               latitudeDeg=math.degrees(math.atan2(y, math.hypot(x,z))),
                                longitudeDeg=math.remainder(float(lon)+math.degrees(math.atan2(x,z)),360)))
             continue
         points.append(dict(result, name=name, latitudeDeg=arc*north,

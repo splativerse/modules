@@ -44,6 +44,14 @@ graph::Module withScenes(graph::Module m) {
         {R::Property, "scene", "latitude", "degree"}, {R::Property, "scene", "longitude", "degree"},
         {R::Property, "scene", "height", "m"}
     }, [](auto&) {});
+    m.extend("structures.ground", {
+        {R::Edge, "planet", "scene"}, {R::Property,"scene","latitude","degree"},
+        {R::Property,"scene","longitude","degree"},{R::Property,"scene","height","m"}
+    }, [](graph::Module& schema) {
+        schema.rules.push_back({"ground-radius","m",Scene,"Declared ground reservation after scaling",
+            [](graph::Ask&) { return Value::nothing("no ground reservation"); },
+            [](Graph&, Entry& e) { return e.stated.count("ground-radius") != 0; }});
+    });
     // Discover which point sources to query independently of any viewer.
     m.extend("bodies.sample.irradiance", {
         {R::Node, "star"}, {R::Property, "star", "luminosity", "sun"},
@@ -75,6 +83,8 @@ Anchor anchor(Graph& g, Entry& e) {
     const auto get = [&](const char* key) { return number(g, e, key); };
     graph::sceneSource(g, e);
     const auto geographic = has("latitude") || has("longitude") || has("height");
+    if (has("ground-radius") && (!geographic || !(get("ground-radius") > 0)))
+        throw std::invalid_argument(e.id + " needs a positive geographic ground reservation");
     if (!geographic) return {{get("x"), get("y"), get("z")}, {}};
     if (has("x") || has("y") || has("z") || !(e.parent->kind & (Planet | Moon)))
         throw std::invalid_argument(e.id + " needs one coordinate system and a planet or moon for latitude");
@@ -166,6 +176,17 @@ places::Path planetaryOrbit(Graph& g, Entry& planet, double seconds) {
     if (planet.kind != Planet || !planet.parent || planet.parent->kind != Star)
         throw Unavailable(graph::Status::Unsupported,"Requires a direct circumstellar orbit");
     return orbit(g,planet,seconds);
+}
+
+std::vector<GroundDisk> groundDisks(Graph& g, Entry& body) {
+    std::vector<GroundDisk> out;
+    for (const auto& child : g.children(body)) {
+        if (child->kind != Scene || !child->stated.count("ground-radius")) continue;
+        const auto placement = anchor(g,*child);
+        out.push_back({child->id,placement.axes.y,number(g,*child,"ground-radius")});
+    }
+    std::sort(out.begin(),out.end(),[](const auto& a, const auto& b){return a.id < b.id;});
+    return out;
 }
 
 graph::Module world(graph::Module base) { return withScenes(std::move(base)); }

@@ -155,3 +155,36 @@ Run `ctest --test-dir build/live-patch/bodies -R 'ground-window|sampled-patch' -
 to compare overlapping requests, rotated faces, a three-face vertex,
 restarted samplers, a sterile site and the original pilot. These are
 headless provider checks. The live worker still uses its original population.
+
+## Inspect shared ground
+
+In the command above, use [layers.json](layers.json) for all three layers
+or [founders.json](founders.json) to omit short grass. Read
+`targets[0]["ground.layers"].patch`. Select one of the two profiles.
+Both use the same owner IDs as the window. The scalar still counts
+admitted centres. The stone-only variant selects `bodies.lithos` and
+`bodies.ground-layers` and runs without Life.
+
+- [Structures](../structures/README.md) can reserve a ground disk around a
+  geographic scene. A fully covered plot skips its trials. Partial contact
+  sets `excluded_by` to the scene ID. Overlapping reservations use the first
+  matching ID in lexical order.
+- Lithos supplies fragment radius and burial depth. Accepted stones
+  protect their footprint. Tall tufts and flowers compete for the rest.
+  Botanist reduces establishment from `open_probability` using the
+  background canopy fraction. Frozen ground with zero liquid retains
+  mineral trials and skips plants.
+- Short grass uses an independent trial sequence. It respects stones
+  and established roots. The strongest taller tuft within its crown
+  (up to 45 cm) can further reduce establishment. Compare `draw` with
+  `probability`, then inspect `reason`, `blocked_by` and `shaded_by`.
+  A neighbour ID can lie outside the returned window.
+
+The extra 45 cm for local shade and 20 cm for short-root competition
+bring the maximum dependency distance to 1.25 m. The counters
+`examined`, `skipped`, `neighbour_visits` and `cleared` include the
+surrounding plots used for resolution. Visits count candidate comparisons,
+including pairs rejected by layer or eligibility. The sum `occupied_m2`
+uses whole contact disks of admitted centres in the requested window.
+It measures ground contact, so a broad crown with a small root may add
+very little. This query reports local decisions before rendering budgets.

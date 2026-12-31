@@ -1,5 +1,6 @@
 //! Resolve a bounded disk on the tangent cube. Each plot supplies proposals
 //! independently. Clip by centre only after resolving footprint contacts.
+mod layers;
 use botanist::provider::RootTrials;
 use lithos::provider::FragmentTrials;
 use plantae::provider::Meadow;
@@ -15,6 +16,7 @@ pub(crate) struct Window {
     sphere: f64,
     side: u32,
     plots: Vec<Plot>,
+    layers: Option<layers::Layers>,
 }
 
 #[derive(Deserialize)]
@@ -24,6 +26,7 @@ struct Plot {
     seed: String,
     stone: Option<[f64; 2]>,
     plants: Option<[f64; 2]>,
+    canopy: Option<f64>,
 }
 
 struct Candidate {
@@ -38,6 +41,7 @@ struct Candidate {
     probability: f64,
     reason: &'static str,
     blocker: Option<usize>,
+    extra: layers::Evidence,
 }
 
 impl Plot {
@@ -72,6 +76,7 @@ impl Plot {
                 probability,
                 reason,
                 blocker: None,
+                extra: Default::default(),
             });
         };
         if let Some([mineral_share, wet_share]) = self.stone {
@@ -149,21 +154,39 @@ fn nearby(key: Bucket) -> impl Iterator<Item = Bucket> {
 // Within a layer, an eligible larger disk reserves priority even if
 // another disk beats it. This local rule bounds the dependency chain.
 // Only admitted rocks block the plant layer.
-fn resolve(rows: &mut [Candidate]) {
+fn layer(c: &Candidate) -> u8 {
+    match c.kind {
+        "stone" => 0,
+        "short" => 2,
+        _ => 1,
+    }
+}
+
+fn resolve(rows: &mut [Candidate], work: &mut layers::Work) {
     let mut buckets: BTreeMap<Bucket, Vec<usize>> = BTreeMap::new();
     for (i, c) in rows.iter().enumerate() {
         if c.reason == "admitted" {
             buckets.entry(bucket(c.point)).or_default().push(i);
         }
     }
-    for (source_stone, target_stone, reason) in [
-        (true, true, "stone_priority"),
-        (true, false, "stone_contact"),
-        (false, false, "root_priority"),
+    let fine = rows.iter().any(|r| r.kind == "short");
+    for (source, target, reason) in [
+        (0, 0, "stone_priority"),
+        (0, 1, "stone_contact"),
+        (1, 1, "root_priority"),
+        (0, 2, "stone_contact"),
+        (1, 2, "protected_root"),
+        (2, 2, "short_priority"),
     ] {
+        if target == 2 && !fine {
+            break;
+        }
+        if source == 2 {
+            layers::shade(rows, work);
+        }
         let mut conflicts = Vec::new();
         for (i, c) in rows.iter().enumerate() {
-            if c.reason != "admitted" || (c.kind == "stone") != target_stone {
+            if c.reason != "admitted" || layer(c) != target {
                 continue;
             }
             let blocker = nearby(bucket(c.point))
@@ -172,11 +195,12 @@ fn resolve(rows: &mut [Candidate]) {
                 .copied()
                 .filter(|&j| {
                     let b = &rows[j];
-                    if j == i || b.reason != "admitted" || (b.kind == "stone") != source_stone {
+                    work.pairs += 1;
+                    if j == i || b.reason != "admitted" || layer(b) != source {
                         return false;
                     }
                     let earlier = b.radius > c.radius || (b.radius == c.radius && b.id < c.id);
-                    (source_stone != target_stone || earlier)
+                    (source != target || earlier)
                         && squared(c.point, b.point) <= (b.radius + c.radius).powi(2)
                 })
                 .min_by(|&j, &k| rows[j].id.cmp(&rows[k].id));
@@ -194,21 +218,26 @@ fn resolve(rows: &mut [Candidate]) {
 impl Window {
     pub(crate) fn evaluate(self) -> Result<Value, Invalid> {
         let mut generators = BTreeMap::new();
-        if self.plots.iter().any(|p| p.stone.is_some()) {
-            generators.insert(FragmentTrials::NAME, FragmentTrials::REVISION);
-        }
-        if self.plots.iter().any(|p| p.plants.is_some()) {
-            generators.insert(Meadow::NAME, Meadow::REVISION);
-            generators.insert(RootTrials::NAME, RootTrials::REVISION);
-        }
+        let mut work = layers::Work::default();
         let mut rows = vec![];
         for plot in &self.plots {
-            plot.append(&mut rows, self.side, self.sphere)?;
+            if let Some(l) = &self.layers {
+                l.append(&self, plot, &mut rows, &mut work)?;
+            } else {
+                plot.append(&mut rows, self.side, self.sphere)?;
+            }
+        }
+        if rows.iter().any(|r| r.kind == "stone") {
+            generators.insert(FragmentTrials::NAME, FragmentTrials::REVISION);
+        }
+        if rows.iter().any(|r| r.kind != "stone") {
+            generators.insert(Meadow::NAME, Meadow::REVISION);
+            generators.insert(RootTrials::NAME, RootTrials::REVISION);
         }
         if rows.iter().any(|r| r.radius * 2. > DIAMETER) {
             return Err(Invalid("contact diameter"));
         }
-        resolve(&mut rows);
+        resolve(&mut rows, &mut work);
         let mut decisions = Vec::new();
         let mut count = 0;
         for r in &rows {
@@ -219,11 +248,33 @@ impl Window {
             if admitted {
                 count += 1;
             }
-            decisions.push(json!({
+            let mut decision = json!({
                 "id":r.id, "owner":r.owner, "uv":r.uv, "body_m":r.point, "kind":r.kind,
                 "radius_m":r.radius, "height_m":r.height, "draw":r.draw,"probability":r.probability,
                 "reason":r.reason,"admitted":admitted,"blocked_by":r.blocker.map(|i|&rows[i].id),
-            }));
+            });
+            if let Some(l) = &self.layers {
+                l.describe(r, &rows, &mut decision);
+                if admitted {
+                    work.occupied += std::f64::consts::PI * r.radius * r.radius;
+                }
+            }
+            decisions.push(decision);
+        }
+        if let Some(l) = &self.layers {
+            use botanist::understory::ShortGrass;
+            use plantae::grass::GrassEnvelope;
+            if rows.iter().any(|r| r.kind == "tuft" || r.kind == "short") {
+                generators.insert(GrassEnvelope::NAME, GrassEnvelope::REVISION);
+            }
+            if rows.iter().any(|r| r.kind == "short") {
+                generators.insert(ShortGrass::NAME, ShortGrass::REVISION);
+            }
+            return Ok(
+                json!({"value":count,"decisions":decisions,"plots":self.plots.len(),"examined":rows.len(),
+                "generators":generators,"infill":l.infill,"exclusions":l.exclusions,"cleared":work.clear,
+                "skipped":work.skipped,"neighbour_visits":work.pairs,"occupied_m2":work.occupied}),
+            );
         }
         Ok(
             json!({"value":count,"decisions":decisions,"plots":self.plots.len(),"examined":rows.len(),"generators":generators}),
@@ -246,6 +297,7 @@ mod tests {
                 axes: [3, 1, -2],
                 seed: (n + 700).to_string(),
                 plants: Some([0.9, 1.0]),
+                canopy: None,
                 stone: Some([0.8, 0.0]),
             };
             plot.append(&mut rows, 8388608, 6371000.).unwrap();
@@ -294,7 +346,7 @@ mod tests {
         }
         assert!(across > 0);
         rows.reverse();
-        resolve(&mut rows);
+        resolve(&mut rows, &mut layers::Work::default());
         for c in &rows {
             if let Some((reason, id)) = expected.remove(&c.id) {
                 assert_eq!(c.reason, reason);

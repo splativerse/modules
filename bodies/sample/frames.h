@@ -12,6 +12,12 @@ struct Unavailable : std::invalid_argument {
         : std::invalid_argument(reason), status(status) {}
 };
 constexpr graph::Kinds Scene = 32;
+struct GroundDisk {
+    std::string id;
+    std::array<double,3> up;
+    double radiusM;
+};
+std::vector<GroundDisk> groundDisks(graph::Graph&,graph::Entry&);
 // An opt-in extension. The original system module and its saved files are unchanged.
 const graph::Module& world();
 graph::Module world(graph::Module base);

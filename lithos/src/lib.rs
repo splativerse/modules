@@ -90,14 +90,18 @@ pub fn trials(seed: u64, mineral: f64, moisture: f64) -> Vec<Fragment> {
     generate(seed, mineral, moisture, false)
 }
 
+const BANDS: [(usize, f64, f64); 3] = [(4, 110.0, 196.0), (8, 29.0, 82.0), (12, 4.4, 21.0)];
+pub fn trial_count() -> usize {
+    BANDS.iter().map(|b| b.0).sum()
+}
+
 fn generate(seed: u64, mineral: f64, moisture: f64, isolated: bool) -> Vec<Fragment> {
     assert!((0.0..=1.0).contains(&mineral));
     assert!((0.0..=1.0).contains(&moisture));
 
     // fields.js bandLimits for a 200 mm reference and zero sorting.
-    let bands: [(usize, f64, f64); 3] = [(4, 110.0, 196.0), (8, 29.0, 82.0), (12, 4.4, 21.0)];
-    let mut decisions: Vec<Fragment> = Vec::with_capacity(24);
-    for (index, (count, min, max)) in bands.into_iter().enumerate() {
+    let mut decisions: Vec<Fragment> = Vec::with_capacity(trial_count());
+    for (index, (count, min, max)) in BANDS.into_iter().enumerate() {
         let band = index as u32 + 1;
         let mut rng = Stream::band(seed, band);
         for slot in 0..count {

@@ -35,7 +35,7 @@ Vector centreOfCell(Address address) {
 // All plots in a survey cell use the same environmental observation.
 // Query order, viewport, requested filter and clip radius never enter it.
 QJsonObject habitat(Sample& outer, Entry& host, const Providers& rules, Address address,
-                    bool stones, bool plants, double& resolution) {
+                    bool stones, bool plants, bool layers, double& resolution) {
     auto point = outer.point;
     point.frame = host.id;
     point.metres = centreOfCell(address);
@@ -55,7 +55,14 @@ QJsonObject habitat(Sample& outer, Entry& host, const Providers& rules, Address 
         inputs["stone"] = QJsonArray{share, read("ray.terrain.wet-share").number};
     }
     if (plants) {
-        const auto density = read("life.cover").list.at(0);
+        if (layers) {
+            const double liquid = read("bodies.land-liquid").number;
+            inputs["liquid"] = liquid;
+            if (liquid<=0) return inputs;
+        }
+        const auto& cover = read("life.cover").list;
+        const auto density = cover.at(0);
+        if (layers) inputs["canopy"] = cover.at(1);
         // A sterile cell has no plant trials. Its geology still exists.
         if (density>0 && read("life.growth").number>0)
             inputs["plants"] = QJsonArray{read("bodies.soil-moisture").number,density};
@@ -65,7 +72,7 @@ QJsonObject habitat(Sample& outer, Entry& host, const Providers& rules, Address 
 } // namespace
 
 Observation window(Sample& s, Entry& host, const Providers& rules, QJsonObject& shoreline,
-                   bool stones, bool plants) {
+                   bool stones, bool plants, bool layers, bool infill) {
     if (!(s.point.radius>0 && s.point.radius<=2))
         return Observation::absent(Status::Unsupported,"Ground window requires a disk of radius (0,2] m");
     const auto site = frames::radialSite(s,host);
@@ -76,7 +83,9 @@ Observation window(Sample& s, Entry& host, const Providers& rules, QJsonObject& 
     // Each face's outward component is >= 1/sqrt(3) on that face.
     // Over this small cap it exceeds .55, bounding the angular coordinate
     // gradient by 1/.55. Include three 20 cm contacts before clipping.
-    const double margin = (s.point.radius+.60)/(.55*sphere*step);
+    // Infill adds a 45 cm crown and one short-root competition step.
+    const double support = infill ? 1.25 : .60;
+    const double margin = (s.point.radius+support)/(.55*sphere*step);
     const auto seed = keyed(keyed(host.seed,host.id),"ground/1");
     QJsonArray plots, surveys;
     std::map<Address,QJsonObject> cache;
@@ -98,7 +107,7 @@ Observation window(Sample& s, Entry& host, const Providers& rules, QJsonObject& 
             const Address cell{face,x/plotsPerCell,z/plotsPerCell};
             auto [it,fresh] = cache.try_emplace(cell);
             if (fresh) {
-                it->second = habitat(s,host,rules,cell,stones,plants,resolution);
+                it->second = habitat(s,host,rules,cell,stones,plants,layers,resolution);
                 surveys.append(QJsonObject{{"cell",QJsonArray{face,cell[1],cell[2]}},{"inputs",it->second}});
             }
             auto plot = it->second;
@@ -110,8 +119,21 @@ Observation window(Sample& s, Entry& host, const Providers& rules, QJsonObject& 
         }
     }
     const QJsonArray centre{sphere*up[0],sphere*up[1],sphere*up[2]};
-    auto result = invoke(seed,{{"op","window"},{"sphere",sphere},{"side",side},{"centre",centre},
-                               {"radius",s.point.radius},{"plots",plots}});
+    QJsonObject request{{"op","window"},{"sphere",sphere},{"side",side},{"centre",centre},
+                        {"radius",s.point.radius},{"plots",plots}};
+    if (layers) {
+        QJsonArray disks;
+        for (const auto& d : frames::groundDisks(s.graph,host)) {
+            const auto& [x,y,z] = d.up;
+            const double distance = sphere*std::hypot(x-up[0],y-up[1],z-up[2]);
+            if (distance > d.radiusM+s.point.radius+support+.1) continue;
+            disks.append(QJsonObject{{"id",QString::fromStdString(d.id)},{"radius_m",d.radiusM},
+                {"body_m",QJsonArray{sphere*x,sphere*y,sphere*z}}});
+        }
+        request["layers"] = QJsonObject{{"infill",infill},{"exclusions",disks}};
+    }
+    auto result = invoke(seed,request);
+    if (layers) result["support_m"] = support;
     Observation out(result.take("value").toDouble());
     result["centre_m"] = centre;
     result["sides"] = side;

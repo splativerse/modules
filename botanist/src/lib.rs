@@ -68,6 +68,11 @@ pub fn trials(seed: u64, moisture: f64, density: f64, tuft: f64, flower: f64) ->
     generate(seed, moisture, density, tuft, flower, None)
 }
 
+/// Trial count is available without constructing the candidate grid.
+pub fn trial_count(density: f64) -> usize {
+    (density * 64.).round() as usize
+}
+
 fn generate(
     seed: u64,
     moisture: f64,
@@ -97,7 +102,7 @@ fn generate(
     // Fixed grid and seeded order replace study sliders and lazy shuffle.
     let mut cells = std::array::from_fn::<_, 64, _>(|i| i as u64);
     cells.sort_unstable_by_key(|&i| mix(seed ^ (0x200 + i)));
-    let count = (density * cells.len() as f64).round() as usize;
+    let count = trial_count(density);
     let mut decisions: Vec<Decision> = Vec::with_capacity(count);
     for i in cells.into_iter().take(count) {
         let id = mix(seed ^ (0x300 + i));
@@ -218,3 +223,4 @@ mod tests {
 
 pub mod cover;
 pub mod provider;
+pub mod understory;

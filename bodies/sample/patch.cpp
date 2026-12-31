@@ -99,7 +99,7 @@ QJsonObject invoke(std::uint64_t seed, const QJsonObject& request) {
 bool Selection::accept(std::string_view arg) {
     if (!arg.starts_with("--with=")) return false;
     const auto op = arg.substr(7);
-    if (op!="lithos" && op!="plantae" && op!="botanist" && op!="materia" && op!="ground-window") return false;
+    if (op!="lithos" && op!="plantae" && op!="botanist" && op!="materia" && op!="ground-window" && op!="ground-layers" && op!="ground-founders") return false;
     return names.emplace(op).second;
 }
 
@@ -110,6 +110,14 @@ void Selection::install(graph::Module& module, graph::Providers& providers, QJso
                    std::vector<std::pair<std::string,std::string>> inputs) {
         if (!names.contains(op)) return;
         std::vector<R> needs{{R::Node,"planet"}};
+        const bool layers = op=="ground-layers" || op=="ground-founders";
+        if (layers) {
+            needs.push_back({R::Edge,"planet","scene"});
+            needs.push_back({R::Property,"scene","latitude","degree"});
+            needs.push_back({R::Property,"scene","longitude","degree"});
+            needs.push_back({R::Property,"scene","height","m"});
+            needs.push_back({R::Property,"scene","ground-radius","m"});
+        }
         if (op=="botanist" && occupied) inputs.emplace_back(stones,"1");
         for (const auto& [source,units] : inputs) {
             const auto* rule = providers.find(source);
@@ -121,9 +129,10 @@ void Selection::install(graph::Module& module, graph::Providers& providers, QJso
         }
         module.extend(op+".patch",needs,[](auto&){});
         const bool plants = names.contains("botanist");
-        providers.add({name,unit,stars::Planet,[op,occupied,plants,&providers,&shoreline](Sample& s, Entry& host) {
+        providers.add({name,unit,stars::Planet,[op,occupied,plants,layers,&providers,&shoreline](Sample& s, Entry& host) {
             try {
-                if (op=="ground-window") return window(s,host,providers,shoreline,occupied,plants);
+                if (op=="ground-window" || layers)
+                    return window(s,host,providers,shoreline,occupied,plants,layers,op=="ground-layers");
                 return evaluate(s,host,op,occupied);
             } catch (const frames::Unavailable& why) {
                 return Observation::absent(why.status,why.what());
@@ -134,18 +143,23 @@ void Selection::install(graph::Module& module, graph::Providers& providers, QJso
     add("plantae",growth,"m","Potential flowering shoot height using a meadow reference",{{moisture,"1"},{cover,"1"},{"life.growth","1"}});
     add("botanist",roots,"1","Established meadow bases after ground competition",{{moisture,"1"},{cover,"1"},{growth,"m"}});
     add("materia",finish,"1","Reference ground roughness under seasonal wetting",{{moisture,"1"}});
-    if (names.contains("ground-window")) {
+    if (names.contains("ground-layers") && names.contains("ground-founders"))
+        throw std::invalid_argument("select one ground detail profile");
+    if (names.contains("ground-window") || names.contains("ground-layers") || names.contains("ground-founders")) {
         std::vector<std::pair<std::string,std::string>> inputs;
         if (occupied) inputs = {{mineral,"m2"},{wet,""}};
         if (names.contains("botanist"))
             inputs.insert(inputs.end(),{{moisture,"1"},{cover,"1"},{"life.growth","1"}});
         if (inputs.empty()) throw std::invalid_argument("ground-window requires lithos or botanist");
         add("ground-window","ground.occupied","1","Admitted centres in a body-fixed disk",inputs);
+        if (names.contains("botanist")) inputs.emplace_back("bodies.land-liquid","1");
+        add("ground-founders","ground.layers","1","Occupied ground before short grass",inputs);
+        add("ground-layers","ground.layers","1","Occupied ground with short grass",inputs);
     }
 }
 
 void describe(QJsonObject& out, const std::string& name, const graph::Value& v) {
-    if (v.whole && (name==stones || name==growth || name==roots || name==finish || name=="ground.occupied"))
+    if (v.whole && (name==stones || name==growth || name==roots || name==finish || name=="ground.occupied" || name=="ground.layers"))
         out["patch"] = detail(v);
 }
 } // namespace patch

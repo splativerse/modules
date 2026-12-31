@@ -18,6 +18,7 @@ struct Attachment {
     scene: Value,
     assets: BTreeMap<String, PathBuf>,
     terrain: Option<String>,
+    ground_radius_m: Option<f64>,
     #[serde(default)]
     yaw: f64,
     #[serde(default = "unit")]
@@ -83,9 +84,25 @@ impl Attachment {
         {
             return Err("expected a new, named scene".into());
         }
+        let mut scene = self.scene.clone();
+        if scene.get("ground-radius").is_some() {
+            return Err("supply ground_radius_m in asset metres on the attachment".into());
+        }
+        if let Some(radius) = self.ground_radius_m {
+            let placed = radius * self.scale;
+            if !(1e-4..=1e4).contains(&self.scale) || !placed.is_finite() || placed <= 0. {
+                return Err("invalid ground radius or scale".into());
+            }
+            for key in ["latitude", "longitude", "height"] {
+                scene[key]
+                    .as_f64()
+                    .ok_or("ground reservation requires geographic coordinates")?;
+            }
+            scene["ground-radius"] = json!(placed);
+        }
         let mut graph = input.to_vec();
         graph.push(b'\n');
-        serde_json::to_writer(&mut graph, &self.scene)?;
+        serde_json::to_writer(&mut graph, &scene)?;
         graph.push(b'\n');
         Ok(Some(graph))
     }
@@ -245,6 +262,23 @@ mod tests {
             "assets":{"part/a":"a.inc"}
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn footprint_scales_once_and_requires_geographic_location() {
+        let mut d = descriptor();
+        let world = br#"{"kind":"star","seed":42}"#;
+        d.scale = 2.5;
+        d.ground_radius_m = Some(0.4);
+        let bytes = d.graph(world).unwrap().unwrap();
+        let scene: Value =
+            serde_json::from_slice(bytes.split(|b| *b == b'\n').nth(1).unwrap()).unwrap();
+        assert_eq!(scene["ground-radius"], 1.);
+        d.ground_radius_m = Some(-1.);
+        assert!(d.graph(world).is_err());
+        d.ground_radius_m = Some(0.5);
+        d.scene["latitude"] = Value::Null;
+        assert!(d.graph(world).is_err());
     }
 
     #[test]
