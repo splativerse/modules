@@ -286,6 +286,28 @@ with TemporaryDirectory() as tmp:
     heights = [scale*tall["detailModels"][model+str(variant)] for _,_,(model,variant,_,_,scale,_) in records(grass)
                if model == "ground-stand"]
     assert heights and 1 <= min(heights) <= max(heights) <= 2.00001
+    # A coarse layer is a bounded optical estimate. No extra roots or
+    # changes to the woody records even in a mixed cell.
+    remote = dict(dry, woodyOnly=True, facts=False, coverV1=True)
+    def fractions(reply):
+        layer = reply["coverV1"]
+        assert layer["name"]+str(layer["variant"]) in tall["detailModels"]
+        assert 0 < layer["areaRatio"] <= 16 and 0 < layer["heightM"] <= 2
+        grid = base64.b64decode(layer["density"], validate=True)
+        assert len(grid) == 64
+        return grid
+    old_style, layer, ocean = run(tall, dict(remote, coverV1=False), remote,
+                                 dict(remote, cells=[row[:-1]+[1.] for row in dry["cells"]]))
+    assert any(fractions(layer)) and not any(fractions(ocean))
+    assert {k:v for k,v in layer.items() if k != "coverV1"} == old_style
+    assert "coverV1" not in run(grouped, remote)[0]
+    high = dict(remote, surveyLevel=3, home=[4,54613//8,remote["home"][2]//8])
+    del high["halo"]
+    far, again = run(tall, high, remote)
+    assert any(fractions(far)) and layer == again
+    reserved_tall = community(b"\n"+json.dumps(reserved).encode(), version='community-v3')
+    clear_layer, = run(reserved_tall, remote)
+    assert 0 < sum(fractions(clear_layer)) < sum(fractions(layer))
     protected = community(b"\n"+json.dumps(reserved).encode(), version='community-v2')
     clear, = run(protected, dict(dry, detail=[36,0,52,8]))
     assert not inside(clear, dry)

@@ -48,6 +48,7 @@ struct Region {
     bool inspectCanopy = false;
     std::span<const frames::GroundDisk> reservations{};
     const Community* community = nullptr;
+    bool surveyCover = false; // retain optical ground fraction alongside coarse roots
 };
 struct CellAddress {
     int face, x, z; // 524288 cells per face axis
@@ -92,7 +93,7 @@ struct RegionTrace {
 };
 
 // Woody-only requests keep the same canopy, omit ground entities and
-// leave the two area grids unused.
+// leave both grids unused unless surveyCover requests the mat fraction.
 RegionPopulation resolveRegion(graph::Graph&, graph::Entry&, const Region&,
                                const std::string& reality, const std::string& revision, double seconds,
                                bool woodyOnly = false, RegionTrace* trace = nullptr);

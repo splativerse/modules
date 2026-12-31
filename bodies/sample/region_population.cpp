@@ -360,6 +360,14 @@ RegionPopulation resolveRegion(graph::Graph& world, graph::Entry& host, const Re
             const auto stand=region.community->expand(*plot.community,id,woodyOnly);
             const int index=row*span+col;
             if (!woodyOnly) out.mat[index]=stand.ground;
+            else if (region.surveyCover && local) {
+                // An unresolved footprint must respect authored exclusions.
+                // Half its diagonal grows with the survey stride.
+                const double reach=.71*field.pitchM*(1<<region.surveyLevel);
+                if (region.reservations.empty() ||
+                    !reserved(plot,(col+.5)*field.pitchM,(row+.5)*field.pitchM,reach))
+                    out.mat[index]=stand.ground;
+            }
             auto* census=region.inspectCanopy ? &out.canopyCells[index].emplace() : nullptr;
             if (census) {
                 census->demand.cover=stand.canopy;

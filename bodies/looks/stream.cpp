@@ -272,6 +272,10 @@ QJsonObject resolve(Habitat& h, const Shapes& shapes, const QJsonObject& request
             throw std::runtime_error("A canopy survey provides estimates only");
     }
     const bool woodyOnly=request["woodyOnly"].toBool();
+#ifdef BODIES_HAS_PATCH
+    region.surveyCover=woodyOnly && region.community && h.ground.tallgrass() &&
+        h.ground.stands() && request["coverV1"].toBool();
+#endif
     std::optional<land::RegionTrace> trace;
     if (request.contains("explain")) trace=traceRequest(request);
     const auto page = land::resolveRegion(*h.world,*h.host,region,h.reality,h.revision,h.seconds,
@@ -304,7 +308,7 @@ QJsonObject resolve(Habitat& h, const Shapes& shapes, const QJsonObject& request
     auto encode = [](double v){ return char(std::lround(255*std::clamp(v,0.,1.))); };
     for (int i=0;i<64;++i) {
         grid.append(encode(page.fines[i]));
-        grid.append(encode(page.mat[i]));
+        grid.append(encode(woodyOnly ? 0. : page.mat[i]));
     }
     RegionRecords records;
     const bool facts=request["facts"].toBool();
@@ -391,6 +395,16 @@ QJsonObject resolve(Habitat& h, const Shapes& shapes, const QJsonObject& request
     });
     auto reply=records.reply(home,grid,limited);
 #ifdef BODIES_HAS_PATCH
+    if (region.surveyCover) {
+        QByteArray density;
+        for (double fraction : page.mat) density.append(encode(fraction));
+        // About 1.55 m² of one-sided leaf per m² at full cover, times
+        // the 0.77 silhouette fit for overlapping blades. Scale height
+        // with the same founder.
+        reply["coverV1"]=QJsonObject{{"name","ground-stand"},{"variant",1},
+            {"heightM",.8*h.ground.height("stand",1)},{"areaRatio",1.19},
+            {"density",QString::fromLatin1(density.toBase64())}};
+    }
     if (!groups.links.isEmpty()) reply["standGroups"]=groups.links;
     if (!detail.isEmpty()) reply["detail"]=detail;
 #endif
