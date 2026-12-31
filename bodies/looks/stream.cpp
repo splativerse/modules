@@ -155,8 +155,11 @@ struct Habitat {
             throw std::runtime_error("Unrecognized vertex halo revision");
 #ifdef BODIES_HAS_PATCH
         if (input.contains("groundProfile")) ground.install(module,input["groundProfile"].toObject());
-        if (input.contains("standRevision") && (input["standRevision"]!=1 || input["canopyPalette"]!=1))
-            throw std::invalid_argument("Unknown stand revision or missing community palette");
+        if (input.contains("standRevision")) {
+            const int revision=input["standRevision"].toInt();
+            if ((revision!=1 && !(revision==2 && ground.tallgrass())) || input["canopyPalette"]!=1)
+                throw std::invalid_argument("Unknown stand revision or missing community palette");
+        }
         if (input.contains("detailModels")) ground.models(input["detailModels"].toObject(),input.contains("standRevision"));
 #endif
         QByteArray lines;
@@ -523,8 +526,9 @@ static void offerSpectra(QJsonObject& files,QJsonObject& report) {
 }
 #endif
 
-void attachStream(const QJsonArray& catalogue,const QJsonObject& body,double seconds,bool solid,[[maybe_unused]] bool pieces,
-                  [[maybe_unused]] bool detail, [[maybe_unused]] bool spectrum, Scene& scene,QJsonObject& files,QJsonObject& report) {
+void attachStream(const QJsonArray& catalogue,const QJsonObject& body,double seconds,StreamFeatures features,
+                  Scene& scene,QJsonObject& files,QJsonObject& report) {
+    const auto [solid,pieces,detail,spectrum,aggregate]=features;
     const bool frozen=frozenSurface(scene,body) &&
         body["sea-of"].toObject()["value"]=="water" && scene.text.contains("(ice ");
     const bool dry=scene.terrain.value("radiusExplicit").toBool() && scene.terrain.value("model")=="dry-v1" && seaFraction(body)==0.;
@@ -589,9 +593,12 @@ void attachStream(const QJsonArray& catalogue,const QJsonObject& body,double sec
     if (plate) input["basalContactRevision"]=botanist::basalContactRevision;
 #ifdef BODIES_HAS_PATCH
     if (detail && !scene.terrain.value("radiusExplicit").toBool()) {
-        const bool tall=qgetenv("SPLATIVERSE_SURFACE_PROFILE")=="community-v3";
+        const bool requested=qgetenv("SPLATIVERSE_SURFACE_PROFILE")=="community-v4";
+        const bool fitted=requested && aggregate;
+        if (requested && !aggregate) report["standFallback"]="community-v3";
+        const bool tall=requested || qgetenv("SPLATIVERSE_SURFACE_PROFILE")=="community-v3";
         const bool stands=tall || qgetenv("SPLATIVERSE_SURFACE_PROFILE")=="community-v2";
-        if (stands) input["standRevision"]=1;
+        if (stands) input["standRevision"]=fitted ? 2 : 1;
         const bool community=stands || qgetenv("SPLATIVERSE_SURFACE_PROFILE")=="community-v1";
         QFile profile(tall ? ":/ground/tallgrass.json" : community ? ":/ground/community.json" : ":/ground/sward.json");
         if (!profile.open(QIODevice::ReadOnly)) throw std::runtime_error("Missing ground profile");
@@ -616,7 +623,8 @@ void attachStream(const QJsonArray& catalogue,const QJsonObject& body,double sec
     }
 #ifdef BODIES_HAS_PATCH
     if (input.contains("groundProfile"))
-        input["detailModels"]=addGroundModels(resources,h.host->seed,input.contains("standRevision"),h.ground.tallgrass(),pieces);
+        input["detailModels"]=addGroundModels(resources,h.host->seed,input.value("standRevision").toInt(),
+                                               h.ground.tallgrass(),pieces);
     if (spectrum) offerSpectra(resources.files,report);
 #endif
     publish(input,resources,{},scene,files,report);

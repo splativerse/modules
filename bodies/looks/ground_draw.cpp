@@ -10,9 +10,9 @@ namespace {
 QString nameOf(const QString& kind) { return "ground-"+kind; }
 }
 
-QJsonObject addGroundModels(Prototypes& resources,std::uint64_t seed,bool stands,bool tall,bool pieces) {
-    const auto request=tall ? QJsonObject{{"op","tallpalette"},{"pieces",pieces}} :
-                              QJsonObject{{"op",stands ? "standpalette" : "palette"}};
+QJsonObject addGroundModels(Prototypes& resources,std::uint64_t seed,int standRevision,bool tall,bool pieces) {
+    const auto request=tall ? QJsonObject{{"op","tallpalette"},{"pieces",pieces},{"fitted",standRevision==2}} :
+                              QJsonObject{{"op",standRevision ? "standpalette" : "palette"}};
     const auto palette=patch::invoke(seed,request)["models"].toArray();
     if (resources.declarations.size()+palette.size()>72)
         throw std::runtime_error("Surface detail exceeds prototype budget");

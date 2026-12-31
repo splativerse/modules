@@ -263,6 +263,25 @@ with TemporaryDirectory() as tmp:
     # Changes in drawing capabilities leave the graph and mesh intact.
     plain_assets = community_files(version='community-v3')
     grouped_assets = community_files(version='community-v3', caps=offer.replace("scatter-stream", "scatter-stream scatter-pieces-v1"))
+    # The fitted palette requires complete optical support. A renderer
+    # without the new hint still gets the ordinary tall stand.
+    pieces_caps = offer.replace("scatter-stream", "scatter-stream scatter-pieces-v1")
+    aggregate_caps = pieces_caps.replace("scatter-stream", "scatter-stream scatter-aggregate-v1")
+    assert community_files(version='community-v4', caps=pieces_caps) == grouped_assets
+    assert community_files(version='community-v3', caps=aggregate_caps) == grouped_assets
+    fitted_assets = community_files(version='community-v4', caps=aggregate_caps)
+    fitted = json.loads(fitted_assets["surface.json"])
+    assert fitted["standRevision"] == 2
+    assert fitted["detailModels"] == json.loads(grouped_assets["surface.json"])["detailModels"]
+    for obj, old in grouped_assets.items():
+        if not obj.endswith(".obj"):
+            continue
+        if obj == "ground-stand1.obj":
+            assert fitted_assets[obj].count("# ray-aggregate-v1") == 1
+            assert fitted_assets[obj].count("\nf ") == old.count("\nf ")
+            assert fitted_assets[obj].count("# ray-piece-v1") == old.count("# ray-piece-v1")
+        else:
+            assert fitted_assets[obj] == old
     # Both sides must opt in. The offer changes only the mesh comments.
     env["RAY_SHAPE_DETAIL"] = "1"
     assert community_files(version='community-v3') == plain_assets
@@ -313,6 +332,7 @@ with TemporaryDirectory() as tmp:
     snapshot, grass = run(tall, south, tall_dry)
     assert target["ground.layers"]["patch"]["decisions"] == snapshot["groundWindow"]["patch"]["decisions"]
     assert run(hinted, tall_dry)[0] == grass
+    assert run(fitted, tall_dry)[0] == grass
     heights = [scale*tall["detailModels"][model+str(variant)] for _,_,(model,variant,_,_,scale,_) in records(grass)
                if model == "ground-stand"]
     assert heights and 1 <= min(heights) <= max(heights) <= 2.00001
@@ -335,6 +355,11 @@ with TemporaryDirectory() as tmp:
     del high["halo"]
     far, again = run(tall, high, remote)
     assert any(fractions(far)) and layer == again
+    shore = dict(mixed, placementAudit=True)
+    wet = dict(remote, cells=[row[:-1]+[1.] for row in dry["cells"]])
+    fitted_far, fitted_layer, fitted_ocean, fitted_shore = run(fitted, high, remote, wet, shore)
+    assert (fitted_far, fitted_layer, fitted_ocean) == (far, layer, ocean)
+    assert fitted_shore == run(tall, shore)[0] and "standGroups" not in fitted_shore
     reserved_tall = community(b"\n"+json.dumps(reserved).encode(), version='community-v3')
     clear_layer, = run(reserved_tall, remote)
     assert 0 < sum(fractions(clear_layer)) < sum(fractions(layer))

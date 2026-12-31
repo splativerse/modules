@@ -15,6 +15,8 @@ enum Request {
     StandPalette,
     TallPalette {
         pieces: bool,
+        #[serde(default)]
+        fitted: bool,
     },
     Tallgrass(plantae::provider::Site),
     #[cfg(feature = "splat-shaders")]
@@ -74,8 +76,8 @@ fn evaluate(seed: u64, request: Request) -> Value {
         }
         Request::Palette => palette::palette(seed, palette::Palette::Individuals),
         Request::StandPalette => palette::palette(seed, palette::Palette::Stands),
-        Request::TallPalette { pieces } => {
-            palette::palette(seed, palette::Palette::Tall { pieces })
+        Request::TallPalette { pieces, fitted } => {
+            palette::palette(seed, palette::Palette::Tall { pieces, fitted })
         }
         Request::Tallgrass(site) => {
             use splat_provider::Provider;

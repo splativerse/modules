@@ -8,13 +8,23 @@ use std::fmt::Write;
 pub(super) enum Palette {
     Individuals,
     Stands,
-    Tall { pieces: bool },
+    Tall { pieces: bool, fitted: bool },
 }
 
 pub(super) fn palette(seed: u64, style: Palette) -> Value {
     let tall = matches!(style, Palette::Tall { .. });
+    let fitted = matches!(
+        style,
+        Palette::Tall {
+            pieces: true,
+            fitted: true
+        }
+    );
     let plant = |kind: &str, variant, ((mut obj, mtl), ranges): plantae::mesh::GroupedMesh| {
-        if matches!(style, Palette::Tall { pieces: true }) {
+        if matches!(style, Palette::Tall { pieces: true, .. }) {
+            if fitted && kind == "stand" && variant == 1 {
+                writeln!(obj, "# ray-aggregate-v1").unwrap();
+            }
             for (first, count) in ranges {
                 writeln!(obj, "# ray-piece-v1 {first} {count}").unwrap();
             }
@@ -35,7 +45,11 @@ pub(super) fn palette(seed: u64, style: Palette) -> Value {
                 models.push(plant(
                     "stand",
                     variant,
-                    plantae::mesh::stand_pieces(key, &organs, variant == 1),
+                    if variant == 1 && fitted {
+                        plantae::mesh::fitted_stand(key, &organs)
+                    } else {
+                        plantae::mesh::stand_pieces(key, &organs, variant == 1)
+                    },
                 ));
             }
             models.push(plant(kind, variant, plantae::mesh::ribbons_pieces(&organs)));
@@ -123,8 +137,28 @@ pub(super) fn spectrum(obj: &str) -> Option<[u8; 2]> {
 mod tests {
     use super::*;
     #[test]
+    fn aggregate_requires_optical_pieces() {
+        let plain = |fitted| {
+            palette(
+                42,
+                Palette::Tall {
+                    pieces: false,
+                    fitted,
+                },
+            )
+        };
+        assert!(plain(true) == plain(false));
+    }
+
+    #[test]
     fn same_contract_for_all_shapes() {
-        let models = palette(42, Palette::Tall { pieces: true });
+        let models = palette(
+            42,
+            Palette::Tall {
+                pieces: true,
+                fitted: false,
+            },
+        );
         let mut profiles = std::collections::BTreeSet::new();
         for model in models["models"].as_array().unwrap() {
             let obj = model["obj"].as_str().unwrap();

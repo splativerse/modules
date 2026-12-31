@@ -253,12 +253,7 @@ pub fn ribbons_pieces(organs: &super::organ::Organs) -> GroupedMesh {
         } else {
             "blade"
         });
-        let a = obj.vertex(blade.point(0., 0.));
-        let b = obj.vertex(blade.point(0.32, -1.));
-        let c = obj.vertex(blade.point(0.32, 1.));
-        let d = obj.vertex(blade.point(0.68, -1.));
-        let e = obj.vertex(blade.point(0.68, 1.));
-        let f = obj.vertex(blade.point(1., 0.));
+        let [a, b, c, d, e, f] = ribbon_points(blade).map(|p| obj.vertex(p));
         obj.faces += 4;
         writeln!(
             obj.text,
@@ -287,6 +282,61 @@ pub fn stand(seed: u64, organs: &super::organ::Organs, dense: bool) -> (String, 
 }
 
 pub fn stand_pieces(seed: u64, organs: &super::organ::Organs, dense: bool) -> GroupedMesh {
+    stand_mesh(seed, organs, dense, None)
+}
+
+fn ribbon_points(blade: &super::organ::Blade) -> [Vector; 6] {
+    [
+        blade.point(0., 0.),
+        blade.point(0.32, -1.),
+        blade.point(0.32, 1.),
+        blade.point(0.68, -1.),
+        blade.point(0.68, 1.),
+        blade.point(1., 0.),
+    ]
+}
+
+#[derive(Default)]
+struct Projection {
+    top: f64,
+    radial: f64,
+}
+
+impl Projection {
+    // Absolute projected areas before self-occlusion. The average side
+    // projection over azimuth is radial * 2 / pi for a two-sided patch.
+    fn add(&mut self, a: Vector, b: Vector, c: Vector) {
+        let delta = |v: Vector| std::array::from_fn(|k| v[k] - a[k]);
+        let [x, y, z] = super::cross(delta(b), delta(c));
+        self.top += y.abs() * 0.5;
+        self.radial += x.hypot(z) * 0.5;
+    }
+
+    fn blades(organs: &super::organ::Organs) -> Self {
+        let mut area = Self::default();
+        for blade in &organs.blades {
+            let [a, b, c, d, e, f] = ribbon_points(blade);
+            for [u, v, w] in [[a, b, c], [b, d, c], [d, e, c], [d, f, e]] {
+                area.add(u, v, w);
+            }
+        }
+        area
+    }
+}
+
+/// One shared stand inherits the projected areas of its founder tufts.
+/// Keep two upright tips and the seed head per tuft. The remaining seven
+/// faces carry the lower spray and its projected area into the optical fit.
+pub fn fitted_stand(seed: u64, organs: &super::organ::Organs) -> GroupedMesh {
+    stand_mesh(seed, organs, true, Some(Projection::blades(organs)))
+}
+
+fn stand_mesh(
+    seed: u64,
+    organs: &super::organ::Organs,
+    dense: bool,
+    projected: Option<Projection>,
+) -> GroupedMesh {
     let mut rng = Stream(seed as u32 ^ (seed >> 32) as u32);
     let mut obj = Obj::default();
     let (count, radius) = if dense { (108, 4.45) } else { (58, 3.7) };
@@ -307,6 +357,7 @@ pub fn stand_pieces(seed: u64, organs: &super::organ::Organs, dense: bool) -> Gr
             obj.faces += 1;
             writeln!(obj.text, "f {a} {b} {c}").unwrap();
         };
+        let mut tallest = root;
         for j in 0..9 {
             let Some(b) = organs
                 .blades
@@ -314,25 +365,48 @@ pub fn stand_pieces(seed: u64, organs: &super::organ::Organs, dense: bool) -> Gr
             else {
                 break;
             };
-            bundle(
-                root,
-                local(b.point(1., 0.)),
-                turn + j as f64 * 2.4,
-                0.021 + rng.draw() * 0.021,
-            );
+            let yaw = turn + j as f64 * 2.4;
+            let half = 0.021 + rng.draw() * 0.021;
+            let tip = local(b.point(1., 0.));
+            if tip[1] > tallest[1] {
+                tallest = tip;
+            }
+            if let Some(area) = projected.as_ref().filter(|p| j < 7 && p.top > 1.0e-9) {
+                // Width times run is the overhead projection of a tapered
+                // face. Width times rise supplies its lateral counterpart.
+                // Reserve part of that area for the two upright tips.
+                // Overlap adjacent samples while staying within the six
+                // metre clearance envelope even at the largest tuft scale.
+                let reach = (1.0 + 7. * half) * scale;
+                let width = (area.top * scale * scale / (7. * reach)).min(0.16 * reach);
+                let rise = (0.80 * area.radial * reach / area.top).min((tip[1] - root[1]).max(0.));
+                bundle(root, offset(root, yaw, reach, rise, 0.), yaw, width);
+            } else {
+                // Placement normalizes by the model's maximum height.
+                let tip = if projected.is_some() && j == 8 {
+                    tallest
+                } else {
+                    tip
+                };
+                bundle(root, tip, yaw, half);
+            }
         }
         if let Some(h) = organs.heads.get(i % organs.heads.len().max(1)) {
             let p = organs.shoots[h.parent][18];
             let tip = local(std::array::from_fn(|k| p[k] + h.size * h.dir[k]));
             obj.material("straw");
+            // For a uniform strip the fitted sigma is length / sqrt(12).
+            // Fit the upper half to shorten the visible tail above the
+            // head. Double the width to retain its area and keep the tip.
             obj.grid(1, 1, |t, u| {
-                offset(
-                    if t == 0. { root } else { tip },
-                    turn,
-                    0.,
-                    0.,
-                    (u - 0.5) * 0.012,
-                )
+                let base = if projected.is_some() {
+                    std::array::from_fn(|k| 0.5 * (root[k] + tip[k]))
+                } else {
+                    root
+                };
+                let point = if t == 0. { base } else { tip };
+                let width = if projected.is_some() { 0.024 } else { 0.012 };
+                offset(point, turn, 0., 0., (u - 0.5) * width)
             });
         }
     }
@@ -342,6 +416,56 @@ pub fn stand_pieces(seed: u64, organs: &super::organ::Organs, dense: bool) -> Gr
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn fitted_stands_follow_founder_projection_at_fixed_cost() {
+        use crate::grass::{seed_grass, Grass};
+        for seed in [42, 710, 1729] {
+            let (_, organs) = seed_grass(seed, 0.85, 1., Grass::BigBluestem).unwrap();
+            let reference = Projection::blades(&organs);
+            let ((mesh, materials), ranges) = fitted_stand(seed, &organs);
+            let ((plain, original), original_ranges) = stand_pieces(seed, &organs, true);
+            assert_eq!(ranges, original_ranges);
+            assert_eq!(materials, original);
+            let ((repeat, _), _) = fitted_stand(seed, &organs);
+            assert!(mesh == repeat);
+            let mut area = Projection::default();
+            let mut vertices = Vec::<Vector>::new();
+            for line in mesh.lines() {
+                let mut fields = line.split_whitespace();
+                match fields.next() {
+                    Some("v") => vertices.push(std::array::from_fn(|_| {
+                        fields.next().unwrap().parse().unwrap()
+                    })),
+                    Some("f") => {
+                        let [a, b, c] = std::array::from_fn(|_| {
+                            vertices[fields.next().unwrap().parse::<usize>().unwrap() - 1]
+                        });
+                        area.add(a, b, c);
+                    }
+                    _ => {}
+                }
+            }
+            let max_y = plain
+                .lines()
+                .filter_map(|line| {
+                    line.strip_prefix("v ")?
+                        .split_whitespace()
+                        .nth(1)?
+                        .parse::<f64>()
+                        .ok()
+                })
+                .fold(0., f64::max);
+            assert_eq!(vertices.iter().map(|p| p[1]).fold(0., f64::max), max_y);
+            assert!(vertices.iter().all(|p| p[0].hypot(p[2]) < 6.));
+            // The stand contains 108 scaled tufts, two tips per tuft and
+            // separate heads. Projection is measured before self-occlusion.
+            let top = area.top / (108. * reference.top);
+            let side = area.radial / (108. * reference.radial);
+            assert!((0.65..1.30).contains(&top), "{seed} top {top}");
+            assert!((0.50..1.40).contains(&side), "{seed} side {side}");
+        }
+    }
+
     #[test]
     fn stand_is_repeatable_and_bounded_for_clearance() {
         use crate::grass::{seed_grass, Grass};

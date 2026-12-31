@@ -319,7 +319,7 @@ annotation describes appearance only. Revision 2 manifests still
 select their original models.
 
 When a stream renderer also advertises `planet scatter-pieces-v1`,
-Looks requests optional face groups from Life. Each herb OBJ keeps
+Looks requests optional face groups from the plant providers. Each herb OBJ keeps
 all its faces and appends `# ray-piece-v1 FIRST COUNT` lines. Each
 line identifies one interval of a blade or petal by zero-based
 triangle index and positive triangle count. Groups are ordered,
@@ -331,6 +331,30 @@ bytes, so it changes when a model gains hints. The placement manifest
 in `surface.json`, worker responses, root IDs and parent links stay
 identical. Omitting the capability preserves the original OBJ files
 and resource ID. Mineral-only streams are unchanged in either mode.
+
+#### Projected coverage of groups
+
+Set `SPLATIVERSE_SURFACE_PROFILE=community-v4` to try the fitted tall
+stands. The renderer must advertise both `scatter-pieces-v1` and
+`scatter-aggregate-v1` on the detail stream. Otherwise Looks uses
+`community-v3` and reports `standFallback`. The default profile is unchanged.
+
+The existing four-unit bins still select single tufts, sparse stands or
+dense stands. Only a dense group (four or more members on suitable ground)
+uses the fitted model. Shore edges, steep ground and reserved areas keep
+their existing checks. The graph retains the individual members and
+`placementAudit` returns the group links. Revision 2 changes the stand
+resource, keeping the same root IDs, placement scales and survey grid.
+
+Plantae measures the detailed founder's overhead and average side
+projections once per model. It distributes that area among the same
+108 tufts. Ray receives a `# ray-aggregate-v1` hint and 216 material
+groups for the blades and heads. With levels enabled these groups can
+draw as Gaussians among the near individual meshes. The existing
+`coverV1` survey still describes fractional cover over the physical
+cell area at greater distances. Projected area is measured before
+self-occlusion. The approximation does not preserve individual
+silhouettes or carry flower heads into the distant survey.
 
 **Sea coverage** in the Ray landscape is a visual approximation. An exact fraction of one uses a continuous ocean when Ray advertises `planet sea-full` and can represent the phase. The `surface` camera starts 3 m above the equator at longitude zero and can settle to walking height. There is no coast. The seabed is a substitute. Partial seas use whole percentages limited to 3–95%. Engines without the capability use that range even for a complete sea and report the approximation. For each share, [shares.h](shares.h) stores a starting point and a coast taken from Ray's seed 1 terrain. An address there names the share too, such as `1-plates-sea0.11`.
 

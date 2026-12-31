@@ -9,7 +9,7 @@
 namespace looks {
 struct Prototypes;
 class RegionRecords;
-QJsonObject addGroundModels(Prototypes&, std::uint64_t seed, bool stands, bool tall, bool pieces);
+QJsonObject addGroundModels(Prototypes&, std::uint64_t seed, int standRevision, bool tall, bool pieces);
 // Callbacks refer to this registry and a single synchronous page request.
 class GroundWindow {
     graph::Providers providers;
