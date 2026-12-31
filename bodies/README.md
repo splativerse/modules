@@ -63,7 +63,7 @@ Qt 6 Gui enables PNG output for atmospheric masks in Looks.
 Place [Latentverse](https://github.com/splativerse/latentverse) next to this checkout or pass `-DLATENTVERSE=FOLDER`. Otherwise CMake fetches the revision pinned in [CMakeLists.txt](CMakeLists.txt).
 
 For the [optional biosphere](system/README.md#search-for-a-scenario-biosphere),
-configure with `-DLIFE=../life` and select `system --with biosphere`.
+install stable Rust and configure with `-DLIFE=../life` inside the modules workspace and select `system --with biosphere`.
 For [local communities](sample/README.md#seasonal-communities-on-land),
 also select `sample --with=biosphere`. A neighbouring Life checkout alone
 leaves the ordinary build unchanged.

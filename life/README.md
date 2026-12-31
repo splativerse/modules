@@ -2,6 +2,33 @@
 
 Life models vegetation for [Splativerse](https://github.com/splativerse/splativerse). Give it the temperature, moisture, light, and rooting conditions at a site to estimate ground and canopy cover. You can run the model on a single habitat without generating a planet or opening a graphics window.
 
+## Native providers
+
+The [Rust crate](src/lib.rs) owns the world occurrence draw, scenario
+decision and lineage pool. [Botanist](../botanist/src/cover.rs) selects
+local cover from supplied lineage traits. The Latentverse adapters retain
+the public names `life.pool`, `life.cover` and the dominant lineage queries.
+They validate graph types, unavailable evidence and footprint metadata.
+The [native bridge](../native/src/habitat.rs) borrows data for one call.
+Both adapters link the same Rust archive when the patch is enabled.
+
+From the modules root, inspect a world without a viewer.
+
+```sh
+cargo run --locked -q -p life --example life -- list
+cargo run --locked -q -p life --example life -- sample life.occurrence 42
+cargo run --locked -q -p life --example life -- sample life.pool 42
+```
+
+The host decides what climate eligibility means. The scenario gives
+the minimum age and fraction of eligible worlds. The sampler passes
+the original opaque generator key and identity bytes. A missing observation
+stays unavailable. Sterility produces a measured zero for both strata.
+
+The older C++ growth tests, root placement, morphology and surface
+representations still serve the regional worker. Their migration needs
+separate checks of viable stages, root IDs and representation.
+
 To study one plant through the seasons, use [Plantae](plantae/README.md#grow-a-native-specimen).
 Its C++20 library builds shoots, blades and flower sites from an explicit
 recipe. On [generated coasts](#visit-a-generated-coast), Life uses one
@@ -10,7 +37,7 @@ Plantae form for a share of established ground plants. The full set of
 
 ## Try a site
 
-Check out [Latentverse](https://github.com/splativerse/latentverse) beside Life, or pass its checkout with `-DLATENTVERSE=...`. Use CMake and a C++20 compiler.
+Check out [Latentverse](https://github.com/splativerse/latentverse) beside Life, or pass its checkout with `-DLATENTVERSE=...`. Use CMake, a C++20 compiler and stable Rust with Cargo. Build from the life directory inside the modules workspace.
 
 ```sh
 cmake -S . -B build

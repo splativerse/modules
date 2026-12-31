@@ -21,3 +21,4 @@ pub fn fraction(name: &'static str, value: f64) -> Result<f64, Invalid> {
         Err(Invalid(name))
     }
 }
+pub mod seed;

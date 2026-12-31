@@ -215,4 +215,5 @@ mod tests {
     }
 }
 
+pub mod cover;
 pub mod provider;

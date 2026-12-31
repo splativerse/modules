@@ -1,0 +1,17 @@
+[package]
+name = "splat-native"
+version = "0.1.0"
+edition = "2021"
+publish = false
+license = "MIT"
+
+[lib]
+crate-type = ["staticlib"]
+
+[features]
+habitat = ["dep:life", "dep:botanist"]
+
+[dependencies]
+life = { path = "../life", optional = true }
+botanist = { path = "../botanist", optional = true }
+patch = { path = "../patch", optional = true }

@@ -1,3 +1,4 @@
+#include "native.h"
 #include <life/community.h>
 #include "validation.h"
 #include <algorithm>
@@ -23,52 +24,16 @@ const char* nameOf(Stratum s) {
     return s == Stratum::Ground ? "ground" : "canopy";
 }
 
-namespace {
-double unit(std::uint64_t bits) { return double(bits >> 11) * 0x1p-53; }
-
-// Continuous value noise in the supplied frame. Each lattice value is independent
-// of traversal order. Broad samples tend to the field mean instead of aliasing.
-double patch(std::uint64_t key, const graph::Point& p, double scale, double width) {
-    std::array<double,3> part;
-    std::array<std::uint64_t,3> base;
-    for (int i = 0; i < 3; ++i) {
-        const double u = p.metres[i] / scale;
-        base[i] = static_cast<std::int64_t>(std::floor(u));
-        const double x = u - std::floor(u);
-        part[i] = x*x*(3-2*x);
-    }
-    double value = 0;
-    for (int corner = 0; corner != 8; ++corner) {
-        auto h = key;
-        double weight = 1;
-        for (int i = 0; i < 3; ++i) {
-            const bool upper = corner & (1 << i);
-            h = graph::mixed(h ^ (base[i] + upper));
-            weight *= upper ? part[i] : 1-part[i];
-        }
-        value += weight * unit(h);
-    }
-    const double ratio = width / scale;
-    return .5 + (value-.5) / (1 + ratio*ratio);
-}
-
-double fraction(double x) { return std::clamp(x, 0., 1.); }
-} // namespace
-
 Pool Pool::generate(const std::string& worldId, const std::string& revision, std::uint64_t seed) {
     if (worldId.empty() || revision.empty()) throw std::invalid_argument("Supply a world and generation revision");
-    const auto key = graph::keyed(graph::keyed(graph::keyed(seed,"life.pool/1"), worldId), revision);
+    const auto key = native::life_pool_key(seed,worldId,revision);
     Pool pool{"life-1-" + std::to_string(key), {}};
-    for (unsigned i = 0; i < 12; ++i) {
-        const auto k = graph::mixed(key ^ i);
-        const auto trait = [k](const char* name) { return unit(graph::keyed(k,name)); };
-        const bool tall = i >= 6;
-        const auto form = tall ? (i%3 == 0 ? Form::Pole : i%3 == 1 ? Form::Compact : Form::Branching) : Form::Tuft;
-        pool.lineages.push_back({
-            pool.id + "-" + std::to_string(i), tall ? Stratum::Canopy : Stratum::Ground, form,
-            277 + 30*trait("season"), .1 + .85*trait("moisture"), 20 + 145*trait("light"),
-            tall ? 4 + 110*std::pow(trait("height"), 3) : .04 + 1.3*trait("height"),
-            .15 + 2*trait("prevalence"), graph::keyed(k, "patch")});
+    const auto count = native::life_pool_size();
+    pool.lineages.reserve(count);
+    for (size_t i=0; i<count; ++i) {
+        const auto t = native::life_lineage(key,i);
+        pool.lineages.push_back({pool.id+"-"+std::to_string(i),t.canopy ? Stratum::Canopy : Stratum::Ground,
+            static_cast<Form>(t.form),t.temperatureK,t.moisture,t.lightHalfWm2,t.potentialHeightM,t.prevalence,t.spatialKey});
     }
     return pool;
 }
@@ -130,42 +95,34 @@ Community sample(const Pool& pool, const graph::Point& point, const Site& site) 
     const double width = out.patchWidthM();
     if (resolution && *resolution > width)
         out.cover.validity += " Environmental conditions assumed uniform across finer modeled patches.";
-    const double light = site.lightWm2.value.number, water = site.moisture.value.number;
-    const double roots = site.rooting.value.number;
-    if (!light || !water || !roots) {
-        out.exclusions.push_back(!light ? "No light" : !water ? "No accessible liquid water" : "No rooting support");
-        return out;
+    std::vector<native::Species> traits;
+    traits.reserve(pool.lineages.size());
+    for (const auto& l : pool.lineages)
+        traits.push_back({l.id,l.spatialKey,l.temperatureK,l.moisture,l.lightHalfWm2,l.prevalence,l.stratum==Stratum::Canopy});
+    std::vector<native::Member> ranked(traits.size());
+    const native::Site inputs{point.metres,width,site.temperatureK.value.number,site.moisture.value.number,
+                              site.lightWm2.value.number,site.rooting.value.number};
+    const auto cover = native::botanist_cover(inputs,traits.data(),traits.size(),ranked.data());
+    using native::Reason;
+    switch (cover.limit) {
+    case Reason::NoLight: out.exclusions.emplace_back("No light"); return out;
+    case Reason::NoWater: out.exclusions.emplace_back("No accessible liquid water"); return out;
+    case Reason::NoRoots: out.exclusions.emplace_back("No rooting support"); return out;
+    case Reason::Present: break;
+    default: return absent(Status::Unsupported,"Invalid lineage abundance");
     }
-    auto& totals = out.cover.value.list;
-    for (const auto& l : pool.lineages) {
-        const bool tall = l.stratum == Stratum::Canopy;
-        const double warmth = fraction(1-std::abs(site.temperatureK.value.number-l.temperatureK)/21);
-        const double moisture = fraction(1-std::abs(water-l.moisture)/.65);
-        const double region = patch(l.spatialKey, point, 25000, width);
-        const double reach = fraction((region-.18)/.50);
-        const double cluster = patch(graph::mixed(l.spatialKey), point, tall ? 64 : 8, width);
-        if (!warmth || !moisture || !reach) {
-            out.exclusions.push_back(l.id + (!warmth ? " temperature" : !moisture ? " moisture" : " regional absence"));
-            continue;
+    out.cover.value.list = {cover.ground,cover.canopy};
+    for (const auto& member : ranked) {
+        const auto& l = pool.lineages.at(member.index);
+        switch (member.reason) {
+        case Reason::Present: out.members.push_back({l,member.fraction}); break;
+        case Reason::Temperature: out.exclusions.push_back(l.id+" temperature"); break;
+        case Reason::Moisture: out.exclusions.push_back(l.id+" moisture"); break;
+        case Reason::Region: out.exclusions.push_back(l.id+" regional absence"); break;
+        case Reason::ZeroWeight: break;
+        default: return absent(Status::Unsupported,"Invalid lineage exclusion");
         }
-        const double fit = warmth * moisture * light/(light+l.lightHalfWm2);
-        const double weight = l.prevalence * reach * (0.1+3*cluster*cluster) * fit*fit;
-        if (!weight) continue;
-        totals[tall] += weight;
-        if (!std::isfinite(totals[tall])) return absent(Status::Unsupported,"Invalid lineage abundance");
-        out.members.push_back({l,weight});
     }
-    // Equal footprints can carry both canopy and herbs. Unused area remains bare.
-    for (Member& m : out.members) {
-        const bool tall = m.lineage.stratum == Stratum::Canopy;
-        const double capacity = roots * fraction(water / (tall ? .45 : .22));
-        m.fraction *= capacity / (totals[tall] + .25);
-    }
-    std::sort(out.members.begin(),out.members.end(),[](const Member& a, const Member& b) {
-        return a.fraction == b.fraction ? a.lineage.id < b.lineage.id : a.fraction > b.fraction;
-    });
-    totals = {0,0};
-    for (const auto& m : out.members) totals[m.lineage.stratum == Stratum::Canopy] += m.fraction;
     return out;
 }
 

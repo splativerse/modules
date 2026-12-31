@@ -1,3 +1,4 @@
+#include "native.h"
 #include <life/occurrence.h>
 #include <cmath>
 #include <set>
@@ -17,11 +18,7 @@ Value draw(Ask& a, const OccurrenceBinding& binding) {
         if (!field->is() || !field->isText || !field->list.empty() || field->text.empty())
             return Value::nothing("Need a canonical world identity and generator key as text");
     }
-    const auto stream = graph::keyed(occurrenceRevision,"life.occurrence");
-    const auto bits = graph::keyed(graph::keyed(stream,key.text),world.text);
-    // Six decimal places survive graph serialization. The largest draw is
-    // 0.999999 so even a draw near the upper endpoint passes a fraction of 1.
-    return double(bits % 1000000) / 1000000.;
+    return native::life_draw(key.text,world.text);
 }
 
 struct Decision {Value outcome; std::string reason;};
@@ -39,10 +36,13 @@ Decision decide(Ask& a, const OccurrenceBinding& binding) {
         return unknown(roll.is() ? "Invalid scenario draw" : roll.none);
     if (!scalar(minimum) || minimum.number < 0 || !scalar(fraction) || fraction.number < 0 || fraction.number > 1)
         return unknown("Invalid occurrence scenario");
-    if (!eligible.number) return {"sterile","Climate excluded by this scenario"};
-    if (age.number < minimum.number) return {"sterile","World younger than the scenario minimum age"};
-    if (roll.number >= fraction.number) return {"sterile","Eligible world outside the scenario fraction"};
-    return {"established","Eligible world inside the scenario fraction"};
+    switch (native::life_decide(eligible.number!=0,age.number,minimum.number,fraction.number,roll.number)) {
+    case native::Outcome::Excluded: return {"sterile","Climate excluded by this scenario"};
+    case native::Outcome::Young: return {"sterile","World younger than the scenario minimum age"};
+    case native::Outcome::Outside: return {"sterile","Eligible world outside the scenario fraction"};
+    case native::Outcome::Established: return {"established","Eligible world inside the scenario fraction"};
+    }
+    return unknown("Invalid occurrence scenario");
 }
 } // namespace
 

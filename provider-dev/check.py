@@ -17,7 +17,7 @@ def call(binary, *args, data=None, error=False):
 
 def check(directory):
     names = set()
-    for module in ["plantae", "botanist", "lithos", "materia"]:
+    for module in ["life", "plantae", "botanist", "lithos", "materia"]:
         binary = directory / module
         listings = call(binary, "list")
         assert listings
@@ -49,6 +49,19 @@ def check(directory):
                                               for r in wide["output"])
                 assert wide == call(binary, *args, "-", data=json.dumps(wide["input"]))
     call(directory / "materia", "sample", "materia.tiles", str(2**32), error=True)
+    # Pass only the traits Botanist uses. A locally absent lineage keeps
+    # its identity in Life even when no member of it establishes here.
+    pool = call(directory / "life", "sample", "life.pool", "42")["output"]
+    assert pool["id"] == "life-1-14862763889736697544"
+    cover = next(x["example"] for x in call(directory / "botanist", "list")
+                 if x["name"] == "botanist.cover")
+    keys = cover["species"][0].keys()
+    cover["species"] = [{k: str(row[k]) if k == "spatial_key" else row[k] for k in keys}
+                        for row in pool["lineages"]]
+    answer = call(directory / "botanist", "sample", "botanist.cover", "42",
+                  "-", data=json.dumps(cover))["output"]
+    assert abs(answer["ground"] - 0.6808346862359432) < 1e-14
+    assert abs(answer["canopy"] - 0.3959475760855745) < 1e-14
     print("Replayed", len(names), "providers:", ", ".join(sorted(names)))
 
 
