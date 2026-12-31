@@ -9,6 +9,7 @@ use std::ffi::{c_char, CStr, CString};
 #[serde(tag = "op", rename_all = "lowercase", deny_unknown_fields)]
 enum Request {
     Palette,
+    Sward(botanist::sward::Site),
     Window(window::Window),
     Lithos {
         mineral: f64,
@@ -51,6 +52,14 @@ fn decisions(mut rows: Value) -> Value {
 fn evaluate(seed: u64, request: Request) -> Value {
     match request {
         Request::Palette => palette::palette(seed),
+        Request::Sward(site) => {
+            use botanist::sward::Sward;
+            use splat_provider::Provider;
+            match Sward::generate(seed, site) {
+                Ok(s) => json!({"value":s.density, "vigour":s.vigour, "revision":Sward::REVISION}),
+                Err(_) => Value::Null,
+            }
+        }
         Request::Window(query) => query.evaluate().unwrap_or(Value::Null),
         Request::Lithos { mineral, moisture } => {
             decisions(json!(lithos::scatter(seed, mineral, moisture)))

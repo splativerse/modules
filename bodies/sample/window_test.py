@@ -139,6 +139,11 @@ with tempfile.TemporaryDirectory() as temp:
     assert removed
     geology = ['lithos','ground-layers']
     assert query(0,30,0,1,layers,sterile)['patch']['decisions'] == query(0,30,0,1,geology)['patch']['decisions']
+    sward = layers + ['sward']
+    assert query(0,30,0,1,sward,sterile)['patch']['decisions'] == query(0,30,0,1,geology)['patch']['decisions']
+    stand = query(45,90,0,2,sward)['patch']
+    assert clipped(45,90,stand['decisions'],.35,sward[::-1])
+    assert query(0,30,0,2,sward,reserve=25)['patch']['decisions'] == []
     os.environ['PLAIN_GRADE'] = '.55'
     slope = query(0,30,0,2,layers)['patch']
     def stones(patch):
@@ -147,4 +152,5 @@ with tempfile.TemporaryDirectory() as temp:
     os.environ['PLAIN_HEIGHT_M'] = '6200'
     frozen = query(0,30,0,2,layers)['patch']
     assert frozen['decisions'] == query(0,30,0,2,geology)['patch']['decisions']
+    assert query(0,30,0,2,sward)['patch']['decisions'] == frozen['decisions']
     assert stones(frozen) and all(s['inputs']['liquid']==0 for s in frozen['surveys'])

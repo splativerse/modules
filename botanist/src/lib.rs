@@ -223,4 +223,5 @@ mod tests {
 
 pub mod cover;
 pub mod provider;
+pub mod sward;
 pub mod understory;

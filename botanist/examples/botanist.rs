@@ -8,6 +8,9 @@ fn main() -> std::process::ExitCode {
             "species":[{"id":"founder","spatial_key":"42","canopy":false,"temperature_k":290,
                         "moisture":0.6,"light_half_w_m2":40,"prevalence":1}]
         })),
+        sample::<botanist::sward::Sward>(json!({
+            "moisture":0.06,"ground":0.13,"canopy":0.01
+        })),
         sample::<botanist::provider::RootTrials>(json!({
             "moisture":0.6,"density":0.8,"tuft_radius_m":0.04,"flower_radius_m":0.02
         })),

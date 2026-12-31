@@ -55,3 +55,27 @@ preserve candidate identity across density and obstacle changes. Counts
 and positions can differ from the study's variable grid and shuffle.
 The caller owns substrate eligibility. Canopy shade, competition between
 crowns and recruitment across neighbouring squares remain open.
+
+## Mature grass cover
+
+Run the [developer sample](../provider-dev/README.md) from the modules workspace.
+
+```sh
+cargo run --locked -q -p botanist --example botanist -- sample botanist.sward 42
+```
+
+The optional [sward profile](../patch/sward.json) uses the measured water
+index and the ground and canopy fractions from Life. Revision 1 treats
+established grasses as perennials. On open ground, each prospective site
+has three opportunities for colonisation. Under a closed canopy there is
+one. The water response tends toward saturation in open ground and
+retains the reference moisture input in closed shade. The 0.03 response
+scale and the number of opportunities are visual modelling assumptions.
+They have no calibration to a particular species or climate.
+
+The resulting density selects a prefix of the same root proposals. Vigour
+controls the reference growth envelope and establishment. No moisture
+or no living cover gives zero trials. The host checks for liquid and
+growth before asking for plants. Contact, canopy shade and authored gaps
+still apply to the proposed roots. The original layers profile remains
+available for comparison.

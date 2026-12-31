@@ -56,8 +56,16 @@ QJsonObject habitat(Sample& outer, Entry& host, const Providers& rules, Address 
         const auto density = cover.at(0);
         if (layers) inputs["canopy"] = cover.at(1);
         // A sterile cell has no plant trials. Its geology still exists.
-        if (density>0 && read("life.growth").number>0)
-            inputs["plants"] = QJsonArray{read("bodies.soil-moisture").number,density};
+        if (density>0 && read("life.growth").number>0) {
+            if (layers && rules.find("botanist.sward")) {
+                const auto& stand = read("botanist.sward");
+                const auto detail = std::static_pointer_cast<const QJsonObject>(stand.whole);
+                inputs["sward"] = *detail;
+                inputs["plants"] = QJsonArray{detail->value("vigour"),stand.number};
+            } else {
+                inputs["plants"] = QJsonArray{read("bodies.soil-moisture").number,density};
+            }
+        }
     }
     return inputs;
 }

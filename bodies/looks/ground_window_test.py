@@ -116,7 +116,17 @@ with TemporaryDirectory() as tmp:
     assets = offered["files"]
     surface = json.loads(assets["surface.json"])
     scatter = json.loads(assets["surface.scatter.json"])
-    assert surface["groundProfile"] == profile and scatter["detailSpan"] == 16
+    stand = json.loads((here.parents[1]/"patch/sward.json").read_text())
+    assert surface["groundProfile"] == stand and scatter["detailSpan"] == 16
+    trial, = run(surface, south)
+    patch = trial["groundWindow"]["patch"]
+    assert all(s["inputs"]["sward"]["revision"] == 1 for s in patch["surveys"])
+    stand_args = [sample, "--with=sward", *args[1:]]
+    expected = json.loads(subprocess.check_output(stand_args, input=catalogue+json.dumps(site).encode(),
+                          env=dict(env, SPLATIVERSE_TERRAIN_PROBE=str(probe), PROBE_RESULT="plain")))
+    rows = patch["decisions"]
+    assert rows == expected["targets"][0]["ground.layers"]["patch"]["decisions"]
+    assert rows != a["groundWindow"]["patch"]["decisions"]
     assert len(scatter["prototypes"]) <= 72 and len(surface["detailModels"]) == 8
     for symbol, height in surface["detailModels"].items():
         obj = assets[symbol+".obj"].splitlines()
@@ -127,7 +137,7 @@ with TemporaryDirectory() as tmp:
     upper = dict(lower, home=north["home"], cells=north["cells"], halo=north["halo"], detail=[39,124,46,128])
     shifted = dict(plain, detail=[40, 0, 47, 4])
     one, two, three, restored = run(surface, lower, upper, shifted, south)
-    assert restored == a
+    assert restored == trial
     assert [two, one] == run(surface, upper, lower)
     lo, hi, moved = map(placements, [one, two, three])
     assert lo and hi and not lo.keys() & hi.keys()

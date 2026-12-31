@@ -16,7 +16,7 @@ cargo run --locked -q -p materia --example materia -- sample materia.tiles 26305
 | --- | --- | --- |
 | [life](../life/README.md) | `life.occurrence`, `life.pool` | World scenario, draw and inherited traits |
 | [plantae](../plantae/README.md) | `plantae.meadow`, `plantae.grass` | Growth, protected bases and crown dimensions |
-| [botanist](../botanist/README.md) | `botanist.cover`, `botanist.trials`, `botanist.grass_repeats` | Local abundance, establishment draws, founder IDs and placements |
+| [botanist](../botanist/README.md) | `botanist.cover`, `botanist.sward`, `botanist.trials`, `botanist.grass_repeats` | Local abundance, establishment draws, founder IDs and placements |
 | [lithos](../lithos/README.md) | `lithos.trials`, `lithos.river-bed` | Stone candidates, clast sizes and refusals |
 | [materia](../materia/README.md) | `materia.wetting`, `materia.tiles` | Finish response and shared UV coordinates and weights |
 

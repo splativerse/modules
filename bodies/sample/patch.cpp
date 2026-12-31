@@ -53,7 +53,11 @@ Observation evaluate(Sample& s, Entry& host, const std::string& op, bool useSton
         request["moisture"] = read(wet).number;
     } else {
         request["moisture"] = read(moisture).number;
-        if (op == "plantae") {
+        if (op == "sward") {
+            const auto& population = read(cover).list;
+            request["ground"] = population.at(0);
+            request["canopy"] = population.at(1);
+        } else if (op == "plantae") {
             if (read(cover).list.at(0) <= 0 || read("life.growth").number <= 0)
                 return Observation::absent(Status::Inapplicable,"No viable ground cover");
         } else if (op == "botanist") {
@@ -99,7 +103,7 @@ QJsonObject invoke(std::uint64_t seed, const QJsonObject& request) {
 bool Selection::accept(std::string_view arg) {
     if (!arg.starts_with("--with=")) return false;
     const auto op = arg.substr(7);
-    if (op!="lithos" && op!="plantae" && op!="botanist" && op!="materia" && op!="ground-window" && op!="ground-layers" && op!="ground-founders") return false;
+    if (op!="lithos" && op!="plantae" && op!="botanist" && op!="materia" && op!="sward" && op!="ground-window" && op!="ground-layers" && op!="ground-founders") return false;
     return names.emplace(op).second;
 }
 
@@ -144,6 +148,7 @@ void Selection::install(graph::Module& module, graph::Providers& providers, QJso
     add("lithos",stones,"1","Admitted granite reference fragments from surveyed dry area",{{mineral,"m2"},{wet,""}});
     add("plantae",growth,"m","Potential flowering shoot height using a meadow reference",{{moisture,"1"},{cover,"1"},{"life.growth","1"}});
     add("botanist",roots,"1","Established meadow bases after ground competition",{{moisture,"1"},{cover,"1"},{growth,"m"}});
+    add("sward","botanist.sward","1","Mature grass trial density and vigour under canopy",{{moisture,"1"},{cover,"1"}});
     add("materia",finish,"1","Reference ground roughness under seasonal wetting",{{moisture,"1"}});
     if (names.contains("ground-layers") && names.contains("ground-founders"))
         throw std::invalid_argument("select one ground detail profile");
@@ -155,13 +160,14 @@ void Selection::install(graph::Module& module, graph::Providers& providers, QJso
         if (inputs.empty()) throw std::invalid_argument("ground-window requires lithos or botanist");
         add("ground-window","ground.occupied","1","Admitted centres in a body-fixed disk",inputs);
         if (names.contains("botanist")) inputs.emplace_back("bodies.land-liquid","1");
+        if (names.contains("sward") && names.contains("botanist")) inputs.emplace_back("botanist.sward","1");
         add("ground-founders","ground.layers","1","Occupied ground before short grass",inputs);
         add("ground-layers","ground.layers","1","Occupied ground with short grass",inputs);
     }
 }
 
 void describe(QJsonObject& out, const std::string& name, const graph::Value& v) {
-    if (v.whole && (name==stones || name==growth || name==roots || name==finish || name=="ground.occupied" || name=="ground.layers"))
+    if (v.whole && (name==stones || name==growth || name==roots || name==finish || name=="botanist.sward" || name=="ground.occupied" || name=="ground.layers"))
         out["patch"] = detail(v);
 }
 } // namespace patch

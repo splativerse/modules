@@ -206,12 +206,19 @@ This inspection returns the full disk including overlapping owner plots. Ordinar
 ## Draw a bounded part of a page
 
 A native build with Life, a registered region worker and Ray's
-`scatter-detail-v1` form can add the [layers profile](layers.json) to
+`scatter-detail-v1` form can add the [sward profile](sward.json) to
 a living plates stream. The scene carries eight additional shared
 prototypes, two each for short grass, taller grass with seed heads,
 flowers and fragments. These are reusable samples of the Rust
 generators. The existing scene mesh loader and Ray's splat builder
 handle the geometry. Studies Vulkan kernels are independent references.
+
+The sward profile adds [Botanist’s mature grass response](../botanist/README.md#mature-grass-cover)
+to the original layers. Use the same profile with the sampler to see
+`ground.layers.patch.surveys[].inputs.sward` for viable cells. The
+observation preserves the original cover and moisture inputs, the
+response revision and the vigour used for growth. Existing resources
+with `layers.json` or `founders.json` retain the earlier response.
 
 Request a full page with facts, halo and an additional field like this.
 

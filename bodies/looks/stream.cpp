@@ -483,7 +483,7 @@ void attachStream(const QJsonArray& catalogue,const QJsonObject& body,double sec
     if (plate) input["basalContactRevision"]=life::basalContactRevision;
 #ifdef BODIES_HAS_PATCH
     if (detail && !scene.terrain.value("radiusExplicit").toBool()) {
-        QFile profile(":/ground/layers.json");
+        QFile profile(":/ground/sward.json");
         if (!profile.open(QIODevice::ReadOnly)) throw std::runtime_error("Missing ground profile");
         input["groundProfile"]=QJsonDocument::fromJson(profile.readAll()).object();
     }
