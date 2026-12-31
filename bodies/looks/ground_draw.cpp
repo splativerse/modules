@@ -12,9 +12,10 @@ QString nameOf(const QString& kind) { return "ground-"+kind; }
 
 QJsonObject addGroundModels(Prototypes& resources,std::uint64_t seed,int standRevision,bool tall,bool pieces) {
     const auto request=tall ? QJsonObject{{"op","tallpalette"},{"pieces",pieces},{"fitted",standRevision==2}} :
-                              QJsonObject{{"op",standRevision ? "standpalette" : "palette"}};
+                       standRevision ? QJsonObject{{"op","standpalette"},{"pieces",pieces}} :
+                                       QJsonObject{{"op","palette"}};
     const auto palette=patch::invoke(seed,request)["models"].toArray();
-    if (resources.declarations.size()+palette.size()>72)
+    if (resources.declarations.size()+palette.size()>GroundWindow::prototypeLimit)
         throw std::runtime_error("Surface detail exceeds prototype budget");
     QJsonObject heights;
     for (const auto value : palette) {
@@ -34,7 +35,7 @@ QJsonObject addGroundModels(Prototypes& resources,std::uint64_t seed,int standRe
 }
 
 void GroundWindow::models(const QJsonObject& table,bool grouped) {
-    if (table.size()!=(grouped ? 5 : 4)*variants) throw std::invalid_argument("Invalid detail palette size");
+    if (table.size()!=(grouped ? standPaletteSize : 4*variants)) throw std::invalid_argument("Invalid detail palette size");
     for (const QString kind : {"tuft","short","flower","stone","stand"}) {
         if (!grouped && kind=="stand") continue;
         for (int variant=0;variant<variants;++variant) {
@@ -52,7 +53,9 @@ GroundWindow::Groups GroundWindow::group(const land::Region& region,const land::
     constexpr int side=32, pitch=4;
     std::array<std::vector<const botanist::Entity*>,side*side> bins;
     for (const auto& e : page.entities()) {
-        if (e.form!=botanist::Form::Tuft) {
+        // In a sward, primary tufts are also roots for individually
+        // addressable shoots. Only replace secondary draws there.
+        if (e.form!=botanist::Form::Tuft || (!region.community && e.parentId.empty())) {
             result.draws.push_back(e);
             continue;
         }
@@ -62,11 +65,12 @@ GroundWindow::Groups GroundWindow::group(const land::Region& region,const land::
     for (const auto& bin : bins) {
         if (bin.empty()) continue;
         auto proxy=*bin.front();
-        double x=0,z=0,height=0;
+        double x=0,z=0,height=0,area=0;
         for (const auto* e : bin) {
             x+=e->eastM;
             z-=e->northM;
             height=std::max(height,e->heightM);
+            area+=e->heightM*e->heightM;
         }
         x/=bin.size();
         z/=bin.size();
@@ -83,7 +87,11 @@ GroundWindow::Groups GroundWindow::group(const land::Region& region,const land::
         proxy.id="group-1-"+bin.front()->id;
         proxy.eastM=x;
         proxy.northM=-z;
-        proxy.heightM=height;
+        // A uniformly scaled clump covers area proportional to height².
+        // Use the sum as an estimate up to the survey's mature height.
+        // Community stands already describe the mature canopy directly.
+        proxy.heightM=region.community ? height :
+            std::max(height,std::min(std::sqrt(area),coverHeight("tuft")));
         result.variants.emplace(proxy.id,bin.size()>=4 ? 1 : 0);
         if (audit) {
             QJsonArray ids;

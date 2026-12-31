@@ -21,6 +21,8 @@ class GroundWindow {
     const land::Region* current = nullptr;
     graph::Observation measure(const graph::Point&) const;
 public:
+    static constexpr int prototypeLimit=72;
+    static constexpr int standPaletteSize=5*variants;
     GroundWindow() = default;
     GroundWindow(const GroundWindow&) = delete;
     void install(graph::Module&, const QJsonObject&);
@@ -28,6 +30,7 @@ public:
     bool tallgrass() const { return tall; }
     bool tufts() const { return heights.contains({"tuft",1}); }
     bool stands() const { return heights.contains({"stand",0}); }
+    double coverHeight(const QString& kind) const { return .8*height(kind,1); }
     struct Groups {
         std::vector<botanist::Entity> draws;
         std::map<std::string,int> variants;

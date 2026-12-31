@@ -157,8 +157,10 @@ struct Habitat {
         if (input.contains("groundProfile")) ground.install(module,input["groundProfile"].toObject());
         if (input.contains("standRevision")) {
             const int revision=input["standRevision"].toInt();
-            if ((revision!=1 && !(revision==2 && ground.tallgrass())) || input["canopyPalette"]!=1)
-                throw std::invalid_argument("Unknown stand revision or missing community palette");
+            const bool shoots=revision==1 && !input.contains("canopyPalette") &&
+                input["groundProfile"].toObject()["modules"].toArray().contains("bodies.sward");
+            if (!shoots && ((revision!=1 && !(revision==2 && ground.tallgrass())) || input["canopyPalette"]!=1))
+                throw std::invalid_argument("Unknown stand revision or missing placement palette");
         }
         if (input.contains("detailModels")) ground.models(input["detailModels"].toObject(),input.contains("standRevision"));
 #endif
@@ -361,7 +363,8 @@ QJsonObject resolve(Habitat& h, const Shapes& shapes, const QJsonObject& request
     const auto* draws=&members;
 #ifdef BODIES_HAS_PATCH
     GroundWindow::Groups groups;
-    if (!woodyOnly && region.community && h.ground.stands()) {
+    QJsonObject deliveredGroups;
+    if (!woodyOnly && h.ground.stands()) {
         groups=h.ground.group(region,page,request["placementAudit"].toBool());
         if (!groups.variants.empty()) draws=&groups.draws;
     }
@@ -377,11 +380,19 @@ QJsonObject resolve(Habitat& h, const Shapes& shapes, const QJsonObject& request
     const auto omitted=deliver(*draws,records.size(),[&](const botanist::Entity& e) {
         auto model = [&]{
 #ifdef BODIES_HAS_PATCH
-            if (region.community && e.form==botanist::Form::Tuft) {
-                if (auto it=groups.variants.find(e.id); it!=groups.variants.end())
+            if (e.form==botanist::Form::Tuft) {
+                if (auto it=groups.variants.find(e.id); it!=groups.variants.end()) {
+                    // Oversized pages can omit secondary groups during delivery.
+                    if (!groups.links.isEmpty()) {
+                        const auto id=QString::fromStdString(e.id);
+                        deliveredGroups[id]=groups.links.value(id);
+                    }
                     return Model{"ground-stand",it->second,h.ground.height("stand",it->second),0.,"plantae.stand"};
-                const int variant=graph::keyed(1,e.id)%2;
-                return Model{"ground-tuft",variant,h.ground.height("tuft",variant),0.,"plantae"};
+                }
+                if (region.community) {
+                    const int variant=graph::keyed(1,e.id)%2;
+                    return Model{"ground-tuft",variant,h.ground.height("tuft",variant),0.,"plantae"};
+                }
             }
 #endif
             return shapes.model(e);
@@ -390,6 +401,14 @@ QJsonObject resolve(Habitat& h, const Shapes& shapes, const QJsonObject& request
         limited += scale != e.heightM/model.height;
         const auto row=records.append(e.id,model.name,model.variant,e.eastM,-e.northM,scale,e.turnDeg,!e.parentId.empty());
         if (!facts) return;
+        // A stand can span multiple parents. The audit links its actual
+        // members instead of attributing it to the first shoot's root.
+        if (model.name=="ground-stand" && !e.parentId.empty()) {
+            auto [it,added]=detailLabels.try_emplace(model.name);
+            if (added) it->second=records.label({{"provider","plantae.stand"},{"form","tuft"},{"stratum","ground"}});
+            records.describe(it->second,{e.heightM});
+            return;
+        }
         auto label=labels.at(e.lineageId);
         if (!model.detail.isEmpty()) {
             auto [it,added]=detailLabels.try_emplace(model.name);
@@ -416,10 +435,10 @@ QJsonObject resolve(Habitat& h, const Shapes& shapes, const QJsonObject& request
         const bool tall=region.community && h.ground.tallgrass() && h.ground.stands();
         const QString kind=tall ? "stand" : "tuft";
         reply["coverV1"]=QJsonObject{{"name","ground-"+kind},{"variant",1},
-            {"heightM",.8*h.ground.height(kind,1)},{"areaRatio",tall ? 1.19 : 1.},
+            {"heightM",h.ground.coverHeight(kind)},{"areaRatio",tall ? 1.19 : 1.},
             {"density",QString::fromLatin1(density.toBase64())}};
     }
-    if (!groups.links.isEmpty()) reply["standGroups"]=groups.links;
+    if (!deliveredGroups.isEmpty()) reply["standGroups"]=deliveredGroups;
     if (!detail.isEmpty()) reply["detail"]=detail;
 #endif
     if (region.inspectCanopy) {
@@ -622,9 +641,16 @@ void attachStream(const QJsonArray& catalogue,const QJsonObject& body,double sec
         report["fragmentShape"] = rock.shapeEvidence;
     }
 #ifdef BODIES_HAS_PATCH
-    if (input.contains("groundProfile"))
+    if (input.contains("groundProfile")) {
+        const bool shoots=qgetenv("SPLATIVERSE_SURFACE_PROFILE")=="sward-stands";
+        if (shoots) {
+            if (resources.declarations.size()+GroundWindow::standPaletteSize<=GroundWindow::prototypeLimit)
+                input["standRevision"]=1;
+            else report["standFallback"]="sward";
+        }
         input["detailModels"]=addGroundModels(resources,h.host->seed,input.value("standRevision").toInt(),
-                                               h.ground.tallgrass(),pieces);
+                                               h.ground.tallgrass(),pieces && (h.ground.tallgrass() || shoots));
+    }
     if (spectrum) offerSpectra(resources.files,report);
 #endif
     publish(input,resources,{},scene,files,report);

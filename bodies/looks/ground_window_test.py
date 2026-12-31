@@ -241,6 +241,26 @@ with TemporaryDirectory() as tmp:
     assert all(not k.startswith("growth-") for k,_,_ in records(full))
     dry = dict(plain, **{k: [row[:3]+[660.,14.,.1,0.] for row in lower[k]] for k in ("cells","halo")})
     dry_page, = run(native, dry)
+    # The sward can batch secondary grass while keeping every root,
+    # the wider survey and the original canopy palette.
+    shoots = community(version='sward-stands')
+    assert shoots["palette"] == surface["palette"] and shoots["groundProfile"] == surface["groundProfile"]
+    assert "canopyPalette" not in shoots and shoots["standRevision"] == 1
+    survey = dict(dry, woodyOnly=True, facts=False, coverV1=True)
+    control, distant = run(surface, dry, survey)
+    batched, focus, remote, repeated = run(shoots, dict(dry, placementAudit=True),
+        dict(dry, placementAudit=True, detail=[32,0,48,16]), survey, dry)
+    assert remote == distant and batched["facts"]["population"] == control["facts"]["population"]
+    assert batched["standGroups"] == focus["standGroups"] and focus["detail"]["tapered"] > 0
+    assert batched["records"] == repeated["records"] and "standGroups" not in repeated
+    links = batched["standGroups"]
+    assert links and set(links) == {k for k,s,v in records(batched) if s and v[0]=="ground-stand"}
+    members = [k for ids in links.values() for k in ids]
+    originals = {k:(s,v) for k,s,v in records(control)}
+    assert len(members) == len(set(members)) and all(originals[k][0] for k in members)
+    for k in members:
+        del originals[k]
+    assert originals == {k:(s,v) for k,s,v in records(batched) if k not in links}
     grouped = community(version='community-v2')
     assert grouped["standRevision"] == 1 and len(grouped["detailModels"]) == 10
     stand_page, detailed, coarse = run(grouped, dict(dry, placementAudit=True),
@@ -266,6 +286,15 @@ with TemporaryDirectory() as tmp:
     # The fitted palette requires complete optical support. A renderer
     # without the new hint still gets the ordinary tall stand.
     pieces_caps = offer.replace("scatter-stream", "scatter-stream scatter-pieces-v1")
+    plain_shoots = community_files(version='sward-stands')
+    optical_shoots = community_files(version='sward-stands', caps=pieces_caps)
+    for variant in range(2):
+        name = f"ground-stand{variant}.obj"
+        mesh = optical_shoots[name]
+        assert "# ray-piece-v1" in mesh
+        assert "".join(line for line in mesh.splitlines(True)
+                       if not line.startswith("# ray-piece-v1")) == plain_shoots[name]
+        assert optical_shoots[f"ground-tuft{variant}.obj"] == plain_shoots[f"ground-tuft{variant}.obj"]
     aggregate_caps = pieces_caps.replace("scatter-stream", "scatter-stream scatter-aggregate-v1")
     assert community_files(version='community-v4', caps=pieces_caps) == grouped_assets
     assert community_files(version='community-v3', caps=aggregate_caps) == grouped_assets
@@ -380,6 +409,9 @@ with TemporaryDirectory() as tmp:
     assert 0 < sum(fractions(short_clear)) < sum(fractions(short_layer))
     protected = community(b"\n"+json.dumps(reserved).encode(), version='community-v2')
     clear, = run(protected, dict(dry, detail=[36,0,52,8]))
+    assert not inside(clear, dry)
+    protected_shoots = community(b"\n"+json.dumps(reserved).encode(), version='sward-stands')
+    clear, = run(protected_shoots, dict(dry, detail=[36,0,52,8]))
     assert not inside(clear, dry)
     near_water, = run(grouped, dict(mixed, placementAudit=True))
     assert "standGroups" not in near_water

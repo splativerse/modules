@@ -7,7 +7,7 @@ use std::fmt::Write;
 
 pub(super) enum Palette {
     Individuals,
-    Stands,
+    Stands { pieces: bool },
     Tall { pieces: bool, fitted: bool },
 }
 
@@ -21,7 +21,9 @@ pub(super) fn palette(seed: u64, style: Palette) -> Value {
         }
     );
     let plant = |kind: &str, variant, ((mut obj, mtl), ranges): plantae::mesh::GroupedMesh| {
-        if matches!(style, Palette::Tall { pieces: true, .. }) {
+        if matches!(style, Palette::Tall { pieces: true, .. })
+            || (kind == "stand" && matches!(style, Palette::Stands { pieces: true }))
+        {
             if fitted && kind == "stand" && variant == 1 {
                 writeln!(obj, "# ray-aggregate-v1").unwrap();
             }

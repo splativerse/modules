@@ -277,13 +277,28 @@ can also identify scene-local clear boxes applied by Ray.
 
 ### Group regional grass for drawing
 
+For the default sward census, set `SPLATIVERSE_SURFACE_PROFILE=sward-stands`.
+Switch back to `sward` to compare the same trees, roots and ground survey.
+The grouped version keeps primary tufts in place and batches only secondary
+tuft shoots after contact checks. It uses the same bins, exclusions and
+near taper described below. Two additional shared prototypes must fit the
+72-model budget. Otherwise the worker reports `standFallback=sward`.
+
+For these shoots the worker estimates combined area by summing squared
+heights. The square root gives a draw height, capped at the survey grass
+height and floored at the tallest member. This is an approximation.
+Inspect `standGroups` in a placement audit for individual shoot IDs.
+A stand may have several parents. With `scatter-pieces-v1`, Plantae also
+identifies blade bundles and seed heads so Ray can fit splats to each
+piece while keeping the close mesh intact.
+
 Set `SPLATIVERSE_SURFACE_PROFILE=community-v2` in the same launch command
 to keep the community census and change the presentation. The worker
 serializes `standRevision=1` and adds two shared Plantae models. Set
 `community-v1` for individual regional tufts again. No change to the
 renderer or to the default profile is required.
 
-After occupancy and mineral contact checks, the adapter bins admitted
+After occupancy and mineral contact checks, the community adapter bins admitted
 regional tufts in 4 by 4 nominal chart units. Each group uses the mean
 root position and the tallest member's height. Groups of two or three
 share the lighter stand, four or more the fuller stand. Each prototype
