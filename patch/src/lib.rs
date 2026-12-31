@@ -9,6 +9,7 @@ use std::ffi::{c_char, CStr, CString};
 #[serde(tag = "op", rename_all = "lowercase", deny_unknown_fields)]
 enum Request {
     Palette,
+    StandPalette,
     #[cfg(feature = "splat-shaders")]
     Shaders,
     Community(botanist::community::Conditions),
@@ -58,7 +59,8 @@ fn decisions(mut rows: Value) -> Value {
 
 fn evaluate(seed: u64, request: Request) -> Value {
     match request {
-        Request::Palette => palette::palette(seed),
+        Request::Palette => palette::palette(seed, false),
+        Request::StandPalette => palette::palette(seed, true),
         #[cfg(feature = "splat-shaders")]
         Request::Shaders => {
             json!({"value":splat_shaders::STAGES.len(),"catalogue":splat_shaders::catalogue()})

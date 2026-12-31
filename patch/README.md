@@ -274,3 +274,38 @@ uses the existing population container for indexing. It omits the old
 tuft prototypes. Authored geographic exclusions run before delivery.
 [Replay](../shaders/README.md#distinguish-a-changed-answer-from-an-intentional-clearing)
 can also identify scene-local clear boxes applied by Ray.
+
+### Group regional grass for drawing
+
+Set `SPLATIVERSE_SURFACE_PROFILE=community-v2` in the same launch command
+to keep the community census and change the presentation. The worker
+serializes `standRevision=1` and adds two shared Plantae models. Set
+`community-v1` for individual regional tufts again. No change to the
+renderer or to the default profile is required.
+
+After occupancy and mineral contact checks, the adapter bins admitted
+regional tufts in 4 by 4 nominal chart units. Each group uses the mean
+root position and the tallest member's height. Groups of two or three
+share the lighter stand, four or more the fuller stand. Each prototype
+samples a founder's blade endpoints and seed heads. Its silhouette
+approximates the local population. Individual blade positions inside the
+prototype do not identify graph entities. Singletons, steep cells, cells
+with water, low shoreline cells and groups close to declared ground disks
+keep individual contacts. Scene-local clear boxes still test draw origins
+in Ray. Use geographic reservations to protect a footprint before grouping.
+
+The 16-unit fine window retains individual close models. The worker
+ranks eligible records after a deterministic radial taper from radius
+4 to 8. In dense windows, the share of fine grass scales with the ratio
+of 16 placements per nominal square unit to the admitted density.
+Flowers use the square root of that share and stones use the full radial
+weight. The existing 4,096 secondary limit still applies. These decisions
+affect delivery only. The focus moves in steps and the outermost terrain
+survey still requests only canopy.
+
+For an inspected page, `placementAudit` adds `standGroups` keyed by
+draw ID, with original root IDs as members. The placement log resolves
+`--id` on either a member or its group. Group status describes the shared
+submission. Count each draw once. Fine rows omitted by the taper appear
+as `worker-taper`. Budget omissions appear as `worker-budget`. Normal
+requests omit the member and omission lists.

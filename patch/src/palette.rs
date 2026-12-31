@@ -3,12 +3,19 @@ use plantae::grass::{seed_grass, Grass};
 use serde_json::{json, Value};
 use std::fmt::Write;
 
-pub(super) fn palette(seed: u64) -> Value {
+pub(super) fn palette(seed: u64, stands: bool) -> Value {
     let mut models = Vec::new();
     for variant in 0..2 {
         let key = seed.wrapping_add(variant);
         for (kind, form) in [("tuft", Grass::Perennial), ("short", Grass::Grama)] {
             let (_, organs) = seed_grass(key, 0.85, 1., form).unwrap();
+            if stands && kind == "tuft" {
+                models.push(model(
+                    "stand",
+                    variant,
+                    plantae::mesh::stand(key, &organs, variant == 1),
+                ));
+            }
             models.push(model(kind, variant, plantae::mesh::ribbons(&organs)));
         }
         let growth = plantae::grow(key, 0.85);

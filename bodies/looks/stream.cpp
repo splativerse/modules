@@ -144,7 +144,9 @@ struct Habitat {
             throw std::runtime_error("Unrecognized vertex halo revision");
 #ifdef BODIES_HAS_PATCH
         if (input.contains("groundProfile")) ground.install(module,input["groundProfile"].toObject());
-        if (input.contains("detailModels")) ground.models(input["detailModels"].toObject());
+        if (input.contains("standRevision") && (input["standRevision"]!=1 || input["canopyPalette"]!=1))
+            throw std::invalid_argument("Unknown stand revision or missing community palette");
+        if (input.contains("detailModels")) ground.models(input["detailModels"].toObject(),input.contains("standRevision"));
 #endif
         QByteArray lines;
         bool companions=false;
@@ -339,9 +341,15 @@ QJsonObject resolve(Habitat& h, const Shapes& shapes, const QJsonObject& request
         h.minerals->append(request,records,grid,&occupied);
     }
     int limited = 0;
+    const auto* draws=&members;
 #ifdef BODIES_HAS_PATCH
+    GroundWindow::Groups groups;
+    if (!woodyOnly && region.community && h.ground.stands()) {
+        groups=h.ground.group(region,page,request["placementAudit"].toBool());
+        if (!groups.variants.empty()) draws=&groups.draws;
+    }
     if (!detail.isEmpty()) {
-        detail=h.ground.append(detail,records,limited,request["placementAudit"].toBool());
+        detail=h.ground.append(detail,request["detail"].toArray(),records,limited,request["placementAudit"].toBool());
         QJsonArray registered;
         for (const auto& [id,forms] : h.module.capabilities)
             if (forms.contains("compute")) registered.append(QString::fromStdString(id));
@@ -349,10 +357,12 @@ QJsonObject resolve(Habitat& h, const Shapes& shapes, const QJsonObject& request
         if (region.community) detail["populationProvider"]=QStringLiteral("botanist.population");
     }
 #endif
-    const auto omitted=deliver(members,records.size(),[&](const life::Entity& e) {
+    const auto omitted=deliver(*draws,records.size(),[&](const life::Entity& e) {
         auto model = [&]{
 #ifdef BODIES_HAS_PATCH
             if (region.community && e.form==life::Form::Tuft) {
+                if (auto it=groups.variants.find(e.id); it!=groups.variants.end())
+                    return Model{"ground-stand",it->second,h.ground.height("stand",it->second),0.,"plantae.stand"};
                 const int variant=graph::keyed(1,e.id)%2;
                 return Model{"ground-tuft",variant,h.ground.height("tuft",variant),0.,"plantae"};
             }
@@ -381,6 +391,7 @@ QJsonObject resolve(Habitat& h, const Shapes& shapes, const QJsonObject& request
     });
     auto reply=records.reply(home,grid,limited);
 #ifdef BODIES_HAS_PATCH
+    if (!groups.links.isEmpty()) reply["standGroups"]=groups.links;
     if (!detail.isEmpty()) reply["detail"]=detail;
 #endif
     if (region.inspectCanopy) {
@@ -529,7 +540,9 @@ void attachStream(const QJsonArray& catalogue,const QJsonObject& body,double sec
     if (plate) input["basalContactRevision"]=life::basalContactRevision;
 #ifdef BODIES_HAS_PATCH
     if (detail && !scene.terrain.value("radiusExplicit").toBool()) {
-        const bool community=qgetenv("SPLATIVERSE_SURFACE_PROFILE")=="community-v1";
+        const bool stands=qgetenv("SPLATIVERSE_SURFACE_PROFILE")=="community-v2";
+        if (stands) input["standRevision"]=1;
+        const bool community=stands || qgetenv("SPLATIVERSE_SURFACE_PROFILE")=="community-v1";
         QFile profile(community ? ":/ground/community.json" : ":/ground/sward.json");
         if (!profile.open(QIODevice::ReadOnly)) throw std::runtime_error("Missing ground profile");
         auto selected=QJsonDocument::fromJson(profile.readAll()).object();
@@ -553,7 +566,7 @@ void attachStream(const QJsonArray& catalogue,const QJsonObject& body,double sec
     }
 #ifdef BODIES_HAS_PATCH
     if (input.contains("groundProfile"))
-        input["detailModels"]=addGroundModels(resources,h.host->seed);
+        input["detailModels"]=addGroundModels(resources,h.host->seed,input.contains("standRevision"));
 #endif
     publish(input,resources,{},scene,files,report);
 #endif

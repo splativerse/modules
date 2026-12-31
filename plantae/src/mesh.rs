@@ -246,9 +246,86 @@ pub fn ribbons(organs: &super::organ::Organs) -> (String, String) {
     (obj.text, MATERIALS.to_owned())
 }
 
+/// Regional sward silhouette, shared by many placements. Sample the same
+/// shoots as the close model. Wider strips represent bundles of blades.
+/// Root skirts overlap the ground when the local tangent plane tilts.
+pub fn stand(seed: u64, organs: &super::organ::Organs, dense: bool) -> (String, String) {
+    let mut rng = Stream(seed as u32 ^ (seed >> 32) as u32);
+    let mut obj = Obj::default();
+    let (count, radius) = if dense { (108, 4.45) } else { (58, 3.7) };
+    for i in 0..count {
+        let angle = i as f64 * 2.399963 + rng.draw() * 0.29;
+        let r = radius * ((i as f64 + rng.draw()) / count as f64).sqrt();
+        let root = offset([0.; 3], angle, r, -0.06, 0.);
+        let turn = rng.draw() * TAU;
+        let scale = 0.77 + 0.35 * rng.draw();
+        let local = |[x, y, z]: Vector| offset(root, turn, x * scale, y * scale, -z * scale);
+        // Keep one tapered face for each bundle. At this scale a conventional
+        // blade mesh spends most of its vertices on subpixel curvature.
+        obj.material(if i % 3 == 0 { "lime" } else { "blade" });
+        let mut bundle = |from: Vector, to: Vector, yaw: f64, half: f64| {
+            let a = obj.vertex(offset(from, yaw, 0., 0., -half));
+            let b = obj.vertex(offset(from, yaw, 0., 0., half));
+            let c = obj.vertex(to);
+            writeln!(obj.text, "f {a} {b} {c}").unwrap();
+        };
+        for j in 0..9 {
+            let Some(b) = organs
+                .blades
+                .get((rng.draw() * organs.blades.len() as f64) as usize)
+            else {
+                break;
+            };
+            bundle(
+                root,
+                local(b.point(1., 0.)),
+                turn + j as f64 * 2.4,
+                0.021 + rng.draw() * 0.021,
+            );
+        }
+        if let Some(h) = organs.heads.get(i % organs.heads.len().max(1)) {
+            let p = organs.shoots[h.parent][18];
+            let tip = local(std::array::from_fn(|k| p[k] + h.size * h.dir[k]));
+            obj.material("straw");
+            obj.grid(1, 1, |t, u| {
+                offset(
+                    if t == 0. { root } else { tip },
+                    turn,
+                    0.,
+                    0.,
+                    (u - 0.5) * 0.012,
+                )
+            });
+        }
+    }
+    (obj.text, MATERIALS.to_owned())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn stand_is_repeatable_and_bounded_for_clearance() {
+        use crate::grass::{seed_grass, Grass};
+        let (_, organs) = seed_grass(42, 0.85, 1., Grass::Perennial).unwrap();
+        for dense in [false, true] {
+            let (mesh, materials) = stand(42, &organs, dense);
+            assert_eq!(mesh, stand(42, &organs, dense).0);
+            let mut faces = 0;
+            for line in mesh.lines() {
+                if let Some(name) = line.strip_prefix("usemtl ") {
+                    assert!(materials.contains(&format!("newmtl {name}")));
+                } else if let Some(v) = line.strip_prefix("v ") {
+                    let p: Vec<f64> = v.split_whitespace().map(|n| n.parse().unwrap()).collect();
+                    assert!(p[0].hypot(p[2]) < 6. && p[1].is_finite());
+                } else if line.starts_with("f ") {
+                    faces += 1;
+                }
+            }
+            assert!((500..=1200).contains(&faces));
+        }
+    }
+
     #[test]
     fn mesh_matches_envelope_and_has_valid_faces() {
         let g = super::super::grow(1729, 0.5);

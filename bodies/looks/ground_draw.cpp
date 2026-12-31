@@ -2,6 +2,7 @@
 #include "prototypes.h"
 #include "region_records.h"
 #include "../sample/cube_grid.h"
+#include "../sample/ground_disk.h"
 #include <algorithm>
 
 namespace looks {
@@ -9,8 +10,8 @@ namespace {
 QString nameOf(const QString& kind) { return "ground-"+kind; }
 }
 
-QJsonObject addGroundModels(Prototypes& resources,std::uint64_t seed) {
-    const auto palette=patch::invoke(seed,{{"op","palette"}})["models"].toArray();
+QJsonObject addGroundModels(Prototypes& resources,std::uint64_t seed,bool stands) {
+    const auto palette=patch::invoke(seed,{{"op",stands ? "standpalette" : "palette"}})["models"].toArray();
     if (resources.declarations.size()+palette.size()>72)
         throw std::runtime_error("Surface detail exceeds prototype budget");
     QJsonObject heights;
@@ -30,9 +31,10 @@ QJsonObject addGroundModels(Prototypes& resources,std::uint64_t seed) {
     return heights;
 }
 
-void GroundWindow::models(const QJsonObject& table) {
-    if (table.size()!=4*variants) throw std::invalid_argument("Invalid detail palette size");
-    for (const QString kind : {"tuft","short","flower","stone"}) {
+void GroundWindow::models(const QJsonObject& table,bool grouped) {
+    if (table.size()!=(grouped ? 5 : 4)*variants) throw std::invalid_argument("Invalid detail palette size");
+    for (const QString kind : {"tuft","short","flower","stone","stand"}) {
+        if (!grouped && kind=="stand") continue;
         for (int variant=0;variant<variants;++variant) {
             const double height=table[nameOf(kind)+QString::number(variant)].toDouble();
             if (!(height>0 && height<=54)) throw std::invalid_argument("Invalid detail model height");
@@ -41,15 +43,87 @@ void GroundWindow::models(const QJsonObject& table) {
     }
 }
 
-QJsonObject GroundWindow::append(const QJsonObject& result,RegionRecords& records,int& limited,bool audit) const {
+// A presentation reduction only. Keep the census, contact checks and
+// canopy survey independent of the camera and of the draw budget.
+GroundWindow::Groups GroundWindow::group(const land::Region& region,const land::RegionPopulation& page,bool audit) const {
+    Groups result;
+    constexpr int side=32, pitch=4;
+    std::array<std::vector<const life::Entity*>,side*side> bins;
+    for (const auto& e : page.entities()) {
+        if (e.form!=life::Form::Tuft) {
+            result.draws.push_back(e);
+            continue;
+        }
+        const int col=int(e.eastM/pitch),row=int(-e.northM/pitch);
+        bins.at(row*side+col).push_back(&e);
+    }
+    for (const auto& bin : bins) {
+        if (bin.empty()) continue;
+        auto proxy=*bin.front();
+        double x=0,z=0,height=0;
+        for (const auto* e : bin) {
+            x+=e->eastM;
+            z-=e->northM;
+            height=std::max(height,e->heightM);
+        }
+        x/=bin.size();
+        z/=bin.size();
+        const auto& cell=region.cells.at(int(z/16)*8+int(x/16));
+        // Use the original contacts wherever a broad footprint could
+        // bridge a shore, steep break or authored clearing.
+        if (bin.size()==1 || cell.grade>.24 || cell.wetShare>0 || cell.groundM<=cell.seaLevelM+1 ||
+            (!region.reservations.empty() && frames::reserved(region.reservations,
+                land::cube::onSphere(region.face,region.x*128+x,region.z*128+z,region.radiusM),
+                region.radiusM,12.))) {
+            for (const auto* e : bin) result.draws.push_back(*e);
+            continue;
+        }
+        proxy.id="group-1-"+bin.front()->id;
+        proxy.eastM=x;
+        proxy.northM=-z;
+        proxy.heightM=height;
+        result.variants.emplace(proxy.id,bin.size()>=4 ? 1 : 0);
+        if (audit) {
+            QJsonArray ids;
+            for (const auto* e : bin) ids.append(QString::fromStdString(e->id));
+            result.links[QString::fromStdString(proxy.id)]=ids;
+        }
+        result.draws.push_back(std::move(proxy));
+    }
+    return result;
+}
+
+QJsonObject GroundWindow::append(const QJsonObject& result,const QJsonArray& box,RegionRecords& records,int& limited,bool audit) const {
     if (heights.empty()) throw std::invalid_argument("Detail models unavailable");
     const auto rows=result["placements"].toArray();
+    // Ray requests a 16-unit window, clipped separately on each page.
+    // Recover the same centre on both sides, including across rotated edges.
+    constexpr int width=land::cube::cellsPerRegion*land::cube::plotsPerCell;
+    const auto centre=[&](int axis) {
+        return box[axis].toInt()==0 ? box[axis+2].toInt()-8 : box[axis].toInt()+8;
+    };
+    const bool taper=stands();
+    const int area=(box[2].toInt()-box[0].toInt())*(box[3].toInt()-box[1].toInt());
+    const double share=std::min(1.,16.*area/std::max<qsizetype>(1,rows.size()));
+    QJsonArray faded;
     struct Placement { std::uint64_t rank; std::string id; QJsonObject row; };
     std::vector<Placement> ranked;
     ranked.reserve(rows.size());
     for (const auto value : rows) {
         const auto row=value.toObject();
         auto id=row["id"].toString().toStdString();
+        if (taper) {
+            const auto owner=row["owner"].toArray(), uv=row["uv"].toArray();
+            const double x=owner[1].toInt()%width+uv[0].toDouble()-centre(0);
+            const double z=owner[2].toInt()%width+uv[1].toDouble()-centre(1);
+            const auto kind=row["kind"].toString();
+            const double t=std::clamp((8.-std::hypot(x,z))/4.,0.,1.);
+            const double weight=kind=="stone" ? 1. : kind=="flower" ? std::sqrt(share) : share;
+            if ((graph::keyed(3,id)>>11)*0x1p-53>=weight*t*t*(3.-2.*t)) {
+                if (audit) faded.append(QJsonArray{row["id"],nameOf(kind)});
+                continue;
+            }
+        }
         ranked.push_back({graph::keyed(1,id),std::move(id),row});
     }
     // Reserve room for the wider page. The renderer still applies its own
@@ -60,7 +134,9 @@ QJsonObject GroundWindow::append(const QJsonObject& result,RegionRecords& record
     });
     QJsonObject detail{{"provider","ground.layers"},{"examined",result["examined"]},{"admitted",rows.size()},
                        {"supplied",qint64(keep)}};
+    if (taper) detail["tapered"]=rows.size()-qint64(ranked.size());
     if (audit) {
+        if (taper) detail["workerTapered"]=faded;
         QJsonArray omitted;
         for (size_t i=keep;i<ranked.size();++i)
             omitted.append(QJsonArray{ranked[i].row["id"],nameOf(ranked[i].row["kind"].toString())});
@@ -72,7 +148,6 @@ QJsonObject GroundWindow::append(const QJsonObject& result,RegionRecords& record
         const auto& row=placement.row;
         const auto kind=row["kind"].toString();
         const auto owner=row["owner"].toArray(), uv=row["uv"].toArray();
-        constexpr int width=land::cube::cellsPerRegion*land::cube::plotsPerCell;
         const double x=owner[1].toInt()%width+uv[0].toDouble();
         const double z=owner[2].toInt()%width+uv[1].toDouble();
         const auto pose=graph::keyed(2,placement.id);

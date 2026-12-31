@@ -48,7 +48,9 @@ def compare_reservation(worker, resource, query, scene, records):
         alternate.write_text(json.dumps(manifest))
         before = replay(worker, alternate, query)
     prior = dict(decode(before, base64.b64decode(before['records'], validate=True)))
-    for key, form in before['detail']['workerOmitted']:
+    for key, members in before.get('standGroups', {}).items():
+        prior[key]['members'] = members
+    for key, form in before['detail']['workerOmitted'] + before['detail'].get('workerTapered', []):
         prior[key] = dict(form=form)
     # These are net consequences, including secondary effects such as
     # neighbour release and delivery budget refill around the boundary.
@@ -89,7 +91,9 @@ def reconcile(camera, worker, resource, report=None, scene=None):
             'Worker replay changed. Refusing to join placements.')
     detail = reply['detail']
     dropped = detail.pop('workerOmitted')
-    require(detail == page['detail'] and len(dropped) == detail['admitted'] - detail['supplied'],
+    tapered = detail.pop('workerTapered', [])
+    require(detail == page['detail'] and len(tapered) == detail.get('tapered', 0) and
+            len(dropped) + len(tapered) == detail['admitted'] - detail['supplied'],
             'Worker detail counts or registered providers changed')
     count, = struct.unpack_from('<I', buf)
     require(len(audit['decisions']) == len(audit['draw']) == page['supplied'] == count,
@@ -107,6 +111,16 @@ def reconcile(camera, worker, resource, report=None, scene=None):
                          ('splats', sum(c in 'sb' for c in draw.lower())),
                          ('rayTree', sum(c.isupper() for c in draw))]:
         require(actual == sum(g[name] for g in groups), 'Draw totals changed for ' + name)
+    grouped = set()
+    for key, members in reply.get('standGroups', {}).items():
+        require(records[key]['form'] == 'ground-stand' and len(members) >= 2, 'Invalid stand')
+        for member in members:
+            require(member not in grouped and member not in records, 'Duplicate stand root')
+            grouped.add(member)
+        records[key]['members'] = members
+    for key, form in tapered:
+        require(key not in records, 'Worker reported duplicate thinning')
+        records[key] = dict(form=form, secondary=True, status='worker-taper')
     for key, form in dropped:
         require(key not in records, 'Worker reported duplicate omission')
         records[key] = dict(form=form, secondary=True, status='worker-budget')
@@ -132,6 +146,10 @@ def main():
     records = reconcile(camera, args.worker, args.resource, report, args.without)
     changes = report.get('reservation', {}).pop('changes', {})
     def describe(key):
+        if key not in records:
+            for group, record in records.items():
+                if key in record.get('members', ()):
+                    return dict(record, representedBy=group)
         row = records.get(key, {'status': 'unknown-on-this-page'})
         return dict(row, scene=args.without, effect=changes[key]) if key in changes else row
     context = dict(home=page['home'], frame=page['audit']['frame'], digest=page['digest'])

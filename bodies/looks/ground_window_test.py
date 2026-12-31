@@ -188,6 +188,8 @@ with TemporaryDirectory() as tmp:
             u, v = (math.tan(((128*n+p)/8388608-.5)*math.pi/2) for n,p in zip(page["home"][1:], (x,z)))
             norm = math.hypot(u, v, 1)
             distance = 6371000*math.dist((u/norm, -v/norm, 1/norm), (.5, 0, math.sqrt(.75)))
+            if model == "ground-stand":
+                assert distance >= 37
             if distance < 25:
                 hits.add("detail" if key.startswith("ground-1/") else
                          "mineral" if model.startswith("mineral-") else "plant")
@@ -198,9 +200,9 @@ with TemporaryDirectory() as tmp:
 
     # The same abiotic inputs drive a regional survey and a detailed
     # graph request. Life never supplies growth or placement in this profile.
-    def community(extra=b''):
+    def community(extra=b'', version='community-v1'):
         out = json.loads(subprocess.check_output([looks, "p3", "--scenes", scenes, "--ray-forms", offer],
-                         input=catalogue+extra, env=dict(env, SPLATIVERSE_SURFACE_PROFILE="community-v1")))
+                         input=catalogue+extra, env=dict(env, SPLATIVERSE_SURFACE_PROFILE=version)))
         return json.loads(out["files"]["surface.json"])
 
     native = community()
@@ -221,6 +223,33 @@ with TemporaryDirectory() as tmp:
     mixed_page, = run(native, mixed)
     assert any(k.startswith("stand-") and v[0]=="ground-tuft" for k,_,v in records(mixed_page))
     assert all(not k.startswith("growth-") for k,_,_ in records(full))
+    dry = dict(plain, **{k: [row[:3]+[660.,14.,.1,0.] for row in lower[k]] for k in ("cells","halo")})
+    dry_page, = run(native, dry)
+    grouped = community(version='community-v2')
+    assert grouped["standRevision"] == 1 and len(grouped["detailModels"]) == 10
+    stand_page, detailed, coarse = run(grouped, dict(dry, placementAudit=True),
+                                     dict(dry, detail=[32,0,48,16], placementAudit=True),
+                                     dict(dry, woodyOnly=True, facts=False))
+    assert "standGroups" in detailed, (detailed.keys(),detailed.get("error"))
+    assert stand_page["standGroups"] == detailed["standGroups"]
+    assert detailed["detail"]["tapered"] == len(detailed["detail"]["workerTapered"]) > 0
+    bare = {k:v for k,_,v in records(dry_page) if k.startswith("stand-")}
+    original = {k for k,v in bare.items() if v[0]=="ground-tuft"}
+    singles = {k for k,_,v in records(stand_page) if v[0]=="ground-tuft"}
+    aggregates = {k for k,_,v in records(stand_page) if v[0]=="ground-stand"}
+    assert aggregates == stand_page["standGroups"].keys()
+    linked = [k for ids in stand_page["standGroups"].values() for k in ids]
+    assert len(linked) == len(set(linked)) and sorted(linked + list(singles)) == sorted(original)
+    assert {k:v for k,_,v in records(coarse)} == {k:v for k,v in bare.items() if k not in original}
+    assert stand_page["facts"]["population"] == dry_page["facts"]["population"]
+    assert "standGroups" not in run(grouped, dry)[0]
+    assert run(grouped, dict(dry, placementAudit=True))[0] == stand_page
+    protected = community(b"\n"+json.dumps(reserved).encode(), version='community-v2')
+    clear, = run(protected, dict(dry, detail=[36,0,52,8]))
+    assert not inside(clear, dry)
+    near_water, = run(grouped, dict(mixed, placementAudit=True))
+    assert "standGroups" not in near_water
+    assert list(records(near_water)) == list(records(mixed_page))
     with_clear = community(b"\n"+json.dumps(reserved).encode())
     for reply, page in zip(run(with_clear, lower, upper), (lower,upper)):
         assert not inside(reply, page)

@@ -9,7 +9,7 @@
 namespace looks {
 struct Prototypes;
 class RegionRecords;
-QJsonObject addGroundModels(Prototypes&, std::uint64_t seed);
+QJsonObject addGroundModels(Prototypes&, std::uint64_t seed, bool stands);
 // Callbacks refer to this registry and a single synchronous page request.
 class GroundWindow {
     graph::Providers providers;
@@ -23,10 +23,17 @@ public:
     GroundWindow() = default;
     GroundWindow(const GroundWindow&) = delete;
     void install(graph::Module&, const QJsonObject&);
-    void models(const QJsonObject&);
+    void models(const QJsonObject&, bool stands);
+    bool stands() const { return heights.contains({"stand",0}); }
+    struct Groups {
+        std::vector<life::Entity> draws;
+        std::map<std::string,int> variants;
+        QJsonObject links;
+    };
+    Groups group(const land::Region&,const land::RegionPopulation&,bool audit) const;
     std::optional<land::Community> community(const life::Pool&) const;
     double height(const QString& kind,int variant) const { return heights.at({kind,variant}); }
-    QJsonObject append(const QJsonObject&, RegionRecords&, int& limited, bool audit) const;
+    QJsonObject append(const QJsonObject&, const QJsonArray&, RegionRecords&, int& limited, bool audit) const;
     QJsonObject draw(graph::Graph&, graph::Entry&, const land::Region&, double, const QJsonArray&);
     QJsonObject inspect(graph::Graph&, graph::Entry&, const land::Region&, double, const QJsonObject&);
 };
