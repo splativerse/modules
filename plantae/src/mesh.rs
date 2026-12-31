@@ -203,6 +203,49 @@ pub fn wavefront(seed: u64, growth: &Growth, flower: bool) -> (String, String) {
     (obj.text, MATERIALS.to_owned())
 }
 
+/// Low tessellation of the provider's shoot paths, blade curves and seed heads.
+/// Each blade tapers to a single vertex at both ends.
+pub fn ribbons(organs: &super::organ::Organs) -> (String, String) {
+    let mut obj = Obj::default();
+    obj.material("stalk");
+    for (i, path) in organs.shoots.iter().enumerate() {
+        let (s, c) = (i as f64 * 2.4).sin_cos();
+        obj.grid(3, 1, |t, u| {
+            let [x, y, z] = path[(18. * t).round() as usize];
+            let w = (u - 0.5) * 0.003;
+            [x + c * w, y, z + s * w]
+        });
+    }
+    for blade in &organs.blades {
+        obj.material(if blade.brightness > 1. {
+            "lime"
+        } else {
+            "blade"
+        });
+        let a = obj.vertex(blade.point(0., 0.));
+        let b = obj.vertex(blade.point(0.32, -1.));
+        let c = obj.vertex(blade.point(0.32, 1.));
+        let d = obj.vertex(blade.point(0.68, -1.));
+        let e = obj.vertex(blade.point(0.68, 1.));
+        let f = obj.vertex(blade.point(1., 0.));
+        writeln!(
+            obj.text,
+            "f {a} {b} {c}\nf {b} {d} {c}\nf {d} {e} {c}\nf {d} {f} {e}"
+        )
+        .unwrap();
+    }
+    obj.material("straw");
+    for h in &organs.heads {
+        let origin = organs.shoots[h.parent][18];
+        obj.grid(3, 1, |t, u| {
+            let p = std::array::from_fn(|i| origin[i] + t * h.size * h.dir[i]);
+            let w = (u - 0.5) * h.size * (0.012 + 0.055 * (t * PI).sin());
+            offset(p, h.turn, 0., 0., w)
+        });
+    }
+    (obj.text, MATERIALS.to_owned())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

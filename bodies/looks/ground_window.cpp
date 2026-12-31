@@ -40,7 +40,7 @@ void GroundWindow::install(graph::Module& module,const QJsonObject& profile) {
         [this](auto& s,auto&){ return measure(s.point); },true,true,"1","Measured regional wet fraction"});
     surface::registerShoreFragments(module,providers);
     land::registerProviders(module,providers);
-    selection.install(module,providers,shoreline);
+    selection.install(module,providers,shoreline,&bounds);
 }
 
 // The shared graph query visits the canonical centres of the survey cells.
@@ -69,6 +69,28 @@ graph::Observation GroundWindow::measure(const graph::Point& p) const {
         return wet;
     }
     return graph::Observation::absent(graph::Status::Missing,"Outside the regional survey");
+}
+
+QJsonObject GroundWindow::draw(graph::Graph& world,graph::Entry& host,const land::Region& region,
+                               double seconds,const QJsonArray& box) {
+    if (!providers.find("ground.layers")) throw std::invalid_argument("Missing ground profile");
+    if (box.size()!=4 || region.radiusM!=sphere) throw std::invalid_argument("Expected plates detail bounds");
+    const int x=box[0].toInt(-1), z=box[1].toInt(-1);
+    const int right=box[2].toInt(-1), bottom=box[3].toInt(-1);
+    if (x<0 || z<0 || right>width || bottom>width || right<=x || bottom<=z || right-x>16 || bottom-z>16)
+        throw std::invalid_argument("Expected up to 16 by 16 on-page plots");
+    const int u=region.x*width, v=region.z*width;
+    QScopedValueRollback<const land::Region*> bind(current,&region);
+    QScopedValueRollback<patch::DrawBounds> clip(bounds,{region.face,u+x,v+z,u+right,v+bottom});
+    const auto site=land::cube::onSphere(region.face,u+.5*(x+right),v+.5*(z+bottom),sphere);
+    // Bound distance to any corner along the two chart axes for exclusions.
+    const double radius=(right-x+bottom-z)*std::numbers::pi*sphere/(4.*width*faceRegions);
+    graph::Sample query(world,providers,{host.id,site,seconds,radius});
+    const auto& result=query.inspect(host.id,"ground.layers");
+    if (!result.value.is()) throw std::runtime_error(result.value.none);
+    QJsonObject out;
+    patch::describe(out,"ground.layers",result.value);
+    return out["patch"].toObject();
 }
 
 QJsonObject GroundWindow::inspect(graph::Graph& world,graph::Entry& host,const land::Region& region,

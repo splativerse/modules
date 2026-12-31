@@ -1,4 +1,5 @@
 //! Wire adapter for the sampler. Domain libraries use ordinary safe Rust types.
+mod palette;
 mod window;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -7,6 +8,7 @@ use std::ffi::{c_char, CStr, CString};
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "lowercase", deny_unknown_fields)]
 enum Request {
+    Palette,
     Window(window::Window),
     Lithos {
         mineral: f64,
@@ -48,6 +50,7 @@ fn decisions(mut rows: Value) -> Value {
 
 fn evaluate(seed: u64, request: Request) -> Value {
     match request {
+        Request::Palette => palette::palette(seed),
         Request::Window(query) => query.evaluate().unwrap_or(Value::Null),
         Request::Lithos { mineral, moisture } => {
             decisions(json!(lithos::scatter(seed, mineral, moisture)))

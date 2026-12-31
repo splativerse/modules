@@ -3,6 +3,6 @@
 
 namespace looks {
 int surfaceWorker(const QString& resource);
-void attachStream(const QJsonArray& catalogue, const QJsonObject& body, double seconds, bool solid, bool pieces,
+void attachStream(const QJsonArray& catalogue, const QJsonObject& body, double seconds, bool solid, bool pieces, bool detail,
                   Scene& scene, QJsonObject& files, QJsonObject& report);
 }

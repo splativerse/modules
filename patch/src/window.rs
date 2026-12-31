@@ -17,6 +17,8 @@ pub(crate) struct Window {
     side: u32,
     plots: Vec<Plot>,
     layers: Option<layers::Layers>,
+    // Half-open global owner bounds. Neighbours outside still compete.
+    draw: Option<[u32; 5]>,
 }
 
 #[derive(Deserialize)]
@@ -238,6 +240,22 @@ impl Window {
             return Err(Invalid("contact diameter"));
         }
         resolve(&mut rows, &mut work);
+        if let Some([face, left, top, right, bottom]) = self.draw {
+            let mut placements = Vec::new();
+            for r in &rows {
+                let [f, x, z] = r.owner;
+                if r.reason == "admitted"
+                    && f == face
+                    && (left..right).contains(&x)
+                    && (top..bottom).contains(&z)
+                {
+                    placements.push(json!({"id":r.id,"owner":r.owner,"uv":r.uv,
+                                          "kind":r.kind,"height_m":r.height}));
+                }
+            }
+            return Ok(json!({"value":placements.len(),"placements":placements,
+                            "plots":self.plots.len(),"examined":rows.len()}));
+        }
         let mut decisions = Vec::new();
         let mut count = 0;
         for r in &rows {

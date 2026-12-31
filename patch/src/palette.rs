@@ -1,0 +1,52 @@
+//! Shared founder geometry. Draw selection never regenerates individual organs.
+use plantae::grass::{seed_grass, Grass};
+use serde_json::{json, Value};
+use std::fmt::Write;
+
+pub(super) fn palette(seed: u64) -> Value {
+    let mut models = Vec::new();
+    for variant in 0..2 {
+        let key = seed.wrapping_add(variant);
+        for (kind, form) in [("tuft", Grass::Perennial), ("short", Grass::Grama)] {
+            let (_, organs) = seed_grass(key, 0.85, 1., form).unwrap();
+            models.push(model(kind, variant, plantae::mesh::ribbons(&organs)));
+        }
+        let growth = plantae::grow(key, 0.85);
+        models.push(model(
+            "flower",
+            variant,
+            plantae::mesh::wavefront(key, &growth, true),
+        ));
+        let stones = lithos::scatter(key, 1., 0.);
+        let rock = stones.iter().find(|s| s.admitted).unwrap();
+        models.push(model("stone", variant, lithos::mesh::wavefront(rock)));
+    }
+    json!({"value":models.len(),"models":models})
+}
+
+// The stream scales each instance relative to the measured top of its prototype.
+// Keep rocks in a common range so even the smallest admitted chips fit the wire.
+fn model(kind: &str, variant: u64, (obj, mtl): (String, String)) -> Value {
+    let vertex = |line: &str| {
+        line.strip_prefix("v ").map(|s| {
+            let mut fields = s.split_ascii_whitespace();
+            std::array::from_fn::<_, 3, _>(|_| fields.next().unwrap().parse::<f64>().unwrap())
+        })
+    };
+    let top = obj
+        .lines()
+        .filter_map(vertex)
+        .map(|p| p[1])
+        .fold(0., f64::max);
+    let height = if kind == "stone" { 0.1 } else { top };
+    let mut mesh = String::new();
+    for line in obj.lines() {
+        if let Some(p) = vertex(line) {
+            let [x, y, z] = p.map(|a| a * height / top);
+            writeln!(mesh, "v {x:.8} {y:.8} {z:.8}").unwrap();
+        } else {
+            writeln!(mesh, "{line}").unwrap();
+        }
+    }
+    json!({"kind":kind,"variant":variant,"height":height,"obj":mesh,"mtl":mtl})
+}

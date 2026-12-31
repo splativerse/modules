@@ -140,6 +140,7 @@ struct Habitat {
             throw std::runtime_error("Unrecognized vertex halo revision");
 #ifdef BODIES_HAS_PATCH
         if (input.contains("groundProfile")) ground.install(module,input["groundProfile"].toObject());
+        if (input.contains("detailModels")) ground.models(input["detailModels"].toObject());
 #endif
         QByteArray lines;
         bool companions=false;
@@ -254,6 +255,13 @@ QJsonObject resolve(Habitat& h, const Shapes& shapes, const QJsonObject& request
     if (!woodyOnly && (!page.population || page.population->poolId!=h.pool.id))
         throw std::runtime_error("Missing or mismatched regional population");
 #ifdef BODIES_HAS_PATCH
+    QJsonObject detail;
+    if (request.contains("detail")) {
+        if (woodyOnly || region.surveyLevel || !region.halo || trace || request.contains("groundWindow")
+            || !request["facts"].toBool())
+            throw std::invalid_argument("Surface detail requires a full page with facts and halo");
+        detail=h.ground.draw(*h.world,*h.host,region,h.seconds,request["detail"].toArray());
+    }
     if (request.contains("groundWindow")) {
         if (woodyOnly || !region.halo || trace || !request["facts"].toBool())
             throw std::invalid_argument("Ground inspection requires a full page with facts and halo");
@@ -261,7 +269,7 @@ QJsonObject resolve(Habitat& h, const Shapes& shapes, const QJsonObject& request
                                                                request["groundWindow"].toObject())}};
     }
 #else
-    if (request.contains("groundWindow")) throw std::invalid_argument("Ground providers unavailable");
+    if (request.contains("groundWindow") || request.contains("detail")) throw std::invalid_argument("Ground providers unavailable");
 #endif
     // An inspector can stop at the registered census. It needs neither
     // fragment placement nor the records and materials used for drawing.
@@ -306,6 +314,9 @@ QJsonObject resolve(Habitat& h, const Shapes& shapes, const QJsonObject& request
         h.minerals->append(request,records,grid,&occupied);
     }
     int limited = 0;
+#ifdef BODIES_HAS_PATCH
+    if (!detail.isEmpty()) detail=h.ground.append(detail,records,limited);
+#endif
     const auto omitted=deliver(members,records.size(),[&](const life::Entity& e) {
         const auto model = shapes.model(e);
         const double scale = std::clamp(e.heightM/model.height,.01,std::min(2.,52./model.height));
@@ -329,6 +340,9 @@ QJsonObject resolve(Habitat& h, const Shapes& shapes, const QJsonObject& request
         } else throw std::runtime_error("Missing surface parent");
     });
     auto reply=records.reply(home,grid,limited);
+#ifdef BODIES_HAS_PATCH
+    if (!detail.isEmpty()) reply["detail"]=detail;
+#endif
     if (region.inspectCanopy) {
         QJsonArray cells;
         for (const auto& cell : page.canopyCells) {
@@ -361,6 +375,7 @@ void publish(const QJsonObject& input,const Resources& resources,const QString& 
     const auto id="surface-1-"+hash(data+QJsonDocument(resources.files).toJson(QJsonDocument::Compact));
     QJsonObject scatter{{"id",id},{"version",1},{"instances",QJsonArray{}},{"smallPolicy","layered"},
                         {"prototypes",resources.declarations},{"stream","surface.json"}};
+    if (input.contains("detailModels")) scatter["detailSpan"]=16;
     const QString location = support.isEmpty() ? "(landforms plates)" : "(planet (seed 1)";
     if (scene.text.count(location)!=1) throw std::runtime_error("Unsupported stream surface");
     if (!support.isEmpty()) scatter["support"]=support;
@@ -371,6 +386,7 @@ void publish(const QJsonObject& input,const Resources& resources,const QString& 
     scene.text.replace(location,location+" (scatter \"surface.scatter.json\")");
     QJsonObject summary{{"id",id},{"host",input["body"]},{"seconds",input["seconds"]},
                         {"prototypeCount",resources.declarations.size()},{"regionWidth",128}};
+    if (input.contains("detailModels")) summary["detailSpan"]=16;
     if (input.contains("referenceRadiusM")) summary["referenceRadiusM"]=input["referenceRadiusM"];
     if (input.contains("dryGrade")) summary["dryGrade"]=input["dryGrade"];
     if (input.contains("chipSupplyRevision")) summary["chipSupplyRevision"]=input["chipSupplyRevision"];
@@ -408,7 +424,7 @@ int serve(Resolve compute) {
 } // namespace
 
 void attachStream(const QJsonArray& catalogue,const QJsonObject& body,double seconds,bool solid,[[maybe_unused]] bool pieces,
-                  Scene& scene,QJsonObject& files,QJsonObject& report) {
+                  [[maybe_unused]] bool detail, Scene& scene,QJsonObject& files,QJsonObject& report) {
     const bool frozen=frozenSurface(scene,body) &&
         body["sea-of"].toObject()["value"]=="water" && scene.text.contains("(ice ");
     const bool dry=scene.terrain.value("radiusExplicit").toBool() && scene.terrain.value("model")=="dry-v1" && seaFraction(body)==0.;
@@ -465,6 +481,13 @@ void attachStream(const QJsonArray& catalogue,const QJsonObject& body,double sec
     input["vertexHalo"]=1;
     input["rootContactRevision"]=life::rootContactRevision;
     if (plate) input["basalContactRevision"]=life::basalContactRevision;
+#ifdef BODIES_HAS_PATCH
+    if (detail && !scene.terrain.value("radiusExplicit").toBool()) {
+        QFile profile(":/ground/layers.json");
+        if (!profile.open(QIODevice::ReadOnly)) throw std::runtime_error("Missing ground profile");
+        input["groundProfile"]=QJsonDocument::fromJson(profile.readAll()).object();
+    }
+#endif
     Habitat h(input);
     auto resources=shapesFor(h.pool,input,pieces);
     if (h.minerals) {
@@ -474,6 +497,10 @@ void attachStream(const QJsonArray& catalogue,const QJsonObject& body,double sec
         resources.bindings+=rock.bindings;
         report["fragmentShape"] = rock.shapeEvidence;
     }
+#ifdef BODIES_HAS_PATCH
+    if (input.contains("groundProfile"))
+        input["detailModels"]=addGroundModels(resources,h.host->seed);
+#endif
     publish(input,resources,{},scene,files,report);
 #endif
 }
@@ -491,7 +518,7 @@ int surfaceWorker(const QString& resource) {
             if (input.contains("groundProfile")) return 2;
             MineralRegions minerals(input);
             return serve([&](const auto& request){
-                if (request.contains("groundWindow")) throw std::invalid_argument("No habitat ground profile");
+                if (request.contains("groundWindow") || request.contains("detail")) throw std::invalid_argument("No habitat ground profile");
                 auto reply=minerals.resolve(request);
                 if (request.contains("explain")) {
                     QString status="unavailable";

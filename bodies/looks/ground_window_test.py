@@ -1,8 +1,10 @@
 """A full surface page can answer the same disk as the graph sampler."""
+import base64
 import json
 import math
 import os
 from pathlib import Path
+import struct
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -85,3 +87,65 @@ with TemporaryDirectory() as tmp:
     founders = json.loads((here.parents[1]/"patch/founders.json").read_text())
     first, = run(dict(active, groundProfile=founders), south)
     assert first["groundWindow"]["patch"]["decisions"] == [r for r in rows if r["kind"] != "short"]
+
+    # The same worker produces ordinary render records when both ends
+    # support bounded detail. Old resources never acquire new models.
+
+    def placements(reply):
+        assert "error" not in reply, reply.get("error")
+        buf = base64.b64decode(reply["records"])
+        at = 4
+        detail = {}
+        for _ in range(struct.unpack_from("<I", buf)[0]):
+            size = buf[at]
+            key = buf[at+1:at+1+size].decode()
+            at += 1+size
+            model, secondary, x, z, scale, turn = struct.unpack_from("<BBffff", buf, at)
+            at += 18
+            if key.startswith("ground-1/"):
+                assert key not in detail and secondary == 1
+                name, variant = reply["models"][model]
+                detail[key] = (name, variant, x, z, scale, turn)
+        assert at == len(buf) and len(detail) == reply["detail"]["supplied"] <= 4096
+        return detail
+
+    offer = forms.replace("scatter-stream", "scatter-stream scatter-detail-v1")
+    offered = json.loads(subprocess.check_output([looks, "p3", "--scenes", scenes, "--ray-forms", offer],
+                                                input=catalogue, env=env))
+    assert offered.get("terrain") == scene.get("terrain")
+    assets = offered["files"]
+    surface = json.loads(assets["surface.json"])
+    scatter = json.loads(assets["surface.scatter.json"])
+    assert surface["groundProfile"] == profile and scatter["detailSpan"] == 16
+    assert len(scatter["prototypes"]) <= 72 and len(surface["detailModels"]) == 8
+    for symbol, height in surface["detailModels"].items():
+        obj = assets[symbol+".obj"].splitlines()
+        assert obj[0] == "mtllib "+symbol+".mtl" and assets[symbol+".mtl"]
+        assert abs(max(float(v.split()[2]) for v in obj if v.startswith("v "))-height) < 1e-6
+
+    lower = dict(plain, detail=[39, 0, 46, 4])
+    upper = dict(lower, home=north["home"], cells=north["cells"], halo=north["halo"], detail=[39,124,46,128])
+    shifted = dict(plain, detail=[40, 0, 47, 4])
+    one, two, three, restored = run(surface, lower, upper, shifted, south)
+    assert restored == a
+    assert [two, one] == run(surface, upper, lower)
+    lo, hi, moved = map(placements, [one, two, three])
+    assert lo and hi and not lo.keys() & hi.keys()
+    assert {k:v for k,v in lo.items() if v[2]>=40} == {k:v for k,v in moved.items() if v[2]<46}
+    emitted = lo | hi
+    for row in rows:
+        key = row["id"]
+        assert (key in emitted) == row["admitted"]
+        if key in emitted:
+            name, variant, x, z, scale, turn = emitted[key]
+            assert name == "ground-"+row["kind"]
+            assert abs(x-row["owner"][1]%128-row["uv"][0]) < 1.1e-5
+            assert abs(z-row["owner"][2]%128-row["uv"][1]) < 1.1e-5
+            assert abs(scale*surface["detailModels"][name+str(variant)]-row["height_m"]) < 1e-6
+    empty, = run(dict(surface, catalogue=surface["catalogue"]+[reserved]), lower)
+    assert not placements(empty)
+    assert "error" in run(manifest, lower)[0]
+    for bad in ([0,0,17,4], [39,0,39,1], [39.1,0,46,4], [120,0,129,1]):
+        assert "error" in run(surface, dict(plain, detail=bad))[0]
+    dense, = run(surface, dict(plain, detail=[32,0,48,16]))
+    assert len(placements(dense)) == min(4096,dense["detail"]["admitted"])

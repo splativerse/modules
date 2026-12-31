@@ -1,19 +1,31 @@
 #pragma once
 #include "../sample/region_population.h"
+#include "../sample/patch.h"
 #include <sample.h>
 #include <QJsonObject>
 
+#include <map>
+
 namespace looks {
+struct Prototypes;
+class RegionRecords;
+QJsonObject addGroundModels(Prototypes&, std::uint64_t seed);
 // Callbacks refer to this registry and a single synchronous page request.
 class GroundWindow {
     graph::Providers providers;
     QJsonObject shoreline;
+    patch::DrawBounds bounds{};
+    static constexpr int variants=2;
+    std::map<std::pair<QString,int>,double> heights;
     const land::Region* current = nullptr;
     graph::Observation measure(const graph::Point&) const;
 public:
     GroundWindow() = default;
     GroundWindow(const GroundWindow&) = delete;
     void install(graph::Module&, const QJsonObject&);
+    void models(const QJsonObject&);
+    QJsonObject append(const QJsonObject&, RegionRecords&, int& limited) const;
+    QJsonObject draw(graph::Graph&, graph::Entry&, const land::Region&, double, const QJsonArray&);
     QJsonObject inspect(graph::Graph&, graph::Entry&, const land::Region&, double, const QJsonObject&);
 };
 }

@@ -201,4 +201,36 @@ For a diagnostic copy of a living surface resource, set `groundProfile` to the J
 
 The two offsets lie in the half-open interval [0,128) in the nominal page chart. Radius is in physical metres up to 2. The query supports the 6,371,000 m plates reference sphere. The reply contains `home` and `groundWindow`. Check status before reading the patch. The worker resolves the same graph observations and Rust decisions as the sampler, using the supplied terrain. It rejects mismatched owner centres and does not launch a terrain probe. The 16-unit spacing between survey centres differs from the 2-unit terrain grid that supplies centre height and normal. The five wet taps span a survey cell. A point probe can give a different slope or wet fraction and consequently different decisions. Compare the inputs in `surveys` first.
 
-This inspection returns the full disk including overlapping owner plots. Ordinary page replies keep their existing draw records and budgets. Drawing these decisions still requires selecting owned records and grouped cover for the available budget.
+This inspection returns the full disk including overlapping owner plots. Ordinary page replies keep their existing draw records and budgets. The optional draw path below clips ownership after contact resolution.
+
+## Draw a bounded part of a page
+
+A native build with Life, a registered region worker and Ray's
+`scatter-detail-v1` form can add the [layers profile](layers.json) to
+a living plates stream. The scene carries eight additional shared
+prototypes, two each for short grass, taller grass with seed heads,
+flowers and fragments. These are reusable samples of the Rust
+generators. The existing scene mesh loader and Ray's splat builder
+handle the geometry. Studies Vulkan kernels are independent references.
+
+Request a full page with facts, halo and an additional field like this.
+
+```json
+{"detail":[56,56,72,72]}
+```
+
+The four integer bounds are left, top, right and bottom in nominal
+page units. East and south ends are exclusive. Each extent must be
+positive and at most 16. Each graph decision uses the same canonical
+survey and neighbourhood as `groundWindow`. The worker clips to owned
+plots and ranks admitted IDs before emitting at most 4,096 additional
+secondary records. Yaw and model variant derive from the ID. Inspect
+`detail.admitted` and `detail.supplied` separately from the accepted
+groups in Ray's `surfaceStream`. Only frame-matched selection data
+shows which instances were submitted as meshes and splats.
+
+The original regional census and wider cover remain active. These layers
+still compete for page capacity, and the original population does not
+yet participate in the new graph's per-root occupancy. This is an
+intermediate comparison for near detail. Continuous cover through
+the horizon and visual parity with the dense stand are still open.

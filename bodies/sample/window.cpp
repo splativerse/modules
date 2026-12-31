@@ -64,8 +64,8 @@ QJsonObject habitat(Sample& outer, Entry& host, const Providers& rules, Address 
 } // namespace
 
 Observation window(Sample& s, Entry& host, const Providers& rules, QJsonObject& shoreline,
-                   bool stones, bool plants, bool layers, bool infill) {
-    if (!(s.point.radius>0 && s.point.radius<=2))
+                   bool stones, bool plants, bool layers, bool infill, const DrawBounds* draw) {
+    if (!draw && !(s.point.radius>0 && s.point.radius<=2))
         return Observation::absent(Status::Unsupported,"Ground window requires a disk of radius (0,2] m");
     const auto site = frames::radialSite(s,host);
     if (!site.value.is()) return site;
@@ -77,7 +77,7 @@ Observation window(Sample& s, Entry& host, const Providers& rules, QJsonObject& 
     // gradient by 1/.55. Include three 20 cm contacts before clipping.
     // Infill adds a 45 cm crown and one short-root competition step.
     const double support = infill ? 1.25 : .60;
-    const double margin = (s.point.radius+support)/(.55*sphere*step);
+    const double margin = ((draw ? 0. : s.point.radius)+support)/(.55*sphere*step);
     const auto seed = keyed(keyed(host.seed,host.id),"ground/1");
     QJsonArray plots, surveys;
     std::map<Address,QJsonObject> cache;
@@ -90,8 +90,21 @@ Observation window(Sample& s, Entry& host, const Providers& rules, QJsonObject& 
         if (height<.55) continue;
         const auto range = [&](int axis) {
             const double centre = std::atan2(dot(axis),height)/step+side/2;
-            return std::pair{std::max(0,int(std::floor(centre-margin))),
-                             std::min(side-1,int(std::floor(centre+margin)))};
+            double lo=centre, hi=centre;
+            if (draw) {
+                // On each chart the ratio is linear-fractional with a
+                // positive denominator. Extrema lie at rectangle corners.
+                const auto [f,left,top,right,bottom]=*draw;
+                for (int x : {left,right}) for (int z : {top,bottom}) {
+                    const auto p=onSphere(f,x,z,1.);
+                    const auto component=[&](int a){ return (a<0 ? -1 : 1)*p[std::abs(a)-1]; };
+                    const double t=std::atan2(component(axis),component(axes.up))/step+side/2;
+                    lo=std::min(lo,t);
+                    hi=std::max(hi,t);
+                }
+            }
+            return std::pair{std::max(0,int(std::floor(lo-margin))),
+                             std::min(side-1,int(std::floor(hi+margin)))};
         };
         const auto [left,right] = range(axes.east);
         const auto [top,bottom] = range(axes.south);
@@ -113,6 +126,11 @@ Observation window(Sample& s, Entry& host, const Providers& rules, QJsonObject& 
     const QJsonArray centre{sphere*up[0],sphere*up[1],sphere*up[2]};
     QJsonObject request{{"op","window"},{"sphere",sphere},{"side",side},{"centre",centre},
                         {"radius",s.point.radius},{"plots",plots}};
+    if (draw) {
+        QJsonArray bounds;
+        for (int i : *draw) bounds.append(i);
+        request["draw"]=bounds;
+    }
     if (layers) {
         QJsonArray disks;
         for (const auto& d : frames::groundDisks(s.graph,host)) {
@@ -132,7 +150,8 @@ Observation window(Sample& s, Entry& host, const Providers& rules, QJsonObject& 
     result["surveys"] = surveys;
     out.value.whole = std::make_shared<const QJsonObject>(result);
     out.resolutionM = resolution;
-    out.validity = "Body-fixed ground/1. Disk clips centres on the plates reference sphere. "
+    out.validity = draw ? "Body-fixed ground/1. Half-open plot ownership after contact resolution." :
+                   "Body-fixed ground/1. Disk clips centres on the plates reference sphere. "
                    "Owner UV increases along cube east and south. Coarse habitat sampled per cell.";
     return out;
 }

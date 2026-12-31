@@ -103,7 +103,8 @@ bool Selection::accept(std::string_view arg) {
     return names.emplace(op).second;
 }
 
-void Selection::install(graph::Module& module, graph::Providers& providers, QJsonObject& shoreline) const {
+void Selection::install(graph::Module& module, graph::Providers& providers, QJsonObject& shoreline,
+                        const DrawBounds* draw) const {
     using R = graph::Requirement;
     const bool occupied = names.contains("lithos");
     auto add = [&](std::string op, const char* name, const char* unit, const char* method,
@@ -129,10 +130,11 @@ void Selection::install(graph::Module& module, graph::Providers& providers, QJso
         }
         module.extend(op+".patch",needs,[](auto&){});
         const bool plants = names.contains("botanist");
-        providers.add({name,unit,stars::Planet,[op,occupied,plants,layers,&providers,&shoreline](Sample& s, Entry& host) {
+        providers.add({name,unit,stars::Planet,[op,occupied,plants,layers,draw,&providers,&shoreline](Sample& s, Entry& host) {
             try {
                 if (op=="ground-window" || layers)
-                    return window(s,host,providers,shoreline,occupied,plants,layers,op=="ground-layers");
+                    return window(s,host,providers,shoreline,occupied,plants,layers,op=="ground-layers",
+                                  draw && (*draw)[3]>(*draw)[1] ? draw : nullptr);
                 return evaluate(s,host,op,occupied);
             } catch (const frames::Unavailable& why) {
                 return Observation::absent(why.status,why.what());
