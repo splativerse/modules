@@ -18,6 +18,7 @@ fn main() -> std::process::ExitCode {
         })),
         sample::<plantae::prototype::Prototype>(json!({"habit":"Spreading","variant":1})),
         sample::<plantae::provider::Meadow>(json!({"moisture":0.6})),
+        sample::<plantae::provider::TallMeadow>(json!({"moisture":0.85})),
         sample::<plantae::grass::GrassEnvelope>(json!({"moisture":0.3,"form":"Buffalograss"})),
     ])
 }
