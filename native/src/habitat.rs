@@ -103,3 +103,13 @@ extern "C" fn plantae_recipe(
         .and_then(|&habit| recipe(key, habit, variant, alternate))
         .unwrap_or_default()
 }
+
+/// Borrowed static label for inspecting a shared lineage in the manifest.
+#[no_mangle]
+extern "C" fn plantae_foliage_name(key: u64, form: u32) -> *const std::ffi::c_char {
+    plantae_recipe(key, form, 0, false)
+        .foliage
+        .name
+        .label()
+        .as_ptr()
+}

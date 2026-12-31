@@ -209,7 +209,9 @@ with TemporaryDirectory() as tmp:
         return json.loads(community_files(extra, version)["surface.json"])
 
     native = community()
-    assert native["plantaeRevision"] == 1 and native["lineageRevision"] == 2
+    assert native["plantaeRevision"] == 2 and native["lineageRevision"] == 2
+    assert set(native["foliage"]) == {row[0] for row in native["palette"]}
+    assert all(name and name != "Automatic" for name in native["foliage"].values())
     path.write_text(json.dumps(dict(native, plantaeRevision=999)))
     unknown = subprocess.run([looks, "--surface-worker", path], input=json.dumps(plain)+"\n",
                              capture_output=True, text=True, timeout=30)

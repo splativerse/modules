@@ -1,6 +1,8 @@
 #include <plantae/morphology.h>
 #include <graph.h>
+#include "foliage.h"
 #include <plantae/plantae_geometry.h>
+#include <algorithm>
 #include <cmath>
 #include <stdexcept>
 
@@ -9,13 +11,14 @@ namespace {
 // Mirrors plantae::prototype::Recipe. No memory crosses the ABI by reference.
 struct Controls {
     std::uint32_t seed;
-    double height, habit, forks, spread, support, blade, wetness;
+    double height, habit, forks, spread, support, blade, wetness, storage;
+    Foliage foliage;
 };
 extern "C" Controls plantae_recipe(std::uint64_t, std::uint32_t, std::uint32_t, bool);
 
 Geometry build(const std::string& id, Form form, unsigned variant, bool alternate) {
     if (id.empty()) throw std::invalid_argument("Missing lineage");
-    const auto c = plantae_recipe(graph::keyed(fieldRevision,id),unsigned(form),variant,alternate);
+    const auto c = plantae_recipe(graph::keyed(1,id),unsigned(form),variant,alternate);
     if (!(c.height>0)) throw std::invalid_argument("Invalid Plantae prototype");
     Recipe p;
     p.seed=c.seed;
@@ -26,8 +29,19 @@ Geometry build(const std::string& id, Form form, unsigned variant, bool alternat
     p.support=c.support;
     p.blade=c.blade;
     p.wetness=c.wetness;
-    const auto plant = grow(id,p);
+    p.storage=c.storage;
+    auto plant = grow(id,p);
+    dressShoots(plant,c.foliage);
     auto g = fieldMesh(plant);
+    // A prolific branching draw can exceed the field budget. Rebuild a
+    // less branched version of the same lineage so every retained spray
+    // has its support, including in the coarse material moments.
+    while (form!=Form::Tuft && g.triangles.size()>4000 && p.forks>0) {
+        p.forks=std::max(0.,p.forks-6.);
+        plant=grow(id,p);
+        dressShoots(plant,c.foliage);
+        g=fieldMesh(plant);
+    }
     if (!(g.heightM>0 && g.radiusM>0)) throw std::runtime_error("Empty Plantae prototype");
     // A uniform transform preserves the crown proportions. Placement
     // separately scales this shared mesh to each supported height.
@@ -44,6 +58,12 @@ Geometry build(const std::string& id, Form form, unsigned variant, bool alternat
     }
     return g;
 }
+}
+
+extern "C" const char* plantae_foliage_name(std::uint64_t, std::uint32_t);
+
+const char* foliageName(const std::string& id, Form form) {
+    return plantae_foliage_name(graph::keyed(1,id),unsigned(form));
 }
 
 Geometry tuftGeometry(const std::string& id,bool dense,bool tall,bool upright) {

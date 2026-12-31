@@ -1,5 +1,6 @@
 //! Camera-independent recipes for shared, root-local prototypes.
 //! A habit constrains a recipe without assigning an organism to a site.
+use crate::foliage::{self, Name, Profile};
 use serde::{Deserialize, Serialize};
 use splat_provider::{
     seed::{mixed, unit},
@@ -25,6 +26,8 @@ pub struct Recipe {
     pub support: f64,
     pub blade: f64,
     pub wetness: f64,
+    pub storage: f64,
+    pub foliage: Profile,
 }
 
 pub struct Prototype;
@@ -39,7 +42,7 @@ pub struct Request {
 
 impl Provider for Prototype {
     const NAME: &'static str = "plantae.prototype";
-    const REVISION: u32 = 1;
+    const REVISION: u32 = 2;
     type Input = Request;
     type Output = Recipe;
 
@@ -63,28 +66,61 @@ pub fn recipe(key: u64, habit: Habit, variant: u32, upright: bool) -> Option<Rec
         _ if variant == 0 => 12.,
         _ => 26.,
     };
-    let [dominance, forks, spread, support, blade] = match habit {
-        Tuft => [
+    let name = foliage::lineage(key, habit);
+    // The field compiler limits branching depth on shared meshes. These
+    // controls express silhouette differences before grouping the sprays.
+    let [dominance, forks, spread, support, blade] = match name {
+        Name::Fan | Name::Coconut => [100., 0., 35., 91., 70.],
+        Name::Acacia => [77., 45., 94., 87., 39.],
+        Name::Baobab => [88., 45., 90., 99., 57.],
+        Name::Octopus => [79., 40., 61., 83., 8.],
+        Name::Bamboo => [73., 24., 30., 90., 15.],
+        Name::Pine => [93., 43., 62., 90., 13.],
+        Name::Larch => [94., 40., 55., 87., 20.],
+        Name::DouglasFir => [97., 43., 52., 92., 16.],
+        Name::Sequoia => [99., 39., 35., 98., 26.],
+        Name::Birch => [84., 40., 44., 74., 70.],
+        Name::Oak => [78., 44., 70., 91., 74.],
+        Name::Laurel => [81., 41., 56., 78., 50.],
+        Name::Small => [76., 40., 53., 72., 26.],
+        Name::Tropical => [81., 44., if upright { 87. } else { 76. }, 86., 74.],
+        Name::Teak => [83., 43., if upright { 84. } else { 64. }, 84., 86.],
+        Name::Fir => [96., 43., 40., 90., 19.],
+        Name::Broadleaf => [83., 41., 52., 83., 76.],
+        Name::Automatic => [
             if variant % 2 == 1 { 31. } else { 56. },
             0.,
             if upright { 12. } else { 42. },
             if upright { 24. } else { 12. },
             if upright { 8. } else { 12. + 14. * draw(8) },
         ],
-        Spire => [96., 43., 40., 90., 19.],
-        Rounded => [83., 41., 52., 83., 76.],
-        Spreading => [81., 44., if upright { 87. } else { 66. }, 87., 57.],
     };
     Some(Recipe {
         seed,
         height_m,
-        habit: dominance + 5. * (draw(9) - 0.5),
+        habit: f64::min(100., dominance + 5. * (draw(9) - 0.5)),
         forks: forks * (0.91 + 0.18 * draw(10)),
-        spread: spread + 20. * (draw(11) - 0.5),
+        spread: f64::min(100., spread + 20. * (draw(11) - 0.5)),
         support,
-        blade: blade * (0.82 + 0.35 * draw(12)),
+        blade: f64::min(100., blade * (0.82 + 0.35 * draw(12))),
         wetness: 36. + 19. * draw(13),
+        storage: if name == Name::Baobab { 78. } else { 0. },
+        foliage: name.profile().unwrap_or_default(),
     })
+}
+
+#[test]
+fn stable_lineage_across_statures() {
+    let mut names = std::collections::BTreeSet::new();
+    for habit in [Habit::Spire, Habit::Rounded, Habit::Spreading] {
+        for key in 0..128 {
+            let profile = recipe(key, habit, 0, false).unwrap().foliage;
+            assert!(profile.length > 0.);
+            assert_eq!(profile, recipe(key, habit, 2, true).unwrap().foliage);
+            names.insert(profile.name.label());
+        }
+    }
+    assert_eq!(names.len(), 18);
 }
 
 #[test]

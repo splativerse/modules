@@ -42,11 +42,16 @@ Prototypes shapesFor(const botanist::Pool& pool,QJsonObject& input,bool pieces) 
     const bool habitat = qgetenv("SPLATIVERSE_SURFACE_PROFILE")=="habitat-v1";
     const int revision = habitat ? plantae::surface::habitatMorphologyRevision : plantae::surface::morphologyRevision;
     const auto mode = pieces ? plantae::surface::Pieces::Include : plantae::surface::Pieces::Omit;
-    for (const auto& l : pool.lineages)
+    QJsonObject foliage;
+    for (const auto& l : pool.lineages) {
+        if (l.stratum==botanist::Stratum::Canopy)
+            foliage[QString::fromStdString(l.id)]=QString::fromLatin1(plantae::foliageName(l.id,l.form));
         for (const auto& spec : plantae::surface::palette(l,revision,mode)) {
             const auto model=resources.add(spec,spec.modelKey());
             palette.append(QJsonArray{QString::fromStdString(l.id),model.variant,model.name,model.height});
         }
+    }
+    input["foliage"]=foliage;
     input["pool"]=QString::fromStdString(pool.id);
     input["morphologyRevision"]=revision;
     input["lineageRevision"]=2;

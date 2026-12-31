@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <cmath>
 #include <iostream>
+#include <set>
 #include <stdexcept>
 
 using namespace plantae;
@@ -42,7 +43,16 @@ int main() try {
     try { tuftGeometry("",false,false); } catch (const std::invalid_argument&) { refused = true; }
     CHECK(refused);
     CHECK(morphologyRevision==2);
-    CHECK(fieldRevision==1);
+    CHECK(fieldRevision==2);
+    std::set<std::string> observed;
+    for (auto form : {Form::Pole,Form::Compact,Form::Branching}) {
+        for (int i=0;i<128;++i) {
+            const auto id="foliage-"+std::to_string(i);
+            if (observed.insert(foliageName(id,form)).second)
+                checkMesh(woodyGeometry(id,form,0),12.);
+        }
+    }
+    CHECK(observed.size()==18 && !observed.count("Automatic"));
     const auto pool=botanist::Pool::generate("habitat","1",42);
     for (const auto& line : pool.lineages) {
         const auto options=prototypesOf(line);

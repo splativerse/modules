@@ -9,7 +9,9 @@ using botanist::Lineage, botanist::Form, botanist::Stratum, botanist::Entity;
 
 // Keep the old selection revisions distinct from the mesh generator revision.
 inline constexpr int morphologyRevision = 2;
-inline constexpr int fieldRevision = 1;
+inline constexpr int fieldRevision = 2;
+
+const char* foliageName(const std::string& lineageId, Form form);
 
 // Two-sided leaf ribbons. Cache one prototype per lineage, density and
 // stature, then scale to the site's supported height about the root.

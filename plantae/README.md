@@ -9,20 +9,32 @@ grows it once per shared model. Field meshes use a bounded tessellation.
 Ray selects representations from that same palette. Check `plantaeRevision`
 in the surface manifest for the field geometry version.
 
+Field revision 2 uses [18 named foliage profiles](src/foliage.rs) from
+Studies dbd6db7. A lineage retains its profile across stature variants.
+The surface manifest maps woody lineage IDs to names in `foliage`.
+Botanist selects the habit by climate. Individual profiles within that
+habit currently share the same climate preferences. Shared meshes group
+leaves and needles into sprays and palm leaves into frond segments. A
+tree over 4,000 triangles is regrown with fewer forks. The same resulting
+mesh supplies the renderer with its coarse shape and optional detail bands.
+
 Run from the modules repository root. The optional comparison uses the
 [standalone build](../README.md#exercise-partial-configurations) and a
 separate Studies checkout with its CLI dependencies installed.
 
 ```sh
 cargo run --locked --example plantae -p plantae -- sample plantae.prototype 42
-python3 -B plantae/native/tests/current_studies.py ../studies build/plant-providers --gallery build/study-reference
+cargo run --locked --example plantae -p plantae -- sample plantae.foliage 42
+python3 -B plantae/native/tests/foliage_reference.py ../studies target/debug/examples/plantae
+python3 -B plantae/native/tests/current_studies.py ../studies build/plant-providers --sdk target/debug/examples/plantae --gallery build/study-reference
 ```
 
-The CLI check compares structural reach on Prairie grass, Open pine and
+Use the actual Cargo target directory if overridden. The first comparison
+checks all named descriptors, automatic choices and disabled cases.
+The CLI check compares foliage and structural reach on Prairie grass, Open pine and
 Rainforest canopy at seed 42. The previews show the Studies output.
 The pinned [reference cases](native/reference/README.md#acceptance-data)
-cover an earlier set of 23 recipes. Neither check establishes full foliage,
-season or silhouette parity with every current Studies preset.
+cover an earlier set of 23 recipes. Full seasonal growth and exact silhouettes remain outside these checks.
 
 ## Meadow sample
 
