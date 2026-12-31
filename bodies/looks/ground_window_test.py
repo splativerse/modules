@@ -148,6 +148,9 @@ with TemporaryDirectory() as tmp:
     lo, hi, moved = map(placements, [one, two, three])
     audited, = run(surface, dict(lower, placementAudit=True))
     omitted = audited["detail"].pop("workerOmitted")
+    if "traversal" in audited:
+        trace = audited.pop("traversal")
+        assert trace["evaluations"] and trace["cacheHits"] and not trace["changed"]
     assert audited == one and len(omitted) + len(lo) == one["detail"]["admitted"]
     assert not lo.keys() & {key for key, _ in omitted}
     if b'plantae.compute' in subprocess.run([sample, '--with=shaders', '--schema'], capture_output=True).stdout:

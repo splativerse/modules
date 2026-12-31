@@ -65,3 +65,27 @@ submission can be normal for an off-camera object. Ray tree membership
 is independent, and neither proves visible pixels. An unknown ID needs
 a provider query at the owning site. An earlier ecological rejection
 cannot be inferred from a missing record.
+
+### Distinguish a changed answer from an intentional clearing
+
+With Latentverse's SampleAudit, replay also returns a bounded `traversal`
+summary. `cacheHits` reuse answers. `repeated` counts fresh evaluations of
+the same provider at the same target, space, time, footprint and graph
+revision during this request. `changed` counts differences in the public
+answer or metadata. Inspect `examples` for before and after values. A change
+is diagnostic and leaves the result in use. Check `untracked` before drawing
+conclusions about coverage. Older workers may report a null summary.
+
+To measure one geographic reservation, replay a second time with only the
+named scene's ground radius removed from a temporary resource.
+
+```sh
+python3 bodies/looks/placement_log.py camera.json surface.json --worker "$bin/looks" --without survey-marker --log effects.jsonl
+```
+
+Effects describe adding that reservation to the comparison page. They include
+neighbour competition and budget refill. A removed ID need not have its
+centre inside the radius. A budget shift means the same ID survived on both
+pages and was supplied to Ray on only one. Scene-local clear boxes are
+applied later by Ray and appear as `authored-clearing` in an ordinary replay.
+They have no geographic radius to remove.

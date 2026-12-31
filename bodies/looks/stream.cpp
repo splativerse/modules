@@ -561,7 +561,44 @@ int surfaceWorker(const QString& resource) {
 #ifdef BODIES_HAS_PLACEMENT
         Habitat habitat(input);
         const Shapes shapes(habitat.pool,input);
-        return serve([&](const auto& request){return resolve(habitat,shapes,request);});
+        return serve([&](const QJsonObject& request){
+#ifdef LATENTVERSE_SAMPLE_AUDIT
+            if (request["placementAudit"].toBool()) {
+                graph::SampleAudit audit(*habitat.world);
+                auto result=resolve(habitat,shapes,request);
+                QJsonArray changed;
+                auto describe=[](const graph::Observation& o,const std::string& unit,const std::string& revision) {
+                    const auto& v=o.value;
+                    QJsonObject row{{"status",graph::nameOf(o.status)},{"unit",QString::fromStdString(unit)},
+                        {"revision",QString::fromStdString(revision)},{"validity",QString::fromStdString(o.validity)},
+                        {"origin",int(v.origin)},{"note",QString::fromStdString(v.note)},{"source",QString::fromStdString(v.beside)}};
+                    if (o.resolutionM) row["resolutionM"]=*o.resolutionM;
+                    if (o.uncertainty) row["uncertainty"]=*o.uncertainty;
+                    if (!v.is()) row["reason"]=QString::fromStdString(v.none);
+                    else if (v.isText) row["value"]=QString::fromStdString(v.text);
+                    else if (!v.list.empty()) {
+                        QJsonArray list;
+                        for (double n : v.list) list.append(n);
+                        row["value"]=list;
+                    } else row["value"]=v.number;
+                    return row;
+                };
+                for (const auto& e : audit.examples) {
+                    const auto& [x,y,z]=e.point.metres;
+                    changed.append(QJsonObject{{"target",QString::fromStdString(e.id)},
+                        {"provider",QString::fromStdString(e.provider)},{"frame",QString::fromStdString(e.point.frame)},
+                        {"position",QJsonArray{x,y,z}},{"radiusM",e.point.radius},{"seconds",e.point.seconds},
+                        {"before",describe(e.before,e.beforeUnit,e.beforeRevision)},
+                        {"after",describe(e.after,e.afterUnit,e.afterRevision)}});
+                }
+                result["traversal"]=QJsonObject{{"evaluations",qint64(audit.evaluations)},
+                    {"cacheHits",qint64(audit.cacheHits)},{"repeated",qint64(audit.repeated)},
+                    {"changed",qint64(audit.changed)},{"untracked",qint64(audit.untracked)},{"examples",changed}};
+                return result;
+            }
+#endif
+            return resolve(habitat,shapes,request);
+        });
 #else
         return 2;
 #endif
