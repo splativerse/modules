@@ -212,7 +212,10 @@ int main() try {
     for (size_t i=0; i<shoots.size(); ++i) {
         CHECK(across[i].id==shoots[i].id && across[i].parent==shoots[i].parent);
         CHECK(across[i].eastM==-shoots[i].northM && across[i].northM==shoots[i].eastM);
-        CHECK(across[i].turnDeg==std::fmod(shoots[i].turnDeg+90.,360.));
+        // A fused 360 * draw + 90 can round differently from rotating a stored angle.
+        const double expected = std::fmod(shoots[i].turnDeg+90.,360.);
+        CHECK(across[i].turnDeg>=0 && across[i].turnDeg<360);
+        CHECK(std::abs(across[i].turnDeg-expected)<=2*360*std::numeric_limits<double>::epsilon());
     }
     rotated[0].quarterTurns = 4;
     try { spread(rotated,10,128); CHECK(false); }
