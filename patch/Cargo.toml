@@ -16,3 +16,7 @@ materia = { path = "../materia" }
 
 [lib]
 crate-type = ["staticlib", "rlib"]
+
+[dependencies.splat-shaders]
+path = "../shaders"
+optional = true

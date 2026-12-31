@@ -322,7 +322,13 @@ QJsonObject resolve(Habitat& h, const Shapes& shapes, const QJsonObject& request
     }
     int limited = 0;
 #ifdef BODIES_HAS_PATCH
-    if (!detail.isEmpty()) detail=h.ground.append(detail,records,limited);
+    if (!detail.isEmpty()) {
+        detail=h.ground.append(detail,records,limited,request["placementAudit"].toBool());
+        QJsonArray registered;
+        for (const auto& [id,forms] : h.module.capabilities)
+            if (forms.contains("compute")) registered.append(QString::fromStdString(id));
+        if (!registered.isEmpty()) detail["registeredCompute"]=registered;
+    }
 #endif
     const auto omitted=deliver(members,records.size(),[&](const life::Entity& e) {
         const auto model = shapes.model(e);
@@ -496,7 +502,13 @@ void attachStream(const QJsonArray& catalogue,const QJsonObject& body,double sec
     if (detail && !scene.terrain.value("radiusExplicit").toBool()) {
         QFile profile(":/ground/sward.json");
         if (!profile.open(QIODevice::ReadOnly)) throw std::runtime_error("Missing ground profile");
-        input["groundProfile"]=QJsonDocument::fromJson(profile.readAll()).object();
+        auto selected=QJsonDocument::fromJson(profile.readAll()).object();
+        if (qgetenv("SPLATIVERSE_SURFACE_SHADERS")=="1") {
+            auto modules=selected["modules"].toArray();
+            modules.append("bodies.shaders");
+            selected["modules"]=modules;
+        }
+        input["groundProfile"]=selected;
     }
 #endif
     Habitat h(input);

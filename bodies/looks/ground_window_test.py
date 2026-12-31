@@ -13,6 +13,7 @@ system, looks, sample, scenes = sys.argv[1:]
 here = Path(__file__).resolve().parent
 catalogue = subprocess.check_output([system, "5158", "--with", "climate", "--with", "biosphere"])
 env = dict(os.environ, SPLATIVERSE_REGION_WORKER=looks)
+env.pop('SPLATIVERSE_SURFACE_SHADERS', None)
 forms = "planet bare ice air scatter-v1 scatter-sample scatter-layered scatter-prototypes scatter-stream\nsun toward"
 scene = json.loads(subprocess.check_output([looks, "p3", "--scenes", scenes, "--ray-forms", forms],
                                            input=catalogue, env=env))
@@ -145,6 +146,16 @@ with TemporaryDirectory() as tmp:
     assert restored == trial
     assert [two, one] == run(surface, upper, lower)
     lo, hi, moved = map(placements, [one, two, three])
+    audited, = run(surface, dict(lower, placementAudit=True))
+    omitted = audited["detail"].pop("workerOmitted")
+    assert audited == one and len(omitted) + len(lo) == one["detail"]["admitted"]
+    assert not lo.keys() & {key for key, _ in omitted}
+    if b'plantae.compute' in subprocess.run([sample, '--with=shaders', '--schema'], capture_output=True).stdout:
+        enabled = json.loads(subprocess.check_output([looks, 'p3', '--scenes', scenes, '--ray-forms', offer],
+                             input=catalogue, env=dict(env, SPLATIVERSE_SURFACE_SHADERS='1')))
+        active, = run(json.loads(enabled["files"]["surface.json"]), lower)
+        assert len(active["detail"].pop("registeredCompute")) == 10
+        assert active == one
     assert lo and hi and not lo.keys() & hi.keys()
     assert {k:v for k,v in lo.items() if v[2]>=40} == {k:v for k,v in moved.items() if v[2]<46}
     emitted = lo | hi

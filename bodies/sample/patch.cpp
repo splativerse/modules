@@ -103,6 +103,9 @@ QJsonObject invoke(std::uint64_t seed, const QJsonObject& request) {
 bool Selection::accept(std::string_view arg) {
     if (!arg.starts_with("--with=")) return false;
     const auto op = arg.substr(7);
+#ifdef BODIES_HAS_SHADERS
+    if (op=="shaders" || op.starts_with("shader-")) return names.emplace(op).second;
+#endif
     if (op!="lithos" && op!="plantae" && op!="botanist" && op!="materia" && op!="sward" && op!="ground-window" && op!="ground-layers" && op!="ground-founders") return false;
     return names.emplace(op).second;
 }
@@ -110,6 +113,36 @@ bool Selection::accept(std::string_view arg) {
 void Selection::install(graph::Module& module, graph::Providers& providers, QJsonObject& shoreline,
                         const DrawBounds* draw) const {
     using R = graph::Requirement;
+#ifdef BODIES_HAS_SHADERS
+    // Register compute capabilities even on a headless graph. A stage can
+    // be present without a local placement provider or a compatible GPU.
+    std::set<std::string> requested;
+    for (const auto& name : names)
+        if (name.starts_with("shader-")) requested.emplace(name.substr(7));
+    const bool all = names.contains("shaders");
+    if (all || !requested.empty()) {
+        if (all && !requested.empty()) throw std::invalid_argument("Select shaders or individual shader providers");
+        const auto catalogue = invoke(0,{{"op","shaders"}})["catalogue"].toObject();
+        const auto entries = catalogue["providers"].toArray();
+        if (entries.isEmpty()) throw std::invalid_argument("No compiled shader providers");
+        for (const auto& item : entries) {
+            const auto entry = item.toObject();
+            const auto owner = entry["owner"].toString().toStdString();
+            if (!all && !requested.erase(owner)) continue;
+            const auto id = owner+".compute";
+            graph::Module::Forms forms;
+            forms["compute"] = {catalogue["format"].toString().toStdString(),
+                                entry["kernel"].toString().toStdString(),entry["output"].toString().toStdString()};
+            for (const auto& stage : entry["stages"].toArray()) {
+                const auto s = stage.toObject();
+                forms["spirv."+s["name"].toString().toStdString()] = {
+                    s["target"].toString().toStdString(),s["sha256"].toString().toStdString()};
+            }
+            module.extend(id,{},[&](auto& graph){ graph.registerCapabilities(id,std::move(forms)); });
+        }
+        if (!requested.empty()) throw std::invalid_argument("Unknown shader provider "+*requested.begin());
+    }
+#endif
     const bool occupied = names.contains("lithos");
     auto add = [&](std::string op, const char* name, const char* unit, const char* method,
                    std::vector<std::pair<std::string,std::string>> inputs) {

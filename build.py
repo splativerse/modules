@@ -22,18 +22,26 @@ def main():
     parser.add_argument('--latentverse', required=True, type=Path, help='independent graph checkout')
     parser.add_argument('--with-life', action='store_true', help='link the optional living cover providers')
     parser.add_argument('--with-patch', action='store_true', help='link the opt-in Rust patch providers')
+    parser.add_argument('--studies', type=Path, help='embed native compute shaders from a Studies checkout')
     parser.add_argument('--out', type=Path, help='build directory (default build/live or build/bare)')
     parser.add_argument('--jobs', type=int, default=4)
     args = parser.parse_args()
     engine = args.latentverse.resolve()
     if not (engine / 'graph.h').is_file() or args.jobs < 1:
         parser.error('provide a Latentverse source tree and a positive job count')
+    if args.studies:
+        if not (args.studies / 'vulkan/ENGINE.md').is_file():
+            parser.error('provide a Studies checkout with native Vulkan stages')
+        args.with_patch = True
     variant = ('live' if args.with_life else 'bare') + ('-patch' if args.with_patch else '')
+    if args.studies:
+        variant += '-shaders'
     out = (args.out or ROOT / 'build' / variant).resolve()
     build(engine, out / 'latentverse', args.jobs, targets=['scene'])
     life = ROOT / 'life' if args.with_life else ''
     build(ROOT / 'bodies', out / 'bodies', args.jobs, f'-DLATENTVERSE:PATH={engine}',
           f'-DLIFE:PATH={life}', '-DBODIES_PATCH_LIBRARY:FILEPATH=',
+          f'-DSPLAT_STUDIES:PATH={args.studies.resolve() if args.studies else ""}',
           f'-DBODIES_NATIVE_PATCH:BOOL={int(args.with_patch)}', '-DBODIES_TESTS=ON')
     graphs = {
         'latentverse.scene': {'executable': 'latentverse/scene'},

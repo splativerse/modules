@@ -24,7 +24,7 @@ public:
     GroundWindow(const GroundWindow&) = delete;
     void install(graph::Module&, const QJsonObject&);
     void models(const QJsonObject&);
-    QJsonObject append(const QJsonObject&, RegionRecords&, int& limited) const;
+    QJsonObject append(const QJsonObject&, RegionRecords&, int& limited, bool audit) const;
     QJsonObject draw(graph::Graph&, graph::Entry&, const land::Region&, double, const QJsonArray&);
     QJsonObject inspect(graph::Graph&, graph::Entry&, const land::Region&, double, const QJsonObject&);
 };

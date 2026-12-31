@@ -41,7 +41,7 @@ void GroundWindow::models(const QJsonObject& table) {
     }
 }
 
-QJsonObject GroundWindow::append(const QJsonObject& result,RegionRecords& records,int& limited) const {
+QJsonObject GroundWindow::append(const QJsonObject& result,RegionRecords& records,int& limited,bool audit) const {
     if (heights.empty()) throw std::invalid_argument("Detail models unavailable");
     const auto rows=result["placements"].toArray();
     struct Placement { std::uint64_t rank; std::string id; QJsonObject row; };
@@ -58,6 +58,14 @@ QJsonObject GroundWindow::append(const QJsonObject& result,RegionRecords& record
     std::partial_sort(ranked.begin(),ranked.begin()+keep,ranked.end(),[](const auto& a,const auto& b) {
         return std::tie(a.rank,a.id)<std::tie(b.rank,b.id);
     });
+    QJsonObject detail{{"provider","ground.layers"},{"examined",result["examined"]},{"admitted",rows.size()},
+                       {"supplied",qint64(keep)}};
+    if (audit) {
+        QJsonArray omitted;
+        for (size_t i=keep;i<ranked.size();++i)
+            omitted.append(QJsonArray{ranked[i].row["id"],nameOf(ranked[i].row["kind"].toString())});
+        detail["workerOmitted"]=omitted;
+    }
     ranked.resize(keep);
     std::map<QString,quint8> labels;
     for (const auto& placement : ranked) {
@@ -77,7 +85,6 @@ QJsonObject GroundWindow::append(const QJsonObject& result,RegionRecords& record
         if (added) it->second=records.label({{"provider","ground.layers"},{"form",kind}});
         records.describe(it->second,{height});
     }
-    return {{"provider","ground.layers"},{"examined",result["examined"]},{"admitted",rows.size()},
-            {"supplied",qint64(keep)}};
+    return detail;
 }
 }

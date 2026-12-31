@@ -9,6 +9,8 @@ use std::ffi::{c_char, CStr, CString};
 #[serde(tag = "op", rename_all = "lowercase", deny_unknown_fields)]
 enum Request {
     Palette,
+    #[cfg(feature = "splat-shaders")]
+    Shaders,
     Sward(botanist::sward::Site),
     Window(window::Window),
     Lithos {
@@ -52,6 +54,10 @@ fn decisions(mut rows: Value) -> Value {
 fn evaluate(seed: u64, request: Request) -> Value {
     match request {
         Request::Palette => palette::palette(seed),
+        #[cfg(feature = "splat-shaders")]
+        Request::Shaders => {
+            json!({"value":splat_shaders::STAGES.len(),"catalogue":splat_shaders::catalogue()})
+        }
         Request::Sward(site) => {
             use botanist::sward::Sward;
             use splat_provider::Provider;

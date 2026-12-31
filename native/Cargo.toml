@@ -9,6 +9,7 @@ license = "MIT"
 crate-type = ["staticlib"]
 
 [features]
+shaders = ["patch", "patch/splat-shaders"]
 habitat = ["dep:life", "dep:botanist"]
 
 [dependencies]
