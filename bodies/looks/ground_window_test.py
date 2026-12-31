@@ -250,6 +250,23 @@ with TemporaryDirectory() as tmp:
     # Changes in drawing capabilities leave the graph and mesh intact.
     plain_assets = community_files(version='community-v3')
     grouped_assets = community_files(version='community-v3', caps=offer.replace("scatter-stream", "scatter-stream scatter-pieces-v1"))
+    # Both sides must opt in. The offer changes only the mesh comments.
+    env["RAY_SHAPE_DETAIL"] = "1"
+    assert community_files(version='community-v3') == plain_assets
+    profiled = community_files(version='community-v3',
+        caps=offer.replace("scatter-stream", "scatter-stream scatter-spectrum-v1"))
+    env.pop("RAY_SHAPE_DETAIL")
+    assert profiled["surface.json"] == plain_assets["surface.json"]
+    profiles = set()
+    for name, original in plain_assets.items():
+        if not name.endswith(".obj") or profiled[name] == original:
+            continue
+        source, bands = profiled[name].rsplit("\n# ray-spectrum-v1 ", 1)
+        assert original == source
+        low, high = map(int, bands.split())
+        assert 0 <= low <= 7 and 0 <= high <= 7
+        profiles.add((low, high))
+    assert len(profiles) >= 2
     tall = json.loads(plain_assets["surface.json"])
     hinted = json.loads(grouped_assets["surface.json"])
     assert tall["groundProfile"] == json.loads((here.parents[1]/"patch/tallgrass.json").read_text())

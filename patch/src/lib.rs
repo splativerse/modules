@@ -8,6 +8,9 @@ use std::ffi::{c_char, CStr, CString};
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "lowercase", deny_unknown_fields)]
 enum Request {
+    Spectrum {
+        obj: String,
+    },
     Palette,
     StandPalette,
     TallPalette {
@@ -65,6 +68,10 @@ fn decisions(mut rows: Value) -> Value {
 
 fn evaluate(seed: u64, request: Request) -> Value {
     match request {
+        Request::Spectrum { obj } => {
+            let gains = palette::spectrum(&obj);
+            json!({"value": u8::from(gains.is_some()), "bands": gains})
+        }
         Request::Palette => palette::palette(seed, palette::Palette::Individuals),
         Request::StandPalette => palette::palette(seed, palette::Palette::Stands),
         Request::TallPalette { pieces } => {

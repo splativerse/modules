@@ -209,7 +209,7 @@ int main(int argc, char** argv) {
     bool beltView = false;
     looks::Layers layers;
     auto fragments = looks::Fragments::Unsupported;
-    bool stream = false, solidStream = false, pieces = false, detail = false;
+    bool stream = false, solidStream = false, pieces = false, detail = false, spectrum = false;
 #ifdef BODIES_HAS_PLACEMENT
     auto scatter = looks::Scatter::Unsupported;
     bool material = false;
@@ -227,6 +227,8 @@ int main(int argc, char** argv) {
                 && !qEnvironmentVariableIsEmpty("SPLATIVERSE_REGION_WORKER");
             solidStream = stream && module.supports("ray","planet",{"scatter-solid-stream"});
             detail = stream && module.supports("ray","planet",{"scatter-detail-v1"});
+            spectrum = stream && module.supports("ray","planet",{"scatter-spectrum-v1"}) &&
+                qEnvironmentVariableIntValue("RAY_SHAPE_DETAIL")==1;
             pieces = stream && module.supports("ray","planet",{"scatter-pieces-v1"});
 #ifdef BODIES_HAS_PLACEMENT
             material = module.supports("ray","planet",{"surface-mix"});
@@ -361,7 +363,7 @@ int main(int argc, char** argv) {
                 if (made.populationSeaPercent && !kept.isEmpty()) rows.prepend(kept);
                 for (const auto row : reservations)
                     if (row.toObject().value("parent") == id) rows.append(row);
-                looks::attachStream(rows,body,epoch.value_or(0),solidStream,pieces,detail,made,files,out);
+                looks::attachStream(rows,body,epoch.value_or(0),solidStream,pieces,detail,spectrum,made,files,out);
                 if (made.populationSeaPercent && !out.contains("surfaceStream"))
                     throw std::runtime_error("No population provider in this build");
             } catch (const std::exception& error) {

@@ -491,8 +491,27 @@ int serve(Resolve compute) {
 }
 } // namespace
 
+#ifdef BODIES_HAS_PATCH
+// Offer one profile per shared asset at publication. The regional
+// worker and the placement catalogue never see this visual hint.
+static void offerSpectra(QJsonObject& files,QJsonObject& report) {
+    int count=0;
+    for (const QString& key : files.keys()) {
+        if (!key.endsWith(".obj")) continue;
+        const auto obj=files.value(key).toString();
+        if (obj.isEmpty() || obj.size()>16*1024*1024) continue;
+        const auto response=patch::invoke(0,{{"op","spectrum"},{"obj",obj}});
+        const auto bands=response["bands"].toArray();
+        if (bands.size()!=2) continue;
+        files[key]=obj+QString("\n# ray-spectrum-v1 %1 %2\n").arg(bands[0].toInt()).arg(bands[1].toInt());
+        ++count;
+    }
+    report["shapeSpectra"]=count;
+}
+#endif
+
 void attachStream(const QJsonArray& catalogue,const QJsonObject& body,double seconds,bool solid,[[maybe_unused]] bool pieces,
-                  [[maybe_unused]] bool detail, Scene& scene,QJsonObject& files,QJsonObject& report) {
+                  [[maybe_unused]] bool detail, [[maybe_unused]] bool spectrum, Scene& scene,QJsonObject& files,QJsonObject& report) {
     const bool frozen=frozenSurface(scene,body) &&
         body["sea-of"].toObject()["value"]=="water" && scene.text.contains("(ice ");
     const bool dry=scene.terrain.value("radiusExplicit").toBool() && scene.terrain.value("model")=="dry-v1" && seaFraction(body)==0.;
@@ -541,7 +560,10 @@ void attachStream(const QJsonArray& catalogue,const QJsonObject& body,double sec
         input["albedo"]=frozen ? QJsonArray{iceReflectance[0],iceReflectance[1],iceReflectance[2]}
                               : body["ground-color"].toObject()["value"].toArray();
         if (!scene.populationSeaPercent) {
-            const auto resources = MineralRegions(input).resources();
+            auto resources = MineralRegions(input).resources();
+#ifdef BODIES_HAS_PATCH
+            if (spectrum) offerSpectra(resources.files,report);
+#endif
             publish(input,resources,frozen ? "frozen-sea" : "ground",scene,files,report);
             report["fragmentShape"] = resources.shapeEvidence;
             return;
@@ -582,6 +604,7 @@ void attachStream(const QJsonArray& catalogue,const QJsonObject& body,double sec
 #ifdef BODIES_HAS_PATCH
     if (input.contains("groundProfile"))
         input["detailModels"]=addGroundModels(resources,h.host->seed,input.contains("standRevision"),h.ground.tallgrass(),pieces);
+    if (spectrum) offerSpectra(resources.files,report);
 #endif
     publish(input,resources,{},scene,files,report);
 #endif

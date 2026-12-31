@@ -83,3 +83,56 @@ fn model(kind: &str, variant: u64, (obj, mtl): (String, String)) -> Value {
     }
     json!({"kind":kind,"variant":variant,"height":height,"obj":mesh,"mtl":mtl})
 }
+
+// Only the positive-index OBJ subset emitted by the stream adapters.
+// Missing detail is always safe. Do not infer a type from a file name.
+pub(super) fn spectrum(obj: &str) -> Option<[u8; 2]> {
+    let mut vertices = Vec::new();
+    let mut faces = Vec::new();
+    for line in obj.lines() {
+        let mut words = line.split_ascii_whitespace();
+        match words.next() {
+            Some("v") => {
+                if vertices.len() >= 500_000 {
+                    return None;
+                }
+                let mut p = [0.; 3];
+                for x in &mut p {
+                    *x = words.next()?.parse::<f64>().ok()?;
+                }
+                vertices.push(p);
+            }
+            Some("f") => {
+                let mut index = || {
+                    let i = words.next()?.split('/').next()?.parse::<usize>().ok()?;
+                    vertices.get(i.checked_sub(1)?).copied()
+                };
+                let t = [index()?, index()?, index()?];
+                if words.next().is_some() || faces.len() >= 500_000 {
+                    return None;
+                }
+                faces.push(t);
+            }
+            _ => {}
+        }
+    }
+    splat_provider::spectrum::fit(&faces)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn same_contract_for_all_shapes() {
+        let models = palette(42, Palette::Tall { pieces: true });
+        let mut profiles = std::collections::BTreeSet::new();
+        for model in models["models"].as_array().unwrap() {
+            let obj = model["obj"].as_str().unwrap();
+            let profile = spectrum(obj).unwrap();
+            println!("{} {} {:?}", model["kind"], model["variant"], profile);
+            profiles.insert(profile);
+        }
+        assert!(profiles.len() >= 2);
+        assert_eq!(spectrum("v 0 0 0\nf 1 2 3"), None);
+    }
+}

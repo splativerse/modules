@@ -22,3 +22,4 @@ pub fn fraction(name: &'static str, value: f64) -> Result<f64, Invalid> {
     }
 }
 pub mod seed;
+pub mod spectrum;

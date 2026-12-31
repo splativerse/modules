@@ -35,3 +35,30 @@ Run `cargo test --locked --workspace` here or from the repository root.
 Only the [registered query](../patch/README.md#query-a-ground-window)
 exercises graph selection and the host bridge. Passing a library comparison
 does not establish that the viewer consumes that output.
+
+## Optional spatial detail
+
+`splat_provider::spectrum::fit` accepts triangles in any one consistent
+unit. Supply a shared mesh once, independently of camera distance or
+instance count. The fit compares the surface area distribution along each
+local axis with a Gaussian of the same mean and variance. It integrates
+triangle area into 32 bins over eight standard deviations, then measures
+the residual at harmonics 3–5 and 8, 10 and 12. Each band reports
+round(14 × √RMS), capped at 7. This is a sparse Fourier estimate. It does
+not retain phase, directional spectra, lighting, texture maps or silhouettes.
+
+The optional Rust patch adapter accepts positive-index OBJ triangles
+from stream prototypes. It skips unsupported faces or degenerate meshes.
+Looks offers the result only with the renderer's planet capability
+`scatter-spectrum-v1` and the experimental environment setting
+`RAY_SHAPE_DETAIL=1`. The transport is one OBJ comment per mesh.
+
+```obj
+# ray-spectrum-v1 5 3
+```
+
+The two integers are broad and fine contrast codes. Zero means no added
+contrast in that band. Missing hints request the ordinary rendering path.
+The scene resource hash includes the offer. Placement records and worker
+requests are unchanged. Other providers can offer the same comment
+directly on their shared meshes without depending on Patch.
