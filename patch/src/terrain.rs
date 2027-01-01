@@ -350,7 +350,7 @@ fn attach_water(
             .get(request.station)
             .ok_or(Invalid("bank station outside channel"))?;
         let mut revision = format!(
-            "bank-v2/{}/{}",
+            "bank-v3/{}/{}",
             answer["drainageRevision"].as_str().unwrap(),
             request.cut_m
         );
@@ -362,6 +362,7 @@ fn attach_water(
         record["bank"] = json!({
             "containedSpans": spans.iter().filter(|s|s.contained).count(),
             "checkedSpans": spans.len(),
+            "seaContacts": spans.iter().filter(|s|s.sea_contact).count(),
             "maxSpacingM":spans.iter().map(|s|s.spacing_m).reduce(f64::max),
             "revision": revision, "section": section, "stations": sections.len(),
             "contained": sections.iter().filter(|s|s.contained).count(),
@@ -394,7 +395,10 @@ fn attach_water(
                 if let Some(stream) = flow.current(link) {
                     let mut knots = Vec::new();
                     for (i, row) in rows.iter().enumerate() {
-                        let wet = row.span.as_ref().is_some_and(|s| s.contained);
+                        let wet = row
+                            .span
+                            .as_ref()
+                            .is_some_and(|s| s.contained || s.sea_contact);
                         if wet || !knots.is_empty() {
                             let [x, y, z] = row.points[16].up;
                             knots.push(json!([
@@ -425,7 +429,7 @@ fn attach_water(
             let field = banks.compile(terrain)?;
             let offer = json!({"terrain":field.revision,"banks":banks,"owner":answer["owner"],
                 "revision":answer["revision"],"recipe":answer["recipe"]});
-            if offer.to_string().len() > 65536 {
+            if offer.to_string().len() > 131072 {
                 return Err(Invalid("bank offer too large"));
             }
             record["bank"]["heightSource"] = offer;

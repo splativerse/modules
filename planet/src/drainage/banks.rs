@@ -33,6 +33,8 @@ pub struct BankPoint {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Span {
+    /// Positive depth through the shoreline, where dry shoulders end.
+    pub sea_contact: bool,
     pub contained: bool,
     pub intervals: usize,
     pub spacing_m: f64,
@@ -53,6 +55,7 @@ pub(super) struct SectionInput<'a> {
     pub from: u32,
     pub to: u32,
     pub bed: &'a channel::Bed,
+    pub sea_outlet: bool,
     pub width_m: f64,
     pub current: Option<&'a Current>,
 }
@@ -96,6 +99,7 @@ fn incision(z: f64, start: (f64, f64), end: (f64, f64), limit: f64) -> f64 {
 }
 
 struct Profile {
+    coast: Option<usize>,
     cuts: Vec<f64>,
     levels: Option<Vec<f64>>,
 }
@@ -122,20 +126,58 @@ fn profiles(inputs: &[SectionInput<'_>], limit: f64) -> BTreeMap<u32, Profile> {
             let h = &x.bed.heights;
             let a = (h[0] as f64, distance[&x.from]);
             let b = (h[h.len() - 1] as f64, distance[&x.to]);
-            let cuts: Vec<_> = h.iter().map(|&z| incision(z as f64, a, b, limit)).collect();
+            // Follow the connected submerged tail, never an inland dip.
+            // Keep the cut through the beach. floor() still preserves the
+            // sign of every ground sample, including submerged points.
+            let coast = x
+                .sea_outlet
+                .then(|| h.iter().rposition(|&z| z > 0.))
+                .flatten()
+                .filter(|&k| k + 1 < h.len());
+            let cuts: Vec<_> = h
+                .iter()
+                .map(|&z| {
+                    let z = z as f64;
+                    if coast.is_some() {
+                        limit * smooth((a.1 + (a.0 - z).abs()) / (2. * limit))
+                    } else {
+                        incision(z, a, b, limit)
+                    }
+                })
+                .collect();
             let levels = x.current.map(|c| {
                 let mut next = result
                     .get(&x.to)
                     .and_then(|p| p.levels.as_ref())
                     .map_or(f64::NEG_INFINITY, |v| v[0]);
                 let mut v = c.level_m.clone();
-                for (z, cut) in v.iter_mut().zip(&cuts).rev() {
-                    next = next.max(*z - cut);
+                for (k, (z, &cut)) in v.iter_mut().zip(&cuts).enumerate().rev() {
+                    // A rectangular hydraulic section breaks down in
+                    // shoaling water. Draw the contact layer toward the
+                    // datum while preserving the event discharge at sea.
+                    let stage = if let Some(last) = coast {
+                        let bed = h[k] as f64;
+                        if k > last {
+                            0.
+                        } else {
+                            floor(h[k], cut) + (*z - bed).min(0.15 * bed)
+                        }
+                    } else {
+                        *z - cut
+                    };
+                    next = next.max(stage);
                     *z = next;
                 }
                 v
             });
-            result.insert(x.from, Profile { cuts, levels });
+            result.insert(
+                x.from,
+                Profile {
+                    coast,
+                    cuts,
+                    levels,
+                },
+            );
         }
     }
     result
@@ -282,7 +324,14 @@ impl Terrain {
                     min_depth_m = min_depth_m.min(z - floor(bed, cut));
                     min_bank_m = min_bank_m.min(left.min(right) as f64 - z);
                 }
+                // The last crossing may open directly into salt water.
+                // No disconnected or re-emerging span can use this path.
+                let sea_contact = profile.coast == Some(i)
+                    && min_depth_m > 0.
+                    && sections[i].contained
+                    && levels[i + 1] == 0.;
                 sections[i].span = Some(Span {
+                    sea_contact,
                     intervals,
                     spacing_m,
                     min_depth_m,

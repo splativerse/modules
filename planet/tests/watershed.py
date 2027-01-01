@@ -105,7 +105,7 @@ def replay(args, root):
     env["SPLATIVERSE_TERRAIN_LEASE"] = str(lease)
     (cache.parent / ".eviction.lock").touch()
 
-    def sample(i, width, members, forcing="body", up=None, widths=None, bank=None):
+    def sample(i, width, members, forcing="body", up=None, widths=None, bank=None, seconds=0):
         if up is not None:
             x, y, z = up
             site = dict(point, latitude=math.degrees(math.asin(y)), longitude=math.degrees(math.atan2(x, z)))
@@ -121,7 +121,7 @@ def replay(args, root):
         env["SPLATIVERSE_PLANET_PROFILE"] = json.dumps(profile)
         raw = subprocess.check_output(
             [args.splat, "graph", "--profile", root / "profile", "--world", root / "world",
-             "--sample", "spot", "0", "0", "0", "0", str(width), "p2"], env=env, timeout=30)
+             "--sample", "spot", "0", "0", "0", str(seconds), str(width), "p2"], env=env, timeout=30)
         target = json.loads(raw)["targets"][0]
         record = target["planet.watershed"]
         assert target["planet.surface"]["status"] == "available"
@@ -316,6 +316,52 @@ def replay(args, root):
         assert wet["heightSource"] == bare["heightSource"]
         assert bare["currents"] == []
         check_height(env, wet["heightSource"], wet["section"])
+        # A warm confluence and a direct sea receiver on the same planet.
+        widths = {40704: 5.72, 40896: 9.9, 40897: 12.18}
+        lat, lon = map(math.radians, [26.55162367, -134.296875])
+        fork = math.cos(lat)*math.sin(lon), math.sin(lat), math.cos(lat)*math.cos(lon)
+        coast = dict(cell=40897, station=257, cutM=5., export=True)
+        joined = sample(0, 0, cells, up=fork, widths=widths, bank=coast, seconds=18000)["flow"]
+        assert joined["path"] == [40897, 40898] and joined["terminal"] == "sea"
+        assert set(joined["upstream"]) == {40704, 40896}
+        bank = joined["bank"]
+        sheets = {s["link"]:s["knots"] for s in bank["currents"]}
+        assert len(bank["currents"]) == 3 and set(sheets) == set(widths)
+        assert sheets[40704][-1][:4] == sheets[40896][-1][:4] == sheets[40897][0][:4]
+        assert sheets[40897][-1][3] == 0 and bank["seaContacts"] == 1
+        assert bank["section"]["span"]["seaContact"] and bank["section"]["span"]["minDepthM"] > 0
+        assert len(sheets[40897]) == bank["containedSpans"] + 2
+        check_height(env, bank["heightSource"], bank["section"])
+        volume = 0.
+        for link in joined["upstream"]:
+            donor = sample(2, 0, reverse, up=sheets[link][0][:3], widths=widths, seconds=18000)["flow"]
+            assert donor["reach"]["cell"] == link and donor["path"] == [link, 40897, 40898]
+            volume += donor["reach"]["dischargeM3S"] * donor["seconds"]
+        assert math.isclose(volume, joined["reach"]["inflowM3"])
+        assert math.isclose(volume + joined["reach"]["localM3"],
+                            joined["reach"]["dischargeM3S"] * joined["seconds"] + joined["channelStorage"]["storedM3"])
+        print("At the sea", joined["reach"], bank["section"]["span"])
+        # +Y to -X. The centre knot lies on the rotated cube seam.
+        widths = {75648: 8.38, 75840: 1.35, 36875: 10.16}
+        source = (-.6077505400572487, .6115647229696717, -.5065845148434278)
+        seam = dict(cell=75840, station=153, cutM=5., export=True)
+        brook = sample(0, 0, cells, up=source, widths=widths, bank=seam, seconds=18000)["flow"]
+        assert brook["path"] == [75840, 36875, 37067, 37260, 37453, 37646, 37839, 38032]
+        assert brook["terminal"] == "sea"
+        sheets = {s["link"]:s["knots"] for s in brook["bank"]["currents"]}
+        assert sheets[75840][-1][:4] == sheets[75648][-1][:4] == sheets[36875][0][:4]
+        seam_section = brook["bank"]["section"]
+        p = seam_section["points"][16]
+        assert abs(p["up"][0]+p["up"][1]) < 1e-12 and p["depthM"] > 0
+        assert seam_section["span"]["contained"] and sheets[75840][117][:3] == p["up"]
+        assert abs(sheets[75840][117][3]-seam_section["levelM"]) < 1e-10
+        for i in [116,118]:
+            other = sample(2, 45, reverse, up=sheets[75840][i][:3], widths=widths, bank=seam, seconds=18000)["flow"]
+            assert other["reach"]["cell"] == (75840 if i==116 else 36875)
+            assert other["bank"]["section"] == seam_section
+            assert other["bank"]["currents"] == brook["bank"]["currents"]
+        check_height(env, brook["bank"]["heightSource"], seam_section)
+        print("Brook at rotated seam", p, brook["path"])
         print("Largest child peak RSS (KiB)", resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss)
         # Corrupt only a nonresident tributary. The map must refuse
         # the request even though the local surface itself is valid.

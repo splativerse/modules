@@ -255,7 +255,8 @@ height provider evaluates the same cuts on demand. Strips overlap
 by maximum removal and leave the coast sign unchanged. Each compiled
 revision binds the base terrain, directions, width and incision. The
 loader rejects modified geometry with a stale revision. The height
-source retains its 65536 byte limit.
+source allows up to 128 KiB for a surveyed junction. Each sample
+batch remains limited to 65536 points.
 
 For each wet link, `bank.currents` contains the consecutive runs of
 contained spans. Open intervals split a run. Each knot gives the body
@@ -263,6 +264,13 @@ direction XYZ, incised water level in metres, downstream speed in m/s
 and ice fraction. The half width reaches the outer shoulders. Terrain
 depth clips the water against the banks. At most 1024 intervals can
 be exported. Dry events return an empty list.
+
+Only a direct sea receiver permits one final span with open shoulders
+(`seaContact`). It must start inside the banks, retain positive centre
+depth and end at sea level in the connected submerged tail. On that
+link the visual depth tapers toward the shore using a cap of 15% of
+the original positive bed height before enforcing downstream stage
+order. This approximation leaves the event discharge unchanged.
 
 Looks sends the runs in `planet.conditions` to a renderer advertising
 `planet weather-currents-v1`. The layer binds the exact SHA-256 of

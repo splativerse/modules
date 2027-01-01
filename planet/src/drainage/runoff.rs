@@ -193,9 +193,11 @@ impl RunoffMap {
                 if s.drainage != drainage {
                     return Err(Invalid("bank and runoff revisions differ"));
                 }
+                let to = network.receiver[id as usize] as usize;
                 Ok(banks::SectionInput {
                     from: id,
-                    to: network.receiver[id as usize] as u32,
+                    to: to as u32,
+                    sea_outlet: network.height[to] <= 0. && network.spill[to] <= 0.,
                     bed: &s.bed,
                     width_m: s.width_m,
                     current: s.surface.as_ref(),

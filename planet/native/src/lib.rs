@@ -43,7 +43,7 @@ pub unsafe extern "C" fn splat_height_open_v1(
     radius: f64,
     sea: f64,
 ) -> *mut c_void {
-    if data.is_null() || !(1..=65536).contains(&len) {
+    if data.is_null() || !(1..=131072).contains(&len) {
         return ptr::null_mut();
     }
     catch_unwind(|| resolve(unsafe { slice::from_raw_parts(data, len) }, radius, sea))
