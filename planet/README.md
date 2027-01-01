@@ -138,7 +138,7 @@ altitude and optical depth. Both crates consume the same
 [spherical field contract](../weather-grid/src/lib.rs).
 
 `planet.conditions` identifies the terrain, climate and absolute tick.
-Looks delivers the same observation via `planet weather-grid-v1`, with a
+Looks delivers the same observation via `planet weather-grid-v2`, with a
 finer inset at the requested site. The worker caches one snapshot.
 Reconstruction is independent of playback history. No wind input files or
 Studies installation are used during playback.
@@ -146,5 +146,18 @@ Studies installation are used during playback.
 This solver covers water in air with prescribed reservoir temperatures
 and ice bands. Climate inputs are explicit profile values. Rotation,
 alternate condensates and gas giants still need separate validation.
-Ray receives effective cover, base, depth and wind. It selects cloud
-shapes and does not yet render the upper veil independently.
+The lower water column includes fractional cover, base, depth, optical
+depth, relative condensate centroid, free rise and outflow spread. The
+centroid is the first vertical moment of the same condensate path used
+for extinction. The Studies controls check spread against each cloudy
+site's outflow recipe. Clear columns carry no lower layer.
+
+The upper field independently supplies coverage and wind. Studies
+provides no optical path or physical bounds for the veil. Atmos models
+it as wind-aligned ice with an estimated base above the inversion and
+near the −38 °C level, capped at 18 km. Loft interpolates thickness
+from 450 to 1,550 m and ice path from 5 to 17 g/m². Extinction assumes
+30 µm effective ice radius. These are water-world model choices.
+Ray projects both layers into Gaussians, selects detail and lights
+them. The graph never supplies a baked shadow or a camera-dependent
+choice of model.

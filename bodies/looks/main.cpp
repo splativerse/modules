@@ -226,7 +226,7 @@ int main(int argc, char** argv) {
             fragments = looks::registerFragments(module);
             stream = module.supports("ray","planet",{"scatter-v1","scatter-layered","scatter-prototypes","scatter-stream"})
                 && !qEnvironmentVariableIsEmpty("SPLATIVERSE_REGION_WORKER");
-            weatherGrid = module.supports("ray","planet",{"weather-grid-v1"});
+            weatherGrid = module.supports("ray","planet",{"weather-grid-v2"});
             signedHeights = module.supports("ray","planet",{"height-source-v1"});
             features.finish = stream && module.supports("ray","planet",{"ground-finish-v1"});
             features.solid = stream && module.supports("ray","planet",{"scatter-solid-stream"});
@@ -366,7 +366,7 @@ int main(int argc, char** argv) {
                 const auto anchor=QJsonArray{wish.at ? wish.at->latitude : 0.,wish.at ? wish.at->longitude : 0.};
                 const auto offer = looks::heightSource(bodies,body,epoch.value_or(0),anchor,grid);
                 if (!grid.isEmpty()) {
-                    if (!weatherGrid) return fail("Planet weather requires Ray weather-grid-v1");
+                    if (!weatherGrid) return fail("Planet weather requires Ray weather-grid-v2");
                     const auto bytes=QJsonDocument(grid).toJson(QJsonDocument::Compact);
                     wish.weatherRevision=QString::fromLatin1(QCryptographicHash::hash(bytes,QCryptographicHash::Sha256).toHex());
                     files["planet.conditions"]=QString::fromUtf8(bytes);

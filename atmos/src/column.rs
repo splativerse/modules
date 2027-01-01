@@ -28,7 +28,49 @@ fn moist(t: f64, p: f64, next: f64) -> f64 {
     let d = slope(t + c * dp, next);
     t + dp * (a + 2. * b + 2. * c + d) / 6.
 }
-pub fn cloud(w: &Local, wind: &weather_grid::Wind) -> Option<(&'static str, f64, f64, f64)> {
+/// Unlit water column. Heights are relative to parcel launch. Moments and
+/// the freely rising fraction are normalized by the length of the column.
+#[derive(Clone, Copy, Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Column {
+    pub kind: &'static str,
+    pub base_m: f64,
+    pub top_m: f64,
+    pub tau: f64,
+    pub fraction: f64,
+    pub center: f64,
+    pub free: f64,
+    pub spread: f64,
+}
+
+pub const LOWER: &str = "drops";
+pub const UPPER: &str = "ice";
+
+/// The transported veil in Studies is dimensionless. This water-air
+/// closure assigns an ice layer near the cold cap. Its ice path in kg/m²
+/// is conditional on coverage, so the veil is applied only once.
+#[derive(Clone, Copy, Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Veil {
+    pub base_m: f64,
+    pub depth_m: f64,
+    pub tau: f64,
+}
+impl Veil {
+    pub fn from_local(w: &Local, loft: f64) -> Self {
+        let cold_km = ((w.temp + 38.) / w.lapse).clamp(5., 14.);
+        let base_m = (w.ground_m + 1000. * cold_km.max(w.cap)).min(18_000.);
+        let depth_m = 450. + 1100. * loft;
+        let ice_path = 0.005 + 0.012 * loft;
+        Self {
+            base_m,
+            depth_m,
+            tau: 3. * ice_path / (2. * 917. * 30e-6),
+        }
+    }
+}
+pub fn cloud(w: &Local, wind: &weather_grid::Wind, loft: f64, veil: f64) -> Option<Column> {
+    let mut moment = 0.;
     let p0 = wind.pressure_hpa * 100.;
     if w.rh < 35. {
         return None;
@@ -90,7 +132,9 @@ pub fn cloud(w: &Local, wind: &weather_grid::Wind) -> Option<(&'static str, f64,
         let (a, b) = ((z - DZ).max(base), z.min(top));
         if b > a {
             let f = (0.5 * (a + b) - (z - DZ)) / DZ;
-            path += (b - a) * (prev_water + f * (water - prev_water));
+            let mass = (b - a) * (prev_water + f * (water - prev_water));
+            path += mass;
+            moment += mass * 0.5 * (a + b);
         }
         if top.is_finite() {
             if top <= base {
@@ -107,7 +151,24 @@ pub fn cloud(w: &Local, wind: &weather_grid::Wind) -> Option<(&'static str, f64,
             } else {
                 "Forced layer"
             };
-            return Some((kind, base, top, 3. * path / (2. * 1000. * 12e-6)));
+            // Planet Lab ventus.shapeCloud. Outflow redistributes the same
+            // optical mass, independent of which representation gets chosen.
+            let spread = (0.55 * loft + 0.45 * veil).clamp(0., 1.) * (0.4 + 0.6 * w.tower);
+            let center = if path > 0. {
+                ((moment / path - base) / depth).clamp(0., 1.)
+            } else {
+                0.5
+            };
+            return Some(Column {
+                kind,
+                base_m: base,
+                top_m: top,
+                tau: 3. * path / (2. * 1000. * 12e-6),
+                fraction: w.cover,
+                center,
+                free,
+                spread,
+            });
         }
     }
     None

@@ -227,7 +227,7 @@ void Selection::install(graph::Module& module, graph::Providers& providers, QJso
             if (forcing.isEmpty())
                 throw std::invalid_argument("Expected planet forcing parameters");
             module.extend("planet.weather",{},[](auto& graph){
-                graph.registerCapabilities("planet.conditions",{{"weather-grid",{"1","body","128x65"}}});
+                graph.registerCapabilities("planet.conditions",{{"weather-grid",{"2","body","128x65"}}});
             });
             providers.add({"planet.conditions","1",stars::Planet,[recipe,forcing](Sample& sample,Entry& host) {
                 const auto& surface=sample.inspect(host.id,"planet.surface");

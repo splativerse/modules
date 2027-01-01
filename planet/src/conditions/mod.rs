@@ -1,6 +1,6 @@
 //! Compose independent water and atmosphere fields against the signed survey.
 use super::Terrain;
-pub use atmos::Climate;
+pub use atmos::{Climate, LOWER, UPPER};
 use sha2::{Digest, Sha256};
 use splat_provider::Invalid;
 pub use weather_grid::SECONDS as TICK_SECONDS;
@@ -17,6 +17,9 @@ pub struct Parcel {
     pub top_m: Option<f64>,
     pub tau: f64,
     pub veil: f64,
+    pub lower: Option<atmos::Column>,
+    pub upper: atmos::Veil,
+    pub condensates: [&'static str; 2],
     pub wind_ms: [f64; 3],
     pub rh: f64,
     pub temp_c: f64,
@@ -63,7 +66,7 @@ impl Conditions {
         let sky = atmos::Sky::new(&wind);
         let upper = sky.upper(&wind, &ground);
         let revision = format!(
-            "planet-water-air-v2/{}/{}/{}/{}",
+            "planet-water-air-v3/{}/{}/{}/{}",
             terrain.id(),
             if dry { "dry" } else { "mixed" },
             format_args!("{:x}", Sha256::digest(climate.identity())),
@@ -84,9 +87,11 @@ impl Conditions {
             return Err(Invalid("weather direction"));
         }
         let w = self.sky.local(&self.wind, &self.ground, p);
-        let (kind, base_m, top_m, tau) = match atmos::cloud(&w, &self.wind) {
+        let [_, _, _, loft, veil] = sample(&self.upper, p);
+        let lower = atmos::cloud(&w, &self.wind, loft, veil);
+        let (kind, base_m, top_m, tau) = match lower {
             None => ("Clear air", None, None, 0.),
-            Some((k, b, t, a)) => (k, Some(b), Some(t), a),
+            Some(c) => (c.kind, Some(c.base_m), Some(c.top_m), c.tau),
         };
         let seed = self
             .wind
@@ -100,7 +105,10 @@ impl Conditions {
             base_m,
             top_m,
             tau,
-            veil: sample(&self.upper, p)[4],
+            veil,
+            lower,
+            upper: atmos::Veil::from_local(&w, loft),
+            condensates: [LOWER, UPPER],
             wind_ms: axes(w.wind).to_array(),
             rh: w.rh,
             temp_c: w.temp,
@@ -130,21 +138,27 @@ impl Conditions {
     pub const WAVELENGTH_M: f64 = hydros::WAVELENGTH;
     pub const SURFACE_WIND: f64 = hydros::SURFACE_WIND;
 
-    fn cloud_row(&self, p: V) -> [f32; 3] {
-        let w = self.sky.local(&self.wind, &self.ground, p);
-        match atmos::cloud(&w, &self.wind) {
-            Some((_, b, t, tau)) => [
-                (w.cover * (-(-tau).exp_m1())) as f32,
-                (w.ground_m + b) as f32,
-                (t - b) as f32,
-            ],
-            None => [0.; 3],
+    // Unattenuated fractional coverage and through-cloud optical depth
+    // remain separate. Form the transmission before spatial filtering.
+    fn cloud_row(&self, w: &atmos::Local, loft: f64, veil: f64) -> [f32; 7] {
+        match atmos::cloud(w, &self.wind, loft, veil) {
+            Some(c) => [
+                c.fraction,
+                w.ground_m + c.base_m,
+                c.top_m - c.base_m,
+                c.tau,
+                c.center,
+                c.free,
+                c.spread,
+            ]
+            .map(|x| x as f32),
+            None => [0.; 7],
         }
     }
 
     /// One regional inset for the nonlinear cloud column. The wind grid
     /// alone cannot distinguish a shallow layer from nearby towers.
-    pub fn detail(&self, [lat, lon]: [f64; 2]) -> Result<Vec<[f32; 3]>, Invalid> {
+    pub fn detail(&self, [lat, lon]: [f64; 2]) -> Result<Vec<[f32; 7]>, Invalid> {
         if !(lat.abs() <= 90. && lon.abs() <= 180.) {
             return Err(Invalid("weather anchor"));
         }
@@ -164,7 +178,10 @@ impl Conditions {
         Ok((0..97 * 97)
             .map(|i| {
                 let p = center + east * offset(i % 97) + north * offset(i / 97);
-                self.cloud_row(p.normalize())
+                let p = p.normalize();
+                let w = self.sky.local(&self.wind, &self.ground, p);
+                let [_, _, _, loft, veil] = sample(&self.upper, p);
+                self.cloud_row(&w, loft, veil)
             })
             .collect())
     }
@@ -172,10 +189,14 @@ impl Conditions {
     /// Regular latitude rows, longitude increasing from zero. The renderer
     /// interpolates the projected cover and shape, never runs the parcel solver.
     /// Vectors are in body axes. Water energy stays extensive across a coastline.
-    pub fn rows(&self) -> Vec<[f32; 16]> {
+    pub fn rows(&self) -> Vec<[f32; 26]> {
         (0..COUNT)
             .map(|i| {
-                let [cover, base, depth] = self.cloud_row(point(i));
+                let w = self.sky.local(&self.wind, &self.ground, point(i));
+                let [uz, uy, ux, loft, veil] = self.upper[i];
+                let upper = atmos::Veil::from_local(&w, loft as f64);
+                let [cover, base, depth, tau, center, free, spread] =
+                    self.cloud_row(&w, loft as f64, veil as f64);
                 let g = self.ground[i];
                 let sea = self.waves.as_ref().map_or([0.; 8], |a| a[i]);
                 let [x, y, z] = axes(vec3(&self.wind.air[i])).as_vec3().to_array();
@@ -196,6 +217,16 @@ impl Conditions {
                     sea[0],
                     sea[1],
                     g[0],
+                    tau,
+                    center,
+                    free,
+                    spread,
+                    upper.base_m as f32,
+                    upper.depth_m as f32,
+                    upper.tau as f32,
+                    ux,
+                    uy,
+                    uz,
                 ]
             })
             .collect()
@@ -301,6 +332,21 @@ mod tests {
                         .unwrap()
                         .parcel;
                     clouds += usize::from(parcel.base_m.is_some());
+                    assert_eq!(parcel.condensates, ["drops", "ice"]);
+                    assert!(parcel.upper.tau > 0. && parcel.upper.tau < 1.);
+                    assert!(parcel.upper.base_m + parcel.upper.depth_m <= 20_400.);
+                    // Accept the compact controls and the unmodified Studies manifest.
+                    let spread = site["spread"]
+                        .as_f64()
+                        .or_else(|| site["recipe"]["params"]["outflow"]["spread"].as_f64());
+                    if let Some(column) = parcel.lower {
+                        let expected = spread.expect("Studies outflow");
+                        assert!((column.spread - expected).abs() < 1e-6, "{site}");
+                        assert!((0.0..=1.0).contains(&column.center));
+                        assert!((0.0..=1.0).contains(&column.free));
+                    } else {
+                        assert!(spread.is_none());
+                    }
                     let actual = serde_json::to_value(parcel).unwrap();
                     for key in ["kind", "id", "seed"] {
                         assert_eq!(actual[key], site[key], "{site}");

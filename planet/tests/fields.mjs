@@ -62,8 +62,8 @@ for (const tick of [64, 65, 64]) {
                                [side+'-waves',field.waves?.data]]) {
       if (data) writeFileSync(resolve(dir,name+'.f32'),data)
     }
-    return {sites:sites.map(({id,seed,xyz,kind,baseM,topM,tau,veil,local}) =>
-      ({id,seed,xyz,kind,baseM,topM,tau,veil,groundM:local.heightKm*1000}))}
+    return {sites:sites.map(({id,seed,xyz,kind,baseM,topM,tau,veil,local,recipe}) =>
+      ({id,seed,xyz,kind,baseM,topM,tau,veil,spread:recipe?.params.outflow?.spread,groundM:local.heightKm*1000}))}
   })
   writeFileSync(resolve(dir,'fluid.f32'),pair[1].field.data)
   writeFileSync(resolve(dir,'manifest.json'),JSON.stringify({sides:observations}))

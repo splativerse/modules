@@ -90,7 +90,7 @@ pub fn conditions(owner: u64, q: FieldQuery) -> Result<Value, Invalid> {
     let mut result = json!({"value":probe.parcel.tau,"observation":probe,"tick":tick,
         "seed":f.climate.seed,"forcing":f,"terrain":terrain.id(),"revision":c.revision,"up":q.up});
     if let Some(anchor) = q.anchor {
-        result["grid"] = json!({"version":1,"revision":c.revision,"tick":tick,"heightPerSqrtEnergy":c.height_per_sqrt_energy(),"swellLengthM":Conditions::WAVELENGTH_M,"surfaceWind":Conditions::SURFACE_WIND,
+        result["grid"] = json!({"version":2,"condensates":[planet::conditions::LOWER,planet::conditions::UPPER],"revision":c.revision,"tick":tick,"heightPerSqrtEnergy":c.height_per_sqrt_energy(),"swellLengthM":Conditions::WAVELENGTH_M,"surfaceWind":Conditions::SURFACE_WIND,
             "anchor":anchor,"detail":c.detail(anchor)?,"rows":c.rows()});
     }
     Ok(result)
