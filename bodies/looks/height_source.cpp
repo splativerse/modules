@@ -41,7 +41,7 @@ QJsonObject heightSource(const QJsonArray& bodies, const QJsonObject& body, doub
         patch::describe(details,"planet.conditions",conditions.value);
         const auto field=details["patch"].toObject();
         grid=patch::invoke(offer["owner"].toString().toULongLong(),
-                           {{"op","conditions"},{"recipe",offer["recipe"]},{"up",offer["up"]},
+                           {{"op","conditions"},{"forcing",field["forcing"]},{"recipe",offer["recipe"]},{"up",offer["up"]},
                             {"seconds",seconds},{"anchor",anchor}})["grid"].toObject();
         if (field["terrain"]!=offer["terrain"] || grid.isEmpty() || field["revision"]!=grid["revision"])
             throw std::invalid_argument("planet.conditions and surface snapshot disagree");

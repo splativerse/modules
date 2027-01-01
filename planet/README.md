@@ -19,7 +19,10 @@ at revision `e282acb` and its Planet dependencies installed. Set
 root=$(mktemp -d)
 export PLANET_REFERENCE="$root/reference"
 node planet/tests/reference.mjs "$STUDIES" "$PLANET_REFERENCE"
-cargo test --release --locked -p planet -- --include-ignored --nocapture
+export PLANET_FIELDS="$root/fields" ATMOS_REFERENCE="$root/air"
+node planet/tests/fields.mjs "$STUDIES" "$PLANET_REFERENCE" "$PLANET_FIELDS"
+node atmos/tests/flow.mjs "$STUDIES" "$ATMOS_REFERENCE"
+cargo test --release --locked -p planet -p atmos -- --include-ignored --nocapture
 ```
 
 The comparison generator checks the revision and reads the interactive
@@ -97,23 +100,51 @@ Without a forcing profile Ray supplies the local weather and waves. The hash in
 `terrain.heightPages` reports resident grids beneath the observer,
 their selection state and their surface hashes after inundation.
 
-## Mixed coast weather and water
+## Planet-driven weather
 
-Add `"forcing":"mixed-coast-v1"` to the profile for the pinned recipe.
-Set `SPLATIVERSE_PLANET_FORCING` to a directory with the two signed-off
-wind inputs `wind-64.bin` and `wind-65.bin`. These carry Studies lower
-air, daily and historical velocities and storm parameters. The
-[loader](src/conditions/mod.rs) pins SHA-256 and layout. Elapsed time
-starts at tick 64. Each tick spans 10,800 seconds. Missing inputs,
-other ticks and an incompatible planet radius fail explicitly.
+Add this example `forcing` field to the selected body's profile. These
+values reproduce Mixed coast side B in the regression comparison.
 
-The `planet.conditions` observation couples the signed survey to currents,
-swell and two-layer air. It uses the same placement identity on a seek
-back to the original tick. Looks writes a content-addressed weather
-resource for renderers advertising `planet weather-grid-v1`. The
-resource includes the full grid and a finer cloud inset at the requested
-site. Ray chooses visibility, lighting, shadows and level of detail.
-The provider tests use `PLANET_REFERENCE` for survey controls and
-`PLANET_FIELDS` for wind files and unpacked independent snapshots in
-`64/` and `65/`. Run `cargo test --release -p planet -- --ignored`
-with both variables set to run the reference comparisons.
+```json
+{
+  "forcing": {
+    "epochTick": 64,
+    "probeId": 152,
+    "climate": {
+      "seed": 1729, "gravity": 9.81, "pressureHpa": 1000,
+      "temperatureC": 21, "humidity": 74, "eddies": 14,
+      "projectionPct": 7, "jet": 1, "bands": 1, "spin": 1
+    }
+  }
+}
+```
+
+The observation uses `epochTick + floor(seconds / 10800)`. Use nonnegative
+ticks through 2147483647 for the current Ray reader. The provider accepts
+the full unsigned 32-bit range. The optional probe ID defaults to zero and
+labels a sample independently of the camera and weather identity. Omit
+`forcing` for a terrain-only profile. The retired string selection and
+missing climate fields are rejected.
+
+The signed terrain supplies radius, elevation and wet fraction.
+[Atmos](../atmos/src/flow.rs) takes the seed, gravity in m/s², launch
+pressure in hPa, air temperature in °C, relative humidity in percent,
+storm count, projection percentage, signed jet and spin multipliers and
+band frequency. It solves broad currents with overlapping time windows
+and a spherical spectral projection. [Hydros](../hydros/src/lib.rs)
+uses wind history to supply currents, surface moisture, swell and local
+waves. [Atmos columns](../atmos/src/column.rs) then resolve cloud type,
+altitude and optical depth. Both crates consume the same
+[spherical field contract](../weather-grid/src/lib.rs).
+
+`planet.conditions` identifies the terrain, climate and absolute tick.
+Looks delivers the same observation via `planet weather-grid-v1`, with a
+finer inset at the requested site. The worker caches one snapshot.
+Reconstruction is independent of playback history. No wind input files or
+Studies installation are used during playback.
+
+This solver covers water in air with prescribed reservoir temperatures
+and ice bands. Climate inputs are explicit profile values. Rotation,
+alternate condensates and gas giants still need separate validation.
+Ray receives effective cover, base, depth and wind. It selects cloud
+shapes and does not yet render the upper veil independently.

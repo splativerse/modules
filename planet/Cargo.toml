@@ -6,6 +6,9 @@ license = "MIT"
 publish = false
 
 [dependencies]
+hydros = { path = "../hydros" }
+atmos = { path = "../atmos" }
+weather-grid = { path = "../weather-grid" }
 sha2 = "0.10"
 glam = "0.30"
 splat-provider = { path = "../provider" }

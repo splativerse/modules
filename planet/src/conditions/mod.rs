@@ -1,100 +1,11 @@
-//! Mixed coast, in Studies axes (+X at the prime meridian, +Y north).
-//! Only the atmospheric forcing is external. Build the coupled fields against
-//! the same signed survey as the surface pages, once per absolute tick.
-use super::{Terrain, PI, V};
+//! Compose independent water and atmosphere fields against the signed survey.
+use super::Terrain;
+pub use atmos::Climate;
 use sha2::{Digest, Sha256};
 use splat_provider::Invalid;
-use std::io::Read;
+pub use weather_grid::SECONDS as TICK_SECONDS;
+use weather_grid::*;
 
-mod atmos;
-mod column;
-mod hydros;
-const COUNT: usize = 128 * 65;
-const STEP: f64 = PI / 64.;
-const RADIUS: f64 = 6371000.;
-const SECONDS: f64 = 10800.;
-const DT: f64 = SECONDS / RADIUS;
-type Grid<const N: usize> = Vec<[f32; N]>;
-
-struct Wind {
-    air: Grid<9>,
-    daily: Grid<3>,
-    history: [Grid<3>; 8],
-    storms: [[f64; 6]; 14],
-    tick: u32,
-}
-impl Wind {
-    fn load(path: &std::path::Path, tick: u32) -> Result<Self, Invalid> {
-        // Pin the external solver inputs, including velocity history and
-        // storm axes. No placement decisions or rendered fields in the file.
-        let expected = match tick {
-            64 => "42b1ac80537735f4365e3c87d7329d152e9bfe4e4ebf14aa9bdfc974401a1c4c",
-            65 => "322d4cd9df0b97d3ba1c960e2cdd23b458333728b015ff1c4c6a9231fe314d20",
-            _ => return Err(Invalid("unsupported wind tick")),
-        };
-        let mut bytes = Vec::new();
-        std::fs::File::open(path.join(format!("wind-{tick}.bin")))
-            .and_then(|f| {
-                f.take((COUNT * 36 * 4 + 14 * 6 * 8 + 1) as u64)
-                    .read_to_end(&mut bytes)
-            })
-            .map_err(|_| Invalid("missing wind forcing"))?;
-        if format!("{:x}", Sha256::digest(&bytes)) != expected {
-            return Err(Invalid("wrong wind forcing"));
-        }
-        let (rows, tracks) = bytes.split_at(COUNT * 36 * 4);
-        let mut a = rows
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .copied()
-            .map(f32::from_le_bytes);
-        let mut b = tracks
-            .as_chunks::<8>()
-            .0
-            .iter()
-            .copied()
-            .map(f64::from_le_bytes);
-        Ok(Self {
-            air: (0..COUNT)
-                .map(|_| std::array::from_fn(|_| a.next().unwrap()))
-                .collect(),
-            daily: (0..COUNT)
-                .map(|_| std::array::from_fn(|_| a.next().unwrap()))
-                .collect(),
-            history: std::array::from_fn(|_| {
-                (0..COUNT)
-                    .map(|_| std::array::from_fn(|_| a.next().unwrap()))
-                    .collect()
-            }),
-            storms: std::array::from_fn(|_| std::array::from_fn(|_| b.next().unwrap())),
-            tick,
-        })
-    }
-}
-
-fn point(i: usize) -> V {
-    let y = ((i / 128) as f64 * STEP - PI / 2.).sin();
-    let r = (1. - y * y).sqrt();
-    let (s, c) = ((i % 128) as f64 * STEP).sin_cos();
-    V::new(c * r, y, s * r)
-}
-fn vec3(a: &[f32]) -> V {
-    V::new(a[0] as f64, a[1] as f64, a[2] as f64)
-}
-fn sample<const N: usize>(grid: &[[f32; N]], p: V) -> [f64; N] {
-    let u = p.z.atan2(p.x) / STEP + 128.;
-    let v = p.y.atan2((p.x * p.x + p.z * p.z).sqrt()) / STEP + 32.;
-    let (i, j) = (u as usize, (v as usize).min(63));
-    let (du, dv) = (u - i as f64, v - j as f64);
-    std::array::from_fn(|k| {
-        let row = |r: usize| {
-            (1. - du) * grid[r * 128 + i % 128][k] as f64
-                + du * grid[r * 128 + (i + 1) % 128][k] as f64
-        };
-        (1. - dv) * row(j) + dv * row(j + 1)
-    })
-}
 #[derive(serde::Serialize, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct Parcel {
@@ -140,24 +51,22 @@ fn axes(p: V) -> V {
     V::new(p.z, p.y, p.x)
 }
 impl Conditions {
-    pub fn local(terrain: &Terrain, tick: u32) -> Result<Self, Invalid> {
-        let dir = std::env::var_os("SPLATIVERSE_PLANET_FORCING")
-            .ok_or(Invalid("missing wind directory"))?;
-        Self::build(terrain, Wind::load(dir.as_ref(), tick)?, false)
+    pub fn generate(terrain: &Terrain, climate: Climate, tick: u32) -> Result<Self, Invalid> {
+        Self::build(terrain, climate, tick, false)
     }
-    fn build(terrain: &Terrain, wind: Wind, dry: bool) -> Result<Self, Invalid> {
-        if terrain.recipe.radius_km * 1000. != RADIUS {
-            return Err(Invalid("wind forcing radius"));
-        }
-        let ground = hydros::surface(terrain, &wind, dry);
+    fn build(terrain: &Terrain, climate: Climate, tick: u32, dry: bool) -> Result<Self, Invalid> {
+        let wind = climate
+            .generate(terrain.recipe.radius_km * 1000., tick)
+            .ok_or(Invalid("unsupported water atmosphere"))?;
+        let ground = hydros::surface(terrain.boundary(), &wind, dry);
         let waves = (!dry).then(|| hydros::waves(&ground, &wind));
         let sky = atmos::Sky::new(&wind);
         let upper = sky.upper(&wind, &ground);
         let revision = format!(
-            "planet-water-air-v1/{}/{}/{}/{}",
+            "planet-water-air-v2/{}/{}/{}/{}",
             terrain.id(),
             if dry { "dry" } else { "mixed" },
-            1729,
+            format_args!("{:x}", Sha256::digest(climate.identity())),
             wind.tick
         );
         Ok(Self {
@@ -175,11 +84,14 @@ impl Conditions {
             return Err(Invalid("weather direction"));
         }
         let w = self.sky.local(&self.wind, &self.ground, p);
-        let (kind, base_m, top_m, tau) = match column::cloud(&w) {
+        let (kind, base_m, top_m, tau) = match atmos::cloud(&w, &self.wind) {
             None => ("Clear air", None, None, 0.),
             Some((k, b, t, a)) => (k, Some(b), Some(t), a),
         };
-        let seed = 1729u32.wrapping_add(id.wrapping_add(1).wrapping_mul(0x78b5299d));
+        let seed = self
+            .wind
+            .seed
+            .wrapping_add(id.wrapping_add(1).wrapping_mul(0x78b5299d));
         let parcel = Parcel {
             id,
             seed,
@@ -207,7 +119,7 @@ impl Conditions {
                 wind_sea_jm2: a[0] / wet,
                 swell_jm2: a[1] / wet,
                 flux_wm: axes(flux - p * flux.dot(p)).to_array(),
-                hs_m: 4. * ((a[0] + a[1]) / wet / hydros::STIFFNESS).sqrt(),
+                hs_m: 4. * ((a[0] + a[1]) / wet / hydros::stiffness(&self.wind)).sqrt(),
             })
         });
         Ok(Observation { water, parcel })
@@ -220,7 +132,7 @@ impl Conditions {
 
     fn cloud_row(&self, p: V) -> [f32; 3] {
         let w = self.sky.local(&self.wind, &self.ground, p);
-        match column::cloud(&w) {
+        match atmos::cloud(&w, &self.wind) {
             Some((_, b, t, tau)) => [
                 (w.cover * (-(-tau).exp_m1())) as f32,
                 (w.ground_m + b) as f32,
@@ -292,7 +204,7 @@ impl Conditions {
         self.wind.tick
     }
     pub fn height_per_sqrt_energy(&self) -> f64 {
-        4. / hydros::STIFFNESS.sqrt()
+        4. / hydros::stiffness(&self.wind).sqrt()
     }
 }
 
@@ -300,6 +212,20 @@ impl Conditions {
 mod tests {
     use super::*;
     use crate::{checks::mixed, Planet, Provider, Relief, Source};
+    fn reference_climate() -> Climate {
+        Climate {
+            seed: 1729,
+            gravity: 9.81,
+            pressure_hpa: 1000.,
+            temperature_c: 21.,
+            humidity: 74.,
+            eddies: 14,
+            projection_pct: 7.,
+            jet: 1.,
+            bands: 1.,
+            spin: 1.,
+        }
+    }
     fn compare<const N: usize>(dir: &std::path::Path, name: &str, grid: &Grid<N>) {
         let bytes = std::fs::read(dir.join(format!("{name}.f32"))).unwrap();
         assert_eq!(grid.len(), COUNT);
@@ -334,17 +260,6 @@ mod tests {
         }
     }
     #[test]
-    fn wrong_forcing_rejected_before_decode() {
-        let dir = std::env::temp_dir().join(format!("planet-wind-{}", std::process::id()));
-        std::fs::create_dir(&dir).unwrap();
-        let path = dir.join("wind-64.bin");
-        std::fs::write(&path, [0; 16]).unwrap();
-        assert!(Wind::load(&dir, 64).is_err());
-        assert!(Wind::load(&dir, 63).is_err());
-        std::fs::remove_file(path).unwrap();
-        std::fs::remove_dir(dir).unwrap();
-    }
-    #[test]
     #[ignore = "generate Studies field controls and wind forcing"]
     fn compare_fields() {
         let path = |k| std::path::PathBuf::from(std::env::var_os(k).unwrap());
@@ -367,8 +282,8 @@ mod tests {
                 serde_json::from_slice(&std::fs::read(control.join("manifest.json")).unwrap())
                     .unwrap();
             for (index, side) in ["left", "right"].into_iter().enumerate() {
-                let c = Conditions::build(&terrain, Wind::load(&dir, tick).unwrap(), index == 0)
-                    .unwrap();
+                let c = Conditions::build(&terrain, reference_climate(), tick, index == 0).unwrap();
+                compare(&control, "fluid", &c.wind.air);
                 compare(&control, &format!("{side}-surface"), &c.ground);
                 compare(&control, &format!("{side}-upper"), &c.upper);
                 if let Some(grid) = &c.waves {

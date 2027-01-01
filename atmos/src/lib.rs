@@ -1,9 +1,14 @@
-//! Two-layer water atmosphere, in the fixed Mixed coast climate.
-//! The displaced air and compact eddies are shared by both surface masks.
-use super::*;
-use crate::sat;
-use std::collections::HashMap;
-const SEED: u32 = 1729;
+//! Two-layer water atmosphere. Accepts a surface field independent of its producer.
+use std::{collections::HashMap, f64::consts::PI};
+use weather_grid::*;
+mod column;
+pub use column::cloud;
+mod flow;
+pub use flow::Climate;
+mod projection;
+fn sat(x: f64) -> f64 {
+    x.clamp(0., 1.)
+}
 
 struct Stream(u32);
 impl Stream {
@@ -85,10 +90,10 @@ fn vortices(wind: &Wind) -> Bins {
             }
         }
     };
-    for [x, y, z, r, s, w] in wind.storms {
+    for [x, y, z, r, s, w] in wind.storms.iter().copied() {
         add(V::new(x, y, z), r * 0.56, s * 5. * w);
     }
-    let mut rng = Stream(SEED ^ 0x19834);
+    let mut rng = Stream(wind.seed ^ 0x19834);
     for (n, size) in [(1200, 0.08), (4200, 0.036)] {
         for _ in 0..n {
             let y = 2. * rng.next() - 1.;
@@ -105,12 +110,12 @@ fn vortices(wind: &Wind) -> Bins {
     bins
 }
 
-pub(super) struct Sky {
+pub struct Sky {
     noise: Noise,
     dye: Noise,
     bins: Bins,
 }
-pub(super) struct Local {
+pub struct Local {
     pub wind: V,
     pub rh: f64,
     pub temp: f64,
@@ -133,14 +138,14 @@ fn rotate(p: V, t: f64) -> V {
 impl Sky {
     pub fn new(wind: &Wind) -> Self {
         Self {
-            noise: Noise::new(SEED ^ 0x9ec1),
-            dye: Noise::new(SEED ^ 0x9d733),
+            noise: Noise::new(wind.seed ^ 0x9ec1),
+            dye: Noise::new(wind.seed ^ 0x9d733),
             bins: vortices(wind),
         }
     }
     fn trace(&self, wind: &Wind, mut p: V) -> f64 {
         for _ in 0..4 {
-            let coarse = tangent(wind, p).1 * (2.1 * DT);
+            let coarse = tangent(wind, p).1 * (2.1 * wind.angular_step());
             let velocity = |q: V| {
                 let mut v = coarse;
                 if let Some(items) = self.bins.get(&bin(q)) {
@@ -165,7 +170,7 @@ impl Sky {
     pub fn local(&self, wind: &Wind, ground: &Grid<11>, p: V) -> Local {
         let ([_, _, _, temp, rh, _, ascent, shear, front], v) = tangent(wind, p);
         let mut q = rotate(
-            p - v * (DT * (1.55 + 0.14 * shear)),
+            p - v * (wind.angular_step() * (1.55 + 0.14 * shear)),
             wind.tick as f64 * 0.012,
         );
         q.y += 0.022 * front + 0.007 * temp;
@@ -179,8 +184,8 @@ impl Sky {
         let detail = base + 0.42 * (self.trace(wind, p) - 0.51 * base);
         let [wet, _, height, _, _, fetch, rise, ..] = sample(ground, p);
         let lee = (-rise).max(0.);
-        let rh = (rh + 0.255 * 74. * detail).clamp(0., 100.);
-        let rh = (0.84 * rh + 74. * 0.46 * fetch - 10. * lee).clamp(0., 100.);
+        let rh = (rh + 0.255 * wind.humidity * detail).clamp(0., 100.);
+        let rh = (0.84 * rh + wind.humidity * 0.46 * fetch - 10. * lee).clamp(0., 100.);
         let thermal = 0.68 * (1. - wet) * sat((temp - 5.) / 22.) * sat(1. - shear / 9.);
         let lift = ((ascent + detail * 0.83).clamp(0., 4.) + 0.88 * rise + 0.34 * fetch + thermal)
             .clamp(0., 4.);
@@ -226,7 +231,7 @@ impl Sky {
             let p = point(i);
             let v = vec3(&upper[i]);
             let veil = (1..=4)
-                .map(|j| sample(&upper, p - v * (j as f64 * DT / 4.))[3] * 0.25)
+                .map(|j| sample(&upper, p - v * (j as f64 * wind.angular_step() / 4.))[3] * 0.25)
                 .sum::<f64>();
             upper[i][4] = veil as f32;
         }

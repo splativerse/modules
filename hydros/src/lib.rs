@@ -1,16 +1,16 @@
 //! Wind-driven surface transport and the eight-direction swell model.
-//! Planet Lab Mixed coast parameters, water at 1000 hPa, no seasonal deposits.
-use super::*;
+//! Water reservoirs with prescribed thermal bands, no seasonal deposits.
+use std::f64::consts::PI;
+use weather_grid::*;
 
 // wet fraction, ice, height km, evaporation kg/m², supply, humid fetch,
 // orographic rise km, liquid K, current xyz m/s.
-pub(super) fn surface(terrain: &Terrain, wind: &Wind, dry: bool) -> Grid<11> {
+pub fn surface(boundary: impl Iterator<Item = (bool, f32)>, wind: &Wind, dry: bool) -> Grid<11> {
     // Hydros reservoir inputs (ice fraction, evaporation, supply, temperature).
     const WARM: [f32; 4] = [0., 0.21873434, 0.75800323, 300.06055];
     const COLD: [f32; 4] = [0., 0.039809965, 0.36309007, 280.33664];
     const ICE: [f32; 4] = [0.99201363, 0.00913872, 0.00092420215, 273.15];
-    let mut ground: Grid<11> = terrain
-        .boundary()
+    let mut ground: Grid<11> = boundary
         .enumerate()
         .map(|(i, (wet, h))| {
             let mut g = [0.; 11];
@@ -37,10 +37,10 @@ pub(super) fn surface(terrain: &Terrain, wind: &Wind, dry: bool) -> Grid<11> {
             }
             let p = point(i);
             let current = vec3(&wind.daily[i]) * (0.02 * (1. - g[1] as f64));
-            let scale = (0.049 / (8. * DT * current.length())).min(1.);
+            let scale = (0.049 / (8. * wind.angular_step() * current.length())).min(1.);
             for j in 1..=8 {
                 let t = j as f64 * scale;
-                let s = sample(&source, p - current * (DT * t));
+                let s = sample(&source, p - current * (wind.angular_step() * t));
                 if s[0] < 0.999 || s[1] > 0.5 {
                     break;
                 }
@@ -53,7 +53,7 @@ pub(super) fn surface(terrain: &Terrain, wind: &Wind, dry: bool) -> Grid<11> {
     }
     for i in 0..COUNT {
         let mut p = point(i);
-        let step = vec3(&wind.air[i]) * DT;
+        let step = vec3(&wind.air[i]) * wind.angular_step();
         let rise = 0.75 * (sample(&ground, p + step)[2] - sample(&ground, p - step)[2]);
         ground[i][6] = rise.clamp(-2., 2.) as f32;
         if dry {
@@ -65,27 +65,29 @@ pub(super) fn surface(terrain: &Terrain, wind: &Wind, dry: bool) -> Grid<11> {
             weights += gain;
             gain *= 0.93;
             let a = sample(&wind.air, p);
-            p = (p - V::from_slice(&a) * DT).normalize();
+            p = (p - V::from_slice(&a) * wind.angular_step()).normalize();
         }
         ground[i][5] = (sum / weights) as f32;
     }
     ground
 }
 
-pub(super) const WAVELENGTH: f64 = 120.;
-pub(super) const SURFACE_WIND: f64 = 0.3;
-pub(super) const STIFFNESS: f64 = 998. * 9.81;
-pub(super) const DEPTH: f64 = 60.;
+pub const WAVELENGTH: f64 = 120.;
+pub const SURFACE_WIND: f64 = 0.3;
+pub fn stiffness(wind: &Wind) -> f64 {
+    998. * wind.gravity
+}
+pub const DEPTH: f64 = 60.;
 // Local sea and incoming swell J/m², tangent energy flux xyz W/m,
 // open-water fetch m, depth m and surface wind m/s.
-pub(super) fn waves(ground: &Grid<11>, wind: &Wind) -> Grid<8> {
-    const GROUP_SPEED: f64 = 6.991463051996954;
-    const DRAG: f64 = 0.0013 * 1.2149899311924222;
+pub fn waves(ground: &Grid<11>, wind: &Wind) -> Grid<8> {
+    let group_speed = 6.991463051996954 * (wind.gravity / 9.81).sqrt();
+    let drag = 0.0013 * 1.2149899311924222 * (wind.pressure_hpa / 1000.);
     const LAG: f64 = 2. * SECONDS;
 
     let decay =
         (-LAG * (1. / (36. * 3600.) + 4. * 0.001 / 998. * (2. * PI / WAVELENGTH).powi(2))).exp();
-    let limit = STIFFNESS * ((0.65 * DEPTH).min(0.07 * WAVELENGTH) / 4.).powi(2);
+    let limit = stiffness(wind) * ((0.65 * DEPTH).min(0.07 * WAVELENGTH) / 4.).powi(2);
     let mask: Grid<2> = ground.iter().map(|g| [g[0], g[1]]).collect();
     let mut result = vec![[0.; 8]; COUNT];
     for (i, g) in ground.iter().enumerate() {
@@ -105,11 +107,11 @@ pub(super) fn waves(ground: &Grid<11>, wind: &Wind) -> Grid<8> {
         for a in 0..8 {
             let (s, c) = (PI * a as f64 / 4.).sin_cos();
             let dir = east * c + south * s;
-            let travel = GROUP_SPEED + current.dot(dir);
+            let travel = group_speed + current.dot(dir);
             if travel <= 0. {
                 continue;
             }
-            let angle = travel * LAG / RADIUS;
+            let angle = travel * LAG / wind.radius_m;
             let steps = (angle / (PI / 128.)).ceil() as usize;
             let (mut transmission, mut energy, mut reach) = (open, 0., 0.);
             'path: for (h, history) in wind.history.iter().enumerate() {
@@ -125,12 +127,12 @@ pub(super) fn waves(ground: &Grid<11>, wind: &Wind) -> Grid<8> {
                         break 'path;
                     }
                     transmission *= (1. - ice / wet).powf(1. / steps as f64);
-                    reach = arc * RADIUS;
+                    reach = arc * wind.radius_m;
                     if q == steps {
                         transmission *= decay;
                         let projected = V::from_array(sample(history, up)).dot(dir * cos + p * sin);
                         let speed = (projected * SURFACE_WIND).clamp(0., 36.);
-                        energy += transmission * DRAG * speed.powi(3) * 0.006 * LAG / 8.;
+                        energy += transmission * drag * speed.powi(3) * 0.006 * LAG / 8.;
                     }
                 }
             }
@@ -140,7 +142,7 @@ pub(super) fn waves(ground: &Grid<11>, wind: &Wind) -> Grid<8> {
             flux += dir * (energy * travel);
         }
         let sea =
-            open * DRAG * relative.powi(3) * 0.006 * SECONDS.min(fetch / (0.4 * relative).max(1.));
+            open * drag * relative.powi(3) * 0.006 * SECONDS.min(fetch / (0.4 * relative).max(1.));
         let retain = (limit / swell.max(1e-20)).min(1.);
         flux *= retain;
         result[i] = [

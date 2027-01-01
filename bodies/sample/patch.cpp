@@ -223,22 +223,23 @@ void Selection::install(graph::Module& module, graph::Providers& providers, QJso
             return answer;
         },true,true,"1","Planet Lab plate terrain on the selected body"});
         if (profile.contains("forcing")) {
-            if (profile["forcing"].toString()!="mixed-coast-v1")
-                throw std::invalid_argument("Unknown planet forcing");
+            const auto forcing=profile["forcing"].toObject();
+            if (forcing.isEmpty())
+                throw std::invalid_argument("Expected planet forcing parameters");
             module.extend("planet.weather",{},[](auto& graph){
                 graph.registerCapabilities("planet.conditions",{{"weather-grid",{"1","body","128x65"}}});
             });
-            providers.add({"planet.conditions","1",stars::Planet,[recipe](Sample& sample,Entry& host) {
+            providers.add({"planet.conditions","1",stars::Planet,[recipe,forcing](Sample& sample,Entry& host) {
                 const auto& surface=sample.inspect(host.id,"planet.surface");
                 if (!surface.value.is()) return surface;
                 const auto up=detail(surface.value)["up"];
-                auto result=invoke(host.seed,{{"op","conditions"},{"recipe",recipe},{"up",up},
+                auto result=invoke(host.seed,{{"op","conditions"},{"forcing",forcing},{"recipe",recipe},{"up",up},
                                                {"seconds",sample.point.seconds}});
                 Observation answer(result.take("value").toDouble());
                 result["body"]=QString::fromStdString(host.id);
                 result["reads"]=QJsonArray{"planet.surface"};
                 answer.value.whole=std::make_shared<const QJsonObject>(result);
-                answer.validity="Parcel optical depth, point sample on the selected terrain. Weather starts at tick 64.";
+                answer.validity="Parcel optical depth, point sample on the selected terrain.";
                 return answer;
             },true,true,"1","Planet Lab water and air on the selected body"});
         }

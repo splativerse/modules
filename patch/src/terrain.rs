@@ -39,7 +39,16 @@ pub fn sample(owner: u64, q: Query) -> Result<Value, Invalid> {
     )
 }
 
-use planet::conditions::Conditions;
+use planet::conditions::{Climate, Conditions};
+
+#[derive(Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct Forcing {
+    climate: Climate,
+    epoch_tick: u32,
+    #[serde(default)]
+    probe_id: u32,
+}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -47,36 +56,39 @@ pub struct FieldQuery {
     recipe: Recipe,
     up: [f64; 3],
     seconds: f64,
+    forcing: Forcing,
     anchor: Option<[f64; 2]>,
 }
 
 // One absolute snapshot per worker, independent of camera and mesh residency.
 // Tick progression is external. Rebuilding after a seek does not need history.
-static FIELD: Mutex<Option<(String, Arc<Conditions>)>> = Mutex::new(None);
-fn field(terrain: &Terrain, tick: u32) -> Result<Arc<Conditions>, Invalid> {
+static FIELD: Mutex<Option<(String, Climate, Arc<Conditions>)>> = Mutex::new(None);
+fn field(terrain: &Terrain, climate: Climate, tick: u32) -> Result<Arc<Conditions>, Invalid> {
     let mut slot = FIELD.lock().map_err(|_| Invalid("weather cache"))?;
-    if let Some((id, c)) = slot.as_ref() {
-        if id == terrain.id() && c.tick() == tick {
+    if let Some((id, config, c)) = slot.as_ref() {
+        if id == terrain.id() && *config == climate && c.tick() == tick {
             return Ok(c.clone());
         }
     }
-    let c = Arc::new(Conditions::local(terrain, tick)?);
-    *slot = Some((terrain.id().into(), c.clone()));
+    let c = Arc::new(Conditions::generate(terrain, climate, tick)?);
+    *slot = Some((terrain.id().into(), climate, c.clone()));
     Ok(c)
 }
 
 pub fn conditions(owner: u64, q: FieldQuery) -> Result<Value, Invalid> {
-    if !(0.0..21600.).contains(&q.seconds) {
-        return Err(Invalid("Mixed coast needs 0 to <21600 elapsed seconds"));
+    let f = q.forcing;
+    let tick = f.epoch_tick as f64 + (q.seconds / planet::conditions::TICK_SECONDS).floor();
+    if !(0.0..=u32::MAX as f64).contains(&tick) {
+        return Err(Invalid("weather tick outside uint32 range"));
     }
-    let tick = 64 + (q.seconds / 10800.).floor() as u32;
+    let tick = tick as u32;
     let terrain = resolve(owner, q.recipe)?;
-    let c = field(&terrain, tick)?;
+    let c = field(&terrain, f.climate, tick)?;
     // Stable observer probe slot. Direction is deliberately independent of
     // the seed, as for Planet Lab's parcelAt(id, direction).
-    let probe = c.observe(152, q.up)?;
+    let probe = c.observe(f.probe_id, q.up)?;
     let mut result = json!({"value":probe.parcel.tau,"observation":probe,"tick":tick,
-        "seed":1729,"terrain":terrain.id(),"revision":c.revision,"up":q.up});
+        "seed":f.climate.seed,"forcing":f,"terrain":terrain.id(),"revision":c.revision,"up":q.up});
     if let Some(anchor) = q.anchor {
         result["grid"] = json!({"version":1,"revision":c.revision,"tick":tick,"heightPerSqrtEnergy":c.height_per_sqrt_energy(),"swellLengthM":Conditions::WAVELENGTH_M,"surfaceWind":Conditions::SURFACE_WIND,
             "anchor":anchor,"detail":c.detail(anchor)?,"rows":c.rows()});
