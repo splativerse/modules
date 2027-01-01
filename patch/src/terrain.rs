@@ -368,6 +368,8 @@ fn attach_water(
         });
         if request.export {
             let mut strips = Vec::new();
+            let mut currents = Vec::new();
+            let mut count = 0;
             for &link in widths.keys() {
                 let more;
                 let rows = if link == cell {
@@ -386,6 +388,34 @@ fn attach_water(
                         }
                     }
                 }
+                // Each independent polyline ends at the first unsupported
+                // interval. The outer shoulders bound the sheet. Actual
+                // contact occurs where the terrain occludes it.
+                if let Some(stream) = flow.current(link) {
+                    let mut knots = Vec::new();
+                    for (i, row) in rows.iter().enumerate() {
+                        let wet = row.span.as_ref().is_some_and(|s| s.contained);
+                        if wet || !knots.is_empty() {
+                            let [x, y, z] = row.points[16].up;
+                            knots.push(json!([
+                                x,
+                                y,
+                                z,
+                                row.level_m.ok_or(Invalid("missing stage"))?,
+                                stream.speed_m_s[i],
+                                stream.ice_fraction[i]
+                            ]));
+                        }
+                        if !wet && !knots.is_empty() {
+                            count += knots.len() - 1;
+                            if count > 1024 {
+                                return Err(Invalid("current offer too large"));
+                            }
+                            currents.push(json!({"link":link,"halfWidthM":row.points[28].offset_m,
+                                "knots":std::mem::take(&mut knots)}));
+                        }
+                    }
+                }
                 strips.push(planet::BedStrip::from_sections(rows, request.cut_m)?);
             }
             let banks = planet::Banks {
@@ -399,6 +429,7 @@ fn attach_water(
                 return Err(Invalid("bank offer too large"));
             }
             record["bank"]["heightSource"] = offer;
+            record["bank"]["currents"] = json!(currents);
         }
     }
     record["revision"] = json!(id);

@@ -257,11 +257,20 @@ revision binds the base terrain, directions, width and incision. The
 loader rejects modified geometry with a stale revision. The height
 source retains its 65536 byte limit.
 
-This explicit profile checks dry geometry. The regional surface used
-by the graph and the atmosphere stays unchanged. Live placement is
-disabled for explicit recipes. No moving water is included in the
-height resource. The graph export is refused if the active survey
-does not reproduce the centre and shoulder heights at the stations.
+For each wet link, `bank.currents` contains the consecutive runs of
+contained spans. Open intervals split a run. Each knot gives the body
+direction XYZ, incised water level in metres, downstream speed in m/s
+and ice fraction. The half width reaches the outer shoulders. Terrain
+depth clips the water against the banks. At most 1024 intervals can
+be exported. Dry events return an empty list.
+
+Looks sends the runs in `planet.conditions` to a renderer advertising
+`planet weather-currents-v1`. The layer binds the exact SHA-256 of
+`planet.height`. Weather changes leave the bed unchanged. The regional
+surface used by the graph and the atmosphere stays unchanged too.
+Live placement is disabled for explicit recipes. The graph refuses
+export if the active survey does not reproduce the centre and shoulder
+heights at the stations.
 
 The [crossing test](#keep-a-catchment-fixed-during-travel) checks
 the water budget, traces a tributary across a rotated edge into

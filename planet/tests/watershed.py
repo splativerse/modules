@@ -66,7 +66,7 @@ def replay(args, root):
     # producer runs and no indexes in the operator's cache are changed.
     forms = ("planet scatter-v1 scatter-layered scatter-prototypes scatter-stream scatter-solid-stream "
              "scatter-detail-v1 height-source-stream-v1 height-source-detail-v1 bare ice ground landforms sea height-source-v1 height-source-radius-v1 "
-             "weather-grid-v2 weather-sea-ice-v1\nsun toward")
+             "weather-grid-v2 weather-sea-ice-v1 weather-currents-v1\nsun toward")
     charts = {}
 
     def visit(x, count):
@@ -300,9 +300,21 @@ def replay(args, root):
         source = json.loads(scene)["files"]["planet.height"]
         assert json.loads(source) == wet["heightSource"]
         assert len(json.loads(source)["banks"]["strips"]) == 2
+        import hashlib
+        grid = json.loads(json.loads(scene)["files"]["planet.conditions"])
+        assert grid["currentHeight"] == hashlib.sha256(source.encode()).hexdigest()
+        assert grid["currents"] == wet["currents"]
+        for link, branch in [(37250, left), (37443, right)]:
+            sheets = [c for c in wet["currents"] if c["link"] == link]
+            assert sum(len(c["knots"])-1 for c in sheets) == branch["bank"]["containedSpans"]
+            for sheet in sheets:
+                knots = sheet["knots"]
+                assert len(knots) >= 2 and all(k[4] > 0 and 0 <= k[5] <= 1 for k in knots)
+                assert all(a[3] >= b[3] for a,b in zip(knots, knots[1:]))
         print("Looks height source bytes", len(source.encode()))
         bare = sample(0, 0, cells, dict(expected["forcing"], clear=True), start, pair, export)["flow"]["bank"]
         assert wet["heightSource"] == bare["heightSource"]
+        assert bare["currents"] == []
         check_height(env, wet["heightSource"], wet["section"])
         print("Largest child peak RSS (KiB)", resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss)
         # Corrupt only a nonresident tributary. The map must refuse

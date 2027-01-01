@@ -3,6 +3,7 @@
 #include "../sample/frames.h"
 #include "../sample/patch.h"
 #include <QJsonDocument>
+#include <QCryptographicHash>
 #include <stdexcept>
 
 namespace looks {
@@ -77,10 +78,19 @@ Survey heightSource(const QJsonArray& bodies, const QJsonObject& kept, const QJs
             return {{}, {}, "planet.runoff unavailable: " + QString::fromStdString(event.value.none)};
         QJsonObject water;
         patch::describe(water,"planet.runoff",event.value);
-        const auto source=water["patch"].toObject()["bank"].toObject()["heightSource"].toObject();
+        const auto runoff=water["patch"].toObject();
+        const auto bank=runoff["bank"].toObject();
+        const auto source=bank["heightSource"].toObject();
         if (source["banks"].toObject()["base"]!=offer["terrain"] ||
             source["recipe"]!=offer["recipe"] || source["owner"]!=offer["owner"])
             return {{}, {}, "Bank export and terrain survey disagree"};
+        if (grid.isEmpty() || runoff["weather"]!=grid["revision"] || !bank["currents"].isArray())
+            return {{}, {}, "Current and weather snapshots disagree"};
+        if (!bank["currents"].toArray().isEmpty()) {
+            const auto bytes=QJsonDocument(source).toJson(QJsonDocument::Compact);
+            grid["currentHeight"]=QString::fromLatin1(QCryptographicHash::hash(bytes,QCryptographicHash::Sha256).toHex());
+            grid["currents"]=bank["currents"];
+        }
         return {source,grid,{}};
     }
     return {{{"owner",offer["owner"]},{"revision",offer["revision"]},
