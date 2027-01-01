@@ -405,6 +405,9 @@ void Selection::install(graph::Module& module, graph::Providers& providers, QJso
                 return answer;
             },true,true,"1","Planet Lab water and air on the selected body"});
         }
+        const auto widths=profile.value("channelWidthsM");
+        if (!widths.isUndefined() && (!widths.isObject() || !watershed || !profile.contains("forcing")))
+            throw std::invalid_argument("Channel widths require a watershed, weather and an object keyed by cell");
         if (watershed && profile.contains("forcing")) {
             module.extend("planet.runoff",{
                 {R::Capability,"planet.surface","cube-heights",{},{"1","metres","65x65"}},
@@ -413,7 +416,7 @@ void Selection::install(graph::Module& module, graph::Providers& providers, QJso
             },[](auto& graph){
                 graph.registerCapabilities("planet.runoff",{{"water-event",{"1","body","m3/s"}}});
             });
-            providers.add({"planet.runoff","m3/s",stars::Planet,[drainage](Sample& sample,Entry& host) {
+            providers.add({"planet.runoff","m3/s",stars::Planet,[drainage,widths](Sample& sample,Entry& host) {
                 const auto& route=sample.inspect(host.id,"planet.watershed");
                 if (!route.value.is()) return route;
                 const auto& air=sample.inspect(host.id,"planet.conditions");
@@ -425,7 +428,7 @@ void Selection::install(graph::Module& module, graph::Providers& providers, QJso
                     return Observation::absent(Status::Unsupported,"Runoff inputs have different terrain");
                 QJsonObject result;
                 try {
-                    QJsonObject event{{"forcing",weather["forcing"]},{"tick",weather["tick"]},{"revision",weather["revision"]}};
+                    QJsonObject event{{"widths",widths.toObject()},{"forcing",weather["forcing"]},{"tick",weather["tick"]},{"revision",weather["revision"]}};
                     result=invoke(host.seed,{{"op","planet"},{"recipe",survey["recipe"]},
                         {"up",survey["up"]},{"footprint_m",survey["footprintM"]},{"watershed",drainage},{"water",event}});
                 } catch (const std::invalid_argument& e) {

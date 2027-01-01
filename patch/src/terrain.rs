@@ -275,6 +275,8 @@ fn field(
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct WaterEvent {
+    #[serde(default)]
+    widths: std::collections::BTreeMap<String, f64>,
     forcing: Forcing,
     tick: u32,
     revision: String,
@@ -292,15 +294,36 @@ fn attach_water(
     if weather.revision != event.revision {
         return Err(Invalid("runoff weather revision mismatch"));
     }
-    let id = format!(
+    if event.widths.len() > 64 {
+        return Err(Invalid("too many channel profiles"));
+    }
+    // The tagged provider request preserves JSON object keys as strings.
+    let mut widths = std::collections::BTreeMap::new();
+    for (key, &width) in &event.widths {
+        let cell = key
+            .parse::<u32>()
+            .map_err(|_| Invalid("invalid channel cell"))?;
+        if key != &cell.to_string() || !width.is_finite() || width <= 0. {
+            return Err(Invalid("invalid channel profile"));
+        }
+        widths.insert(cell, width);
+    }
+    let mut id = format!(
         "water-event-v1/{}/{}",
         answer["drainageRevision"].as_str().unwrap(),
         weather.revision
     );
+    for (cell, width) in &widths {
+        use std::fmt::Write;
+        write!(&mut id, "/{cell}@{width}").unwrap();
+    }
     static EVENT: Mutex<Option<(String, planet::RunoffMap)>> = Mutex::new(None);
     let mut slot = EVENT.lock().map_err(|_| Invalid("runoff cache"))?;
     if slot.as_ref().is_none_or(|(key, _)| key != &id) {
-        *slot = Some((id.clone(), terrain.runoff(&weather, charts)?));
+        *slot = Some((
+            id.clone(),
+            terrain.refined_runoff(&weather, charts, &widths)?,
+        ));
     }
     let mut record = slot.as_ref().unwrap().1.inspect(up)?;
     record["revision"] = json!(id);

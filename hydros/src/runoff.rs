@@ -140,3 +140,56 @@ mod tests {
         assert_eq!(terminal.excess_m3, 0.);
     }
 }
+
+/// Minimum storage before water supplied at the head can cross every
+/// downstream sill, assuming no side exits and a rectangular channel.
+/// Walk from tail to head. Nested depressions share a single water level.
+/// Segment lengths are measured from the previous station (zero at head).
+pub fn channel_capacity(
+    stations: impl DoubleEndedIterator<Item = (f64, f64)>,
+    width_m: f64,
+) -> Option<f64> {
+    let mut reverse = stations.rev();
+    let (mut bed, mut length) = reverse.next()?;
+    if !width_m.is_finite() || width_m <= 0. || !bed.is_finite() {
+        return None;
+    }
+    let mut sill = bed;
+    let mut volume = 0.;
+    for (up, next) in reverse {
+        if !up.is_finite() || length <= 0. || !length.is_finite() {
+            return None;
+        }
+        let depth = sill - bed;
+        // Integrate positive depth along the linear bed. When the bed
+        // crosses the surface, only the submerged triangle contributes.
+        let average = if up <= sill {
+            0.5 * (depth + (sill - up))
+        } else {
+            0.5 * depth * (depth / (up - bed))
+        };
+        volume += average * length * width_m;
+        sill = sill.max(up);
+        bed = up;
+        length = next;
+    }
+    (length == 0. && volume.is_finite()).then_some(volume)
+}
+
+#[test]
+fn channel_sills_use_nested_and_partially_wet_sections_once() {
+    let capacity = |h: &[f64]| {
+        channel_capacity(
+            h.iter()
+                .enumerate()
+                .map(|(i, &z)| (z, if i == 0 { 0. } else { 10. })),
+            2.,
+        )
+        .unwrap()
+    };
+    assert_eq!(capacity(&[3., 2., 1.]), 0.);
+    // Sill at 2. First bank is wet for 5 m, then 10 m to the crest.
+    assert_eq!(capacity(&[4., 0., 2., 1.]), 30.);
+    assert_eq!(capacity(&[4., 0., 1., 0., 2.]), 90.);
+    assert!(channel_capacity([(1., 0.), (2., 0.)].into_iter(), 1.).is_none());
+}

@@ -143,7 +143,7 @@ estimated discharge in m³/s and a patch with the following fields.
 - `basin` describes storage at the local depression, when present.
   `balance` totals the land event across the entire mesh. `residualM3`
   measures rain plus snowfall less remaining snow, infiltration,
-  evaporation, lake storage and discharge to sea. The tolerance is
+  evaporation, lake and channel storage and discharge to sea. The tolerance is
   1e−10 times the greater of input volume and 1 m³.
 - `terrain`, `drainage`, `weather`, `tick` and `revision` identify the
   inputs and result. The worker holds one event and one catchment.
@@ -161,6 +161,24 @@ cell. Routing assumes instantaneous transfer within the interval.
 The study's annual equilibrium model and this event have different
 storage and timing assumptions. This diagnostic does not persist
 snow or lake levels between ticks or draw channels in Ray.
+
+### Charge surveyed channel storage
+
+Add `"channelWidthsM":{"73728":1.0,"36864":1.0}` to the profile to
+test two one-metre rectangular beds. These are scenario widths in
+metres, supplied for up to 64 open land links. The keys are upstream
+cell numbers. The sorted list and widths identify the event. Links
+outside the list retain the regional model. Keep the list fixed while
+travelling, including links outside the current view.
+
+Hydros walks each sampled bed back from its receiver, integrating
+the submerged part of each linear segment up to the downstream sill.
+All local runoff enters at the head. No water escapes sideways.
+`channelStorage` reports the capacity and amount retained. A full
+section passes only the excess. An unfilled section ends the path and
+the next cell keeps its own local rain. This is a storage estimate.
+It does not predict bank width, the shape of a partially filled pool
+or travel time.
 
 The [crossing test](#keep-a-catchment-fixed-during-travel) checks
 the water budget, traces a tributary across a rotated edge into

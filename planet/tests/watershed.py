@@ -72,15 +72,18 @@ def replay(args, root):
     env["SPLATIVERSE_TERRAIN_LEASE"] = str(lease)
     (cache.parent / ".eviction.lock").touch()
 
-    def sample(i, width, members, forcing="body", up=None):
+    def sample(i, width, members, forcing="body", up=None, widths=None):
         if up is not None:
             x, y, z = up
             site = dict(point, latitude=math.degrees(math.asin(y)), longitude=math.degrees(math.atan2(x, z)))
         else:
             site = point
         (root / "world").write_bytes(world + b"\n" + json.dumps(site).encode() + b"\n")
-        env["SPLATIVERSE_PLANET_PROFILE"] = json.dumps(dict(
-            body="p2", recipe=offers[i]["recipe"], watershed=members, forcing=forcing, channel=True))
+        profile = dict(
+            body="p2", recipe=offers[i]["recipe"], watershed=members, forcing=forcing, channel=True)
+        if widths is not None:
+            profile["channelWidthsM"] = widths
+        env["SPLATIVERSE_PLANET_PROFILE"] = json.dumps(profile)
         raw = subprocess.check_output(
             [args.splat, "graph", "--profile", root / "profile", "--world", root / "world",
              "--sample", "spot", "0", "0", "0", "0", str(width), "p2"], env=env, timeout=30)
@@ -151,6 +154,33 @@ def replay(args, root):
         assert dry["channel"] == expected["channel"]
         assert dry["revision"] == expected["revision"] and dry["flow"]["reach"]["dischargeM3S"] == 0
         assert dry["flow"]["balance"]["seaM3"] == 0 and dry["flow"]["terminal"] == "dry"
+        # On both sides of the cube edge a one-metre bed has more
+        # storage than this event delivers. The receiver still has rain.
+        origin = (-from_edge/n, 1/n, -from_edge/n)
+        wide = {73728: 1., 36864: 1.}
+        trapped = sample(0, 0, cells, up=origin, widths=wide)["flow"]
+        local = sample(0, 0, cells, widths=wide)["flow"]
+        assert sample(2, 45, reverse, widths=wide)["flow"] == local
+        assert local["reach"]["inflowM3"] == 0 and not local["upstream"]
+        for link in (trapped, local):
+            reach, pool = link["reach"], link["channelStorage"]
+            assert link["terminal"] == "channel pool" and reach["receiver"] is None
+            assert reach["dischargeM3S"] == 0
+            assert 0 < pool["storedM3"] == reach["localM3"] < pool["capacityM3"]
+            print("Channel pool", reach["cell"], pool)
+        assert math.isclose(local["balance"]["channelStorageM3"],
+                            trapped["reach"]["localM3"] + local["reach"]["localM3"])
+        # A narrower head spills just the excess across the same edge.
+        slim = {73728: .1}
+        spill = sample(1, 0, cells, up=origin, widths=slim)["flow"]
+        delivery = sample(2, 0, reverse, widths=slim)["flow"]
+        stored = spill["channelStorage"]["storedM3"]
+        assert math.isclose(stored * 10, trapped["channelStorage"]["capacityM3"])
+        excess = head["reach"]["localM3"] - stored
+        assert excess > 0 and math.isclose(excess, delivery["reach"]["inflowM3"])
+        assert math.isclose(excess, spill["reach"]["dischargeM3S"] * spill["seconds"])
+        assert spill["path"] == head["path"] and delivery["upstream"] == [73728]
+        print("Spilled across edge (m³)", excess)
         print("Largest child peak RSS (KiB)", resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss)
         # Corrupt only a nonresident tributary. The map must refuse
         # the request even though the local surface itself is valid.

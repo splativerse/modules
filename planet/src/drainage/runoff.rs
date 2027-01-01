@@ -30,6 +30,7 @@ pub struct Balance {
     pub infiltration_m3: f64,
     pub evaporation_m3: f64,
     pub stored_m3: f64,
+    pub channel_storage_m3: f64,
     pub sea_m3: f64,
 }
 impl Balance {
@@ -39,6 +40,7 @@ impl Balance {
             - self.infiltration_m3
             - self.evaporation_m3
             - self.stored_m3
+            - self.channel_storage_m3
             - self.sea_m3
     }
 }
@@ -54,7 +56,16 @@ struct Basin {
     excess_m3: f64,
 }
 
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Impoundment {
+    width_m: f64,
+    capacity_m3: f64,
+    stored_m3: f64,
+}
+
 pub struct RunoffMap {
+    impoundments: BTreeMap<u32, Impoundment>,
     reaches: Vec<Reach>,
     basins: BTreeMap<u32, Basin>,
     pub balance: Balance,
@@ -74,7 +85,13 @@ impl RunoffMap {
             .map(|a| a.cell)
             .collect();
         let outlet = &self.reaches[r.outlet as usize];
-        let terminal = if outlet.basin.is_none() {
+        let terminal = if let Some(section) = self.impoundments.get(&r.outlet) {
+            if section.stored_m3 > 0. {
+                "channel pool"
+            } else {
+                "dry"
+            }
+        } else if outlet.basin.is_none() {
             "sea"
         } else if outlet.lake_depth_m > 0. {
             "lake"
@@ -89,6 +106,7 @@ impl RunoffMap {
         Ok(serde_json::json!({
             "terminal":terminal,"path":path,"truncated":path.last()!=Some(&r.outlet),
             "outletCenter":center(r.outlet as usize).to_array(),
+            "channelStorage": self.impoundments.get(&r.cell),
             "reach": r, "upstream": upstream,
             "basin": r.basin.and_then(|id| self.basins.get(&id)),
             "seconds": self.seconds, "balance": self.balance,
@@ -103,6 +121,17 @@ impl Terrain {
         weather: &conditions::Conditions,
         charts: Option<(&WatershedMap, &[SurveyCell])>,
     ) -> Result<RunoffMap, Invalid> {
+        self.refined_runoff(weather, charts, &BTreeMap::new())
+    }
+
+    /// Widths are explicit scenario inputs. A reach is charged once even
+    /// if its upstream catchment spans multiple visible surveys.
+    pub fn refined_runoff(
+        &self,
+        weather: &conditions::Conditions,
+        charts: Option<(&WatershedMap, &[SurveyCell])>,
+        widths_m: &BTreeMap<u32, f64>,
+    ) -> Result<RunoffMap, Invalid> {
         if self.id() != weather.terrain_id {
             return Err(Invalid("weather and runoff terrain differ"));
         }
@@ -114,8 +143,48 @@ impl Terrain {
         } else {
             self.surface_network()?
         };
+        if widths_m.len() > 64 {
+            return Err(Invalid("too many channel profiles"));
+        }
+        let mut channels = BTreeMap::new();
+        for (&id, &width_m) in widths_m {
+            let i = id as usize;
+            if i >= CELLS
+                || network.height[i] <= 0.
+                || !width_m.is_finite()
+                || width_m <= 0.
+                || network.receiver[i] < 0
+                || network.height[i] < network.spill[i]
+            {
+                return Err(Invalid(
+                    "expected a positive width for an open drainage link",
+                ));
+            }
+            let c = self
+                .channel(center(i).to_array(), charts)?
+                .ok_or(Invalid("missing channel"))?;
+            let stations = c.bed_m.iter().enumerate().map(|(i, &z)| {
+                let a = V::from_array(c.directions[i.saturating_sub(1)]);
+                let b = V::from_array(c.directions[i]);
+                (z as f64, a.distance(b) * self.recipe.radius_km * 1000.)
+            });
+            let capacity_m3 = hydros::runoff::channel_capacity(stations, width_m)
+                .ok_or(Invalid("channel capacity"))?;
+            channels.insert(
+                id,
+                Impoundment {
+                    width_m,
+                    capacity_m3,
+                    stored_m3: 0.,
+                },
+            );
+        }
         let precipitation = weather.precipitation();
-        network.route(|i| precipitation(center(i)), conditions::TICK_SECONDS)
+        network.event(
+            |i| precipitation(center(i)),
+            conditions::TICK_SECONDS,
+            channels,
+        )
     }
 }
 
@@ -142,10 +211,20 @@ fn order(receiver: &[i32]) -> Result<Vec<usize>, Invalid> {
 }
 
 impl SurfaceRoutes {
+    #[cfg(test)]
     fn route(
         &self,
         weather: impl Fn(usize) -> Weather,
         seconds: f64,
+    ) -> Result<RunoffMap, Invalid> {
+        self.event(weather, seconds, BTreeMap::new())
+    }
+
+    fn event(
+        &self,
+        weather: impl Fn(usize) -> Weather,
+        seconds: f64,
+        mut impoundments: BTreeMap<u32, Impoundment>,
     ) -> Result<RunoffMap, Invalid> {
         let days = seconds / 86400.;
         let mut down = self.receiver.clone();
@@ -239,6 +318,14 @@ impl SurfaceRoutes {
                     continue;
                 }
             }
+            if let Some(section) = impoundments.get_mut(&(i as u32)) {
+                section.stored_m3 = volume.min(section.capacity_m3);
+                balance.channel_storage_m3 += section.stored_m3;
+                volume -= section.stored_m3;
+                if volume == 0. && section.capacity_m3 > 0. {
+                    down[i] = -1;
+                }
+            }
             if down[i] >= 0 {
                 reaches[down[i] as usize].inflow_m3 += volume;
             }
@@ -262,6 +349,8 @@ impl SurfaceRoutes {
                     .get(&r.cell)
                     .filter(|b| b.excess_m3 > 0.)
                     .map_or(r.local_m3 + r.inflow_m3, |b| b.excess_m3);
+                let volume =
+                    (volume - impoundments.get(&r.cell).map_or(0., |s| s.stored_m3)).max(0.);
                 let area = r.area_m2;
                 reaches[i].discharge_m3_s = volume / seconds;
                 reaches[j as usize].inflow_m3 += volume;
@@ -279,6 +368,7 @@ impl SurfaceRoutes {
             return Err(Invalid("unbalanced runoff"));
         }
         Ok(RunoffMap {
+            impoundments,
             reaches,
             basins,
             balance,
