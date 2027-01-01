@@ -209,7 +209,7 @@ int main(int argc, char** argv) {
     bool beltView = false;
     looks::Layers layers;
     auto fragments = looks::Fragments::Unsupported;
-    bool stream = false;
+    bool stream = false, signedHeights = false;
     looks::StreamFeatures features;
 #ifdef BODIES_HAS_PLACEMENT
     auto scatter = looks::Scatter::Unsupported;
@@ -226,6 +226,7 @@ int main(int argc, char** argv) {
             fragments = looks::registerFragments(module);
             stream = module.supports("ray","planet",{"scatter-v1","scatter-layered","scatter-prototypes","scatter-stream"})
                 && !qEnvironmentVariableIsEmpty("SPLATIVERSE_REGION_WORKER");
+            signedHeights = module.supports("ray","planet",{"height-source-v1"});
             features.finish = stream && module.supports("ray","planet",{"ground-finish-v1"});
             features.solid = stream && module.supports("ray","planet",{"scatter-solid-stream"});
             features.detail = stream && module.supports("ray","planet",{"scatter-detail-v1"});
@@ -340,6 +341,9 @@ int main(int argc, char** argv) {
     }
     QHash<QString,QJsonObject> catalogue;
     for (const auto v : bodies) catalogue.insert(v.toObject()["id"].toString(),v.toObject());
+    const auto profile = qgetenv("SPLATIVERSE_PLANET_PROFILE");
+    const auto host = QJsonDocument::fromJson(profile).object()["body"].toString();
+    if (!profile.isEmpty() && host.isEmpty()) return fail("Planet profile needs a body");
     const auto asked = options.positionalArguments();
     for (const auto& id : asked.isEmpty() ? all : asked) {
         wish.summary = !preview.isEmpty() && preview != id;
@@ -350,6 +354,24 @@ int main(int argc, char** argv) {
                 return looks::layers(bodies, kept, body, radiusM, epoch, layers, wish.maps, record, notices);
             };
         }
+        wish.heightRevision.clear();
+        QJsonObject files;
+        if (!host.isEmpty() && host == id && !wish.names && !wish.summary && wish.place != "globe" && wish.place != "moons") {
+            if (!signedHeights) return fail("Planet profile requires Ray height-source-v1");
+#ifdef BODIES_HAS_HEIGHT_SOURCE
+            try {
+                const auto offer = looks::heightSource(bodies,body,epoch.value_or(0));
+                const auto bytes = QJsonDocument(offer).toJson(QJsonDocument::Compact);
+                wish.heightRevision = QString::fromLatin1(QCryptographicHash::hash(bytes,QCryptographicHash::Sha256).toHex());
+                files["planet.height"] = QString::fromUtf8(bytes);
+                out["heightSource"] = offer;
+            } catch (const std::exception& error) {
+                return fail(QString::fromUtf8(error.what()));
+            }
+#else
+            return fail("Planet profile requires the Rust terrain provider");
+#endif
+        }
         auto made = [&] {
             if (body["kind"] != "belt") return looks::scene(bodies, id, options.value("scenes"), wish);
             const auto star = catalogue.value(body["parent"].toString());
@@ -357,12 +379,11 @@ int main(int argc, char** argv) {
             out["debris"] = distribution;
             return looks::debrisView(body,star,distribution,wish,beltView);
         }();
-        QJsonObject files;
         if (!qgetenv("SPLATIVERSE_MINERAL_FINISH").isEmpty())
             out["groundFinish"] = QJsonObject{{"status","fallback"},{"reason",
                 qgetenv("SPLATIVERSE_MINERAL_FINISH")=="off" ? "Offer disabled" :
                 !stream ? "No surface stream" : !features.finish ? "No ground-finish-v1" : "No eligible mineral source"}};
-        if (made.refused.isEmpty() && !wish.names && stream) {
+        if (made.refused.isEmpty() && !wish.names && stream && wish.heightRevision.isEmpty()) {
             try {
                 // A kept catalogue's drawn values are authoritative. Leave
                 // generated catalogues unmarked to replay full-precision draws.
@@ -428,7 +449,7 @@ int main(int argc, char** argv) {
                 if (!made.terrain.isEmpty()) out["terrain"] = made.terrain;
                 if (!made.directionalLights.isEmpty()) out["directionalLights"] = made.directionalLights;
                 if (!made.render.isEmpty()) out["render"] = made.render;
-                if (!stream) {
+                if (!stream && wish.heightRevision.isEmpty()) {
                     looks::attachFragments(bodies,body,epoch.value_or(0),fragments,made,files,out);
 #ifdef BODIES_HAS_PLACEMENT
                     looks::attachPatch(bodies,body,epoch.value_or(0),scatter,material,made,files,out,options.value("life-entity"));

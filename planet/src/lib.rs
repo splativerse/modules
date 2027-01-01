@@ -73,6 +73,24 @@ pub struct Source {
     pub recipe: Recipe,
     pub relief: Option<Arc<Relief>>,
 }
+impl Source {
+    /// Resolve the relief asset selected by the host, never by scene contents.
+    pub fn local(recipe: Recipe) -> Result<Self, Invalid> {
+        use std::io::Read;
+        let relief = if recipe.detail_pct == 0 {
+            None
+        } else {
+            let path = std::env::var_os("SPLATIVERSE_PLANET_RELIEF")
+                .ok_or(Invalid("missing relief sample"))?;
+            let mut bytes = Vec::new();
+            std::fs::File::open(path)
+                .and_then(|f| f.take(2 * 1024 * 1024 + 1).read_to_end(&mut bytes))
+                .map_err(|_| Invalid("unreadable relief sample"))?;
+            Some(Arc::new(Relief::decode(&bytes)?))
+        };
+        Ok(Self { recipe, relief })
+    }
+}
 pub struct Terrain {
     id: String,
     grit: Option<Noise>,
@@ -184,7 +202,12 @@ impl Terrain {
             x as f64 / extent as f64,
             z as f64 / extent as f64,
         );
-        let h = self.observe(up.to_array(), 0.)?.height_m;
+        self.ground(up.to_array())
+    }
+    /// Final signed height in metres. Cell size must never move a shared vertex.
+    pub fn ground(&self, direction: [f64; 3]) -> Result<f32, Invalid> {
+        let h = self.observe(direction, 0.)?.height_m;
+        let up = V::from_array(direction);
         if h <= 0. {
             return Ok(h as f32);
         }

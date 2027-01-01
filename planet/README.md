@@ -8,7 +8,7 @@ Coordinates use +Y north, +Z at longitude zero and +X east.
 
 This version supports mixed land and water on solid plate worlds. It
 implements the controls in [Recipe](src/lib.rs). Other geology, weather,
-ocean dynamics and renderer integration are separate work.
+and ocean dynamics are separate work.
 
 ## Reproduce the Mixed coast comparison
 
@@ -66,3 +66,34 @@ an incompatible radius separately from a different host or an
 unresolved radial direction. The standalone provider can return a 65 × 65
 page for levels 0 through 16. Observing the field in the sampler does
 not yet establish that a renderer consumed those pages.
+
+## Deliver signed heights to Ray
+
+Build the optional library with `cargo build --locked --release -p planet-height`.
+Use Looks built with the patch providers and a Ray advertising
+`planet height-source-v1`. In the same environment as the sampling
+check set `SPLATIVERSE_HEIGHT_PROVIDER` to the absolute path of the
+trusted library (on Linux, `target/release/libplanet_height.so`).
+Use a host whose radius and sea fraction match the recipe. Leave
+`SPLATIVERSE_PLANET_PROFILE` unset for ordinary sessions.
+
+Looks asks the graph for the selected body's `planet.surface` record and
+publishes the owner, revision, recipe and terrain identity as `planet.height`.
+The camera address binds the SHA-256 of those bytes. The native sampler
+reconstructs and checks the identity, including the relief digest, before
+sharing a read-only survey across Ray's tile jobs. There is no per-vertex
+process launch or JSON decoding. The executable path comes from the host.
+
+Ray requests unit directions for its own tile layouts. The sampler gives
+the same final elevation at each coincident point, independent of LOD.
+At the coast, the finished surface preserves negative bed heights and
+applies the Studies 1 cm minimum on dry ground. Compare point probes with
+`probes.json` from the reference generator. Use `reference.json` for raw
+plate observations and the original footprint filters.
+
+The current Looks binding supports partial water coasts at the nominal
+Earth radius. It excludes placement tied to the legacy plate survey.
+Local weather and wave optics remain Ray's own. The hash in
+`whereami` identifies the loaded snapshot. With `RAY_LOG_LAND=1`,
+`terrain.heightPages` reports resident grids beneath the observer,
+their selection state and their surface hashes after inundation.

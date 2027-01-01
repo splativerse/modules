@@ -204,6 +204,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "planet-height"
+version = "0.1.0"
+dependencies = [
+ "planet",
+ "serde",
+ "serde_json",
+ "splat-provider",
+]
+
+[[package]]
 name = "plantae"
 version = "0.1.0"
 dependencies = [

@@ -39,7 +39,9 @@ struct Map {
     QJsonObject metadata;
     Map(QString path, QString why = {}) : file(path), reason(why) {}
 };
+QJsonObject heightSource(const QJsonArray& bodies, const QJsonObject& body, double seconds);
 struct Wish {
+    QString heightRevision; // SHA-256 of the signed height provider snapshot
     bool names = false; // quick, and good only to know which places there are
     bool summary = false; // quick epoch row without renderer preview bindings
     bool pairPreview = false;

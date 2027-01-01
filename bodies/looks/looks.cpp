@@ -560,7 +560,9 @@ looks::Scene looks::scene(const QJsonArray& bodies, const QString& id, const QSt
     // A local clearing on an old renderer cannot exclude distant stands.
     const bool profiled = body.contains("biosphere-key") || body.contains("biosphere");
     const auto occupancy = value(body, "biosphere").toString();
-    const bool excludePlants = wish.suppressVegetation || (profiled && occupancy != "established");
+    // Placement still samples legacy plates. Do not put that population on a different shore.
+    const bool supplied = !wish.heightRevision.isEmpty();
+    const bool excludePlants = supplied || wish.suppressVegetation || (profiled && occupancy != "established");
     if (excludePlants && !(fromSpace ? wish.space : wish.bare))
         return {{}, {}, {}, {}, {}, "This renderer cannot exclude preview vegetation for " + id + "."};
     auto light = lightOf(star, value(round, "orbit").toDouble(), value(body, "light").toDouble(), fromSpace);
@@ -717,7 +719,8 @@ looks::Scene looks::scene(const QJsonArray& bodies, const QString& id, const QSt
     const int percent = plates.percent;
     // Ray's full-sea tangent frame is at the equator on the prime meridian.
     const Share ocean{{0, 0, planetRadius}, 0, 0, 1.2}; // 3 m including eye height
-    const auto& own = continuous ? ocean : shareOf(percent);
+    const Share approachOrigin{{0, 0, planetRadius}, 0, 0, 9000};
+    const auto& own = supplied ? approachOrigin : continuous ? ocean : shareOf(percent);
     const auto frame = wet ? Frame({own.start[0], own.start[1], own.start[2]}, planetRadius) :
                        mapped ? Frame({0, 0, 1}, planetRadius) : mountains;
     using places::operator*;
@@ -728,8 +731,14 @@ looks::Scene looks::scene(const QJsonArray& bodies, const QString& id, const QSt
     const auto here = spotOf(shore);
     const auto share = plates.share();
     if (wet) {
-        terrain = plates.terrain();
+        terrain = supplied ? "1-height-" + wish.heightRevision : plates.terrain();
         if (radius) terrain += "-r" + QString::number(*radius);
+    }
+    if (supplied) {
+        if (!waterCycle || ground != Ground::Sea || continuous || !text.contains("(landforms plates)"))
+            return {{}, {}, {}, {}, {}, "Signed terrain needs a partial liquid water coast."};
+        text.replace("(landforms plates)", "(height-source \"planet.height\" \"" + wish.heightRevision + "\")");
+        terrainInfo = {{"heightSource",wish.heightRevision},{"radiusExplicit",false},{"referenceRadiusM",planetRadius}};
     }
     const QString surface = wet && !continuous ? "coast" : "surface";
     // The orbits tab says over which latitude the sun stands. The hour is chosen: a
@@ -868,6 +877,7 @@ looks::Scene looks::scene(const QJsonArray& bodies, const QString& id, const QSt
         : wish.place == "orbit" ? "in orbit, where the sun stands " + plain(over / degree, 0) + " degrees high over the ground below."
         : wish.place == "home" ? "a valley, at the hour when the sun stands low at the " + surface + "."
         : (wet ? "a coast in the morning, with the sun " : "a summit in the morning, with the sun ") + plain(sky::seen(now.sun, here).height / degree, 0) + " degrees high.")};
+    if (supplied) said[0] = "The terrain provider supplies the coast of " + id + ". Ray uses its local weather and wave models.";
     if (continuous) {
         said[0] = "The sea covers all of " + id + (radius
             ? QString(". Ray applies a radius of %1 m and estimates the seabed.").arg(*radius)
@@ -932,12 +942,13 @@ looks::Scene looks::scene(const QJsonArray& bodies, const QString& id, const QSt
         if (ground == Ground::Frozen) said << (open ? "The sea is solid. In this renderer the sea stays open." : "The sea is solid.");
         const double states = value(body, "sea").toDouble(-1);
         if (!facetNote.isEmpty()) said << facetNote.trimmed();
-        if (continuous) said << "There is no coastline.";
+        if (supplied) said << "Local placement is unavailable on this terrain source.";
+        else if (continuous) said << "There is no coastline.";
         else if (states * 100 > mostSea + .5) said << "Its sea covers " + percentOf(states) + " of the ground. In Ray it is 95 %, the most there is.";
         else if (states >= 0 && states * 100 < leastSea - .5) said << "Its sea covers " + percentOf(states) + " of the ground. In Ray it is 3 %, the least there is.";
         else if (states >= 0) said << "Its sea covers " + percentOf(states) + " of the ground, but the coasts are Ray's own.";
     }
-    if (profiled && !coastalPlants) {
+    if (profiled && !coastalPlants && !supplied) {
         if (wish.suppressVegetation) said << "Vegetation is disabled because the local population is unavailable.";
         else if (occupancy == "sterile") said << "The biosphere profile marks this world sterile. Vegetation is disabled.";
         else if (excludePlants) said << "Biosphere occupancy is unknown. Vegetation is disabled.";
@@ -999,7 +1010,7 @@ looks::Scene looks::scene(const QJsonArray& bodies, const QString& id, const QSt
         primary["id"] = star["id"];
         preview = {{"primary",primary},{"directional",directional.last()}};
     }
-    const QString groundName = mapped || radius ? terrain : continuous ? "continuous sea" : wet ? "coasts " + share : "mountains";
+    const QString groundName = mapped || radius || supplied ? terrain : continuous ? "continuous sea" : wet ? "coasts " + share : "mountains";
     return {text, table, lights, groundName, said, {}, stand, true, illumination, render.records, terrainInfo, directional, preview,
             profiled && coastalPlants && !radius && !bareSurface ? percent : 0};
 }

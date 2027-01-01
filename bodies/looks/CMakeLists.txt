@@ -9,7 +9,8 @@ add_executable(looks main.cpp sheet.cpp debris.cpp fragments.cpp stream.cpp mine
 target_link_libraries(looks PRIVATE looks_of_bodies substrate_sites surface_adapter fragment_shapes bodies_sheet_patterns)
 
 if(TARGET ground_patch)
-    target_compile_definitions(looks PRIVATE BODIES_HAS_FINISH)
+    target_sources(looks PRIVATE height_source.cpp)
+    target_compile_definitions(looks PRIVATE BODIES_HAS_FINISH BODIES_HAS_HEIGHT_SOURCE)
     target_link_libraries(looks PRIVATE ground_patch)
 endif()
 
@@ -48,6 +49,8 @@ add_test(NAME looks COMMAND looks_test ${CMAKE_CURRENT_SOURCE_DIR}/scenes kept.j
 set_tests_properties(looks PROPERTIES FIXTURES_REQUIRED kept)
 if(Python3_FOUND)
     if(TARGET ground_patch)
+        add_test(NAME looks-height-source COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/height_test.py
+                 $<TARGET_FILE:system> $<TARGET_FILE:looks> $<TARGET_FILE:sample> ${CMAKE_CURRENT_SOURCE_DIR}/scenes)
         add_test(NAME looks-mineral-finish COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/finish_test.py
                  $<TARGET_FILE:system> $<TARGET_FILE:looks> ${CMAKE_CURRENT_SOURCE_DIR}/scenes $<TARGET_EXISTS:land_sites>)
     endif()

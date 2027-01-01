@@ -76,6 +76,13 @@ console.log({ sea, coast, gorges: gorges.length })
 write('reference.json', JSON.stringify({ revision, params, sea, sites, coast }))
 const { tileSource } = await load('tiles')
 const source = tileSource(params)
+// Point heights on the finished surface include a 1 cm dry-side floor.
+// Filtered plate observations above are a different observable.
+const probes = [...sites.filter((site) => site.footprint === 0), coast].map(({ up }) => ({
+  up,
+  height: source.ground(up),
+}))
+write('probes.json', JSON.stringify(probes))
 const pages = []
 for (const level of [0, 4, 9, 16]) {
   const n = 65536 / 2 ** level
