@@ -7,6 +7,7 @@ use std::fmt::Write;
 
 pub(super) enum Palette {
     Individuals,
+    Forest { pieces: bool },
     Stands { pieces: bool, brush: bool },
     Tall { pieces: bool, fitted: bool },
 }
@@ -47,8 +48,10 @@ pub(super) fn palette(seed: u64, style: Palette) -> Value {
         }
     );
     let plant = |kind: &str, variant, ((mut obj, mtl), ranges): plantae::mesh::GroupedMesh| {
-        if matches!(style, Palette::Tall { pieces: true, .. })
-            || (kind == "stand" && matches!(style, Palette::Stands { pieces: true, .. }))
+        if matches!(
+            style,
+            Palette::Tall { pieces: true, .. } | Palette::Forest { pieces: true }
+        ) || (kind == "stand" && matches!(style, Palette::Stands { pieces: true, .. }))
         {
             if fitted && kind == "stand" && variant == 1 {
                 writeln!(obj, "# ray-aggregate-v1").unwrap();
@@ -67,6 +70,14 @@ pub(super) fn palette(seed: u64, style: Palette) -> Value {
     let mut models = Vec::new();
     for variant in 0..2 {
         let key = seed.wrapping_add(variant);
+        if matches!(style, Palette::Forest { .. }) {
+            use plantae::mesh::forest;
+            models.push(plant("fern", variant, forest::fern(key)));
+            models.push(plant("shrub", variant, forest::shrub(key, variant == 1)));
+            models.push(plant("deadwood", variant, forest::deadwood(key)));
+            models.push(plant("litter", variant, forest::litter(key, variant == 1)));
+            continue;
+        }
         for (kind, form) in [("tuft", tuft), ("short", Grass::Grama)] {
             let (_, organs) = seed_grass(key, 0.85, 1., form).unwrap();
             if !matches!(style, Palette::Individuals) && kind == "tuft" {

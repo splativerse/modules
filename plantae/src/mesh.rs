@@ -1,6 +1,7 @@
 //! Illustrative geometry in metres. Y is up, X east and -Z north.
 //! These are open, thin surfaces for inspection, without wind or LOD.
 
+pub mod forest;
 use super::{Growth, Stream, Vector};
 use std::f64::consts::{PI, TAU};
 use std::fmt::Write;

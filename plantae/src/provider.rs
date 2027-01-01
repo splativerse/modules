@@ -61,3 +61,88 @@ mod tests {
         }
     }
 }
+
+/// A bounded living cohort for the existing live crown palette. Development
+/// is normalized as in Studies plantae/src/lifecycle.js, never elapsed years.
+pub struct Shedding;
+
+#[derive(Debug, Copy, Clone)]
+pub struct Cohort {
+    pub development: f64,
+    pub stage: &'static str,
+    pub damage: f64,
+    pub needle: bool,
+}
+
+impl Provider for Shedding {
+    const NAME: &'static str = "plantae.shedding";
+    const REVISION: u32 = 1;
+    type Input = crate::foliage::Name;
+    type Output = Cohort;
+
+    fn generate(seed: u64, name: Self::Input) -> Result<Cohort, Invalid> {
+        use splat_provider::seed::{keyed, unit};
+        let profile = name.profile().ok_or(Invalid("parent foliage"))?;
+        // Until terminal forms have regional contacts, only established
+        // live trees supply these surface deposits.
+        let development = 48. + 45. * unit(keyed(seed, Self::NAME.as_bytes()));
+        Ok(Cohort {
+            development,
+            stage: if development < 57. {
+                "Mature"
+            } else {
+                "Decline"
+            },
+            damage: ((development - 57.) / 36.).clamp(0., 1.),
+            needle: profile.kind == crate::foliage::Kind::Needle,
+        })
+    }
+}
+
+/// Metres at the contact and top of a shared founder. The radius of a
+/// shrub describes its base. Detached material must fit the entire disk.
+pub struct GroundForm {
+    pub kind: &'static str,
+    pub radius: f64,
+    pub height: f64,
+    pub variant: u8,
+}
+
+impl GroundForm {
+    pub fn shrub(seed: u64) -> Self {
+        use splat_provider::seed::{mixed, unit};
+        Self {
+            kind: "shrub",
+            radius: 0.075,
+            height: 0.32 + 0.39 * unit(mixed(seed)),
+            variant: (mixed(seed ^ 1) & 1) as u8,
+        }
+    }
+    pub fn fern(seed: u64) -> Self {
+        use splat_provider::seed::{mixed, unit};
+        Self {
+            kind: "fern",
+            radius: 0.055,
+            height: 0.21 + 0.27 * unit(mixed(seed)),
+            variant: (mixed(seed ^ 1) & 1) as u8,
+        }
+    }
+    pub fn stick(seed: u64) -> Self {
+        use splat_provider::seed::{mixed, unit};
+        Self {
+            kind: "deadwood",
+            radius: 0.1,
+            height: 0.024 + 0.016 * unit(mixed(seed)),
+            variant: (mixed(seed ^ 1) & 1) as u8,
+        }
+    }
+    pub fn litter(seed: u64, parent: Cohort) -> Self {
+        use splat_provider::seed::{mixed, unit};
+        Self {
+            kind: "litter",
+            radius: 0.075,
+            height: 0.011 + 0.006 * unit(mixed(seed)),
+            variant: parent.needle as u8,
+        }
+    }
+}

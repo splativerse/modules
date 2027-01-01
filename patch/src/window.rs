@@ -1,5 +1,6 @@
 //! Resolve a bounded disk on the tangent cube. Each plot supplies proposals
 //! independently. Clip by centre only after resolving footprint contacts.
+mod forest;
 mod layers;
 use botanist::provider::RootTrials;
 use lithos::provider::FragmentTrials;
@@ -16,6 +17,8 @@ pub(crate) struct Window {
     sphere: f64,
     side: u32,
     plots: Vec<Plot>,
+    #[serde(default)]
+    forests: Vec<forest::Cell>,
     layers: Option<layers::Layers>,
     // Half-open global owner bounds. Neighbours outside still compete.
     draw: Option<[u32; 5]>,
@@ -33,6 +36,7 @@ struct Plot {
     materials: Option<[u8; 4]>,
     plants: Option<[f64; 2]>,
     canopy: Option<f64>,
+    forest: Option<usize>,
 }
 
 struct Candidate {
@@ -171,12 +175,13 @@ fn nearby(key: Bucket) -> impl Iterator<Item = Bucket> {
 
 // Within a layer, an eligible larger disk reserves priority even if
 // another disk beats it. This local rule bounds the dependency chain.
-// Only admitted rocks block the plant layer.
+// Only admitted stones and deposits occupy ground before recruitment.
 fn layer(c: &Candidate) -> u8 {
     match c.kind {
         "stone" => 0,
-        "short" => 2,
-        _ => 1,
+        "litter" | "deadwood" => 1,
+        "short" => 3,
+        _ => 2,
     }
 }
 
@@ -187,19 +192,27 @@ fn resolve(rows: &mut [Candidate], work: &mut layers::Work) {
             buckets.entry(bucket(c.point)).or_default().push(i);
         }
     }
+    let deposits = rows.iter().any(|r| layer(r) == 1);
     let fine = rows.iter().any(|r| r.kind == "short");
     for (source, target, reason) in [
         (0, 0, "stone_priority"),
         (0, 1, "stone_contact"),
-        (1, 1, "root_priority"),
+        (1, 1, "deposit_priority"),
         (0, 2, "stone_contact"),
-        (1, 2, "protected_root"),
-        (2, 2, "short_priority"),
+        (1, 2, "surface_deposit"),
+        (2, 2, "root_priority"),
+        (0, 3, "stone_contact"),
+        (1, 3, "surface_deposit"),
+        (2, 3, "protected_root"),
+        (3, 3, "short_priority"),
     ] {
-        if target == 2 && !fine {
+        if !deposits && (target == 1 || source == 1) {
+            continue;
+        }
+        if target == 3 && !fine {
             break;
         }
-        if source == 2 {
+        if source == 3 {
             layers::shade(rows, work);
         }
         let mut conflicts = Vec::new();
@@ -258,7 +271,16 @@ impl Window {
         if rows.iter().any(|r| r.kind == "stone") {
             generators.insert(FragmentTrials::NAME, FragmentTrials::REVISION);
         }
-        if rows.iter().any(|r| r.kind != "stone") {
+        if rows.iter().any(|r| r.extra.source.is_some()) {
+            use botanist::understory::ForestFloor;
+            use plantae::provider::Shedding;
+            generators.insert(ForestFloor::NAME, ForestFloor::REVISION);
+            generators.insert(Shedding::NAME, Shedding::REVISION);
+        }
+        if rows
+            .iter()
+            .any(|r| matches!(r.kind, "tuft" | "flower" | "short"))
+        {
             if self.layers.as_ref().is_some_and(|l| l.tallgrass) {
                 generators.insert(TallMeadow::NAME, TallMeadow::REVISION);
             } else {
@@ -294,8 +316,12 @@ impl Window {
                 let counts = decisions.entry(r.kind).or_default();
                 *counts.entry(r.reason).or_default() += 1;
                 if r.reason == "admitted" {
-                    placements.push(json!({"id":r.id,"owner":owner,"uv":uv,
-                                          "kind":r.kind,"height_m":r.height}));
+                    let mut placement = json!({"id":r.id,"owner":owner,"uv":uv,
+                                          "kind":r.kind,"height_m":r.height});
+                    if let Some(source) = &r.extra.source {
+                        placement["variant"] = json!(source.variant);
+                    }
+                    placements.push(placement);
                 }
             }
             return Ok(json!({"value":placements.len(),"placements":placements,
@@ -319,6 +345,12 @@ impl Window {
             });
             if let Some(l) = &self.layers {
                 l.describe(r, &rows, &mut decision);
+                // The blocking deposit can lie just outside the inspection disk.
+                if let Some(i) = r.blocker.filter(|&i| layer(&rows[i]) == 1) {
+                    if let Some(source) = &rows[i].extra.source {
+                        decision["blocked_by_parent"] = json!(source.id);
+                    }
+                }
                 if admitted {
                     work.occupied += std::f64::consts::PI * r.radius * r.radius;
                 }
@@ -342,6 +374,40 @@ impl Window {
 mod tests {
     use super::*;
 
+    #[test]
+    fn only_admitted_deposits_reserve_ground() {
+        let candidate = |kind: &'static str, x: f64, radius| Candidate {
+            id: kind.into(),
+            owner: [0; 3],
+            uv: [0.; 2],
+            point: [x, 0., 0.],
+            kind,
+            radius,
+            height: 0.04,
+            draw: 0.,
+            probability: 1.,
+            reason: "admitted",
+            blocker: None,
+            extra: Default::default(),
+        };
+        for root in ["fern", "shrub", "tuft", "short"] {
+            let mut rows = [candidate("litter", 0., 0.075), candidate(root, 0.1, 0.09)];
+            resolve(&mut rows, &mut Default::default());
+            assert_eq!(
+                (rows[1].reason, rows[1].blocker),
+                ("surface_deposit", Some(0))
+            );
+            let mut rows = [
+                candidate("deadwood", 0., 0.1),
+                candidate(root, 0.1, 0.09),
+                candidate("stone", -0.11, 0.06),
+            ];
+            resolve(&mut rows, &mut Default::default());
+            assert_eq!(rows[0].reason, "stone_contact");
+            assert_eq!(rows[1].reason, "admitted");
+        }
+    }
+
     // Independent all-pairs enumeration, with no spatial index or
     // dependence on iteration order. Check blockers as well as admissions.
     #[test]
@@ -354,6 +420,7 @@ mod tests {
                 seed: (n + 700).to_string(),
                 plants: Some([0.9, 1.0]),
                 canopy: None,
+                forest: None,
                 stone: Some([0.8, 0.0]),
                 materials: None,
             };

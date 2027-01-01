@@ -1,5 +1,6 @@
 #include "region_population.h"
 #include "cube_grid.h"
+#include "population_key.h"
 #include "ground_disk.h"
 #include "ground_cover.h"
 #include "land_site.h"
@@ -79,7 +80,7 @@ struct Field {
     RegionPlot& at(int x,int z) { return plots[(z+1)*side+x+1]; }
 
     std::string pageKey(int face,int x,int z) const {
-        return faces[face]+"/"+std::to_string(x)+"/"+std::to_string(z);
+        return populationPage(faces[face],x,z);
     }
 
     // Project the same point into this cell's own chart, including
@@ -282,7 +283,7 @@ RegionPopulation resolveRegion(graph::Graph& world, graph::Entry& host, const Re
         region.x >= faceRegions || region.z >= faceRegions || !(scale > 0 && scale*width*faceRegions/2 <= 1e9))
         throw std::invalid_argument("Invalid level-zero region or unsupported body radius");
 
-    const auto key = graph::keyed(graph::keyed(graph::keyed(host.seed,reality),revision),host.id);
+    const auto key = populationKey(host,reality,revision);
     Field field;
     field.pitchM = pitch*scale;
     // A borrowed root must see the same footprint on both sides of a
@@ -299,7 +300,7 @@ RegionPopulation resolveRegion(graph::Graph& world, graph::Entry& host, const Re
     field.border = region.halo.has_value() && (!woodyOnly || compete);
     field.ownerHalo = region.ownerHalo;
     for (int face=0; face<6; ++face) {
-        field.faces[face] = "land/1/"+std::to_string(key)+"/"+std::to_string(face);
+        field.faces[face] = populationFace(key,face);
         field.soilSeeds[face] = graph::keyed(key,field.faces[face]);
     }
     graph::Providers land;
@@ -355,7 +356,7 @@ RegionPopulation resolveRegion(graph::Graph& world, graph::Entry& host, const Re
         }
         if (!plot.growth && !plot.community) continue;
         const auto& cell = *plot.owner;
-        const auto id = field.pageKey(cell.face,cell.x/span,cell.z/span)+"/"+std::to_string(cell.z%span*span+cell.x%span);
+        const auto id = populationCell(field.faces[cell.face],cell.x,cell.z);
         // One estimate per occupied plot, including on strided parent
         // surveys. Keep authored clearings out of unresolved footprints.
         const double cx=(col+.5)*field.pitchM, cz=(row+.5)*field.pitchM;

@@ -21,6 +21,9 @@ enum Request {
         obj: String,
     },
     Palette,
+    ForestPalette {
+        pieces: bool,
+    },
     StandPalette {
         #[serde(default)]
         brush: bool,
@@ -100,6 +103,9 @@ fn evaluate(seed: u64, request: Request) -> Value {
         Request::Spectrum { obj } => {
             let gains = palette::spectrum(&obj);
             json!({"value": u8::from(gains.is_some()), "bands": gains})
+        }
+        Request::ForestPalette { pieces } => {
+            palette::palette(seed, palette::Palette::Forest { pieces })
         }
         Request::Palette => palette::palette(seed, palette::Palette::Individuals),
         Request::StandPalette { pieces, brush } => {

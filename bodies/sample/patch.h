@@ -6,13 +6,16 @@
 #include <string_view>
 
 namespace patch {
-inline constexpr double infillSupportM=1.25, minFaceComponent=.55;
+// Surface debris adds two potential 20 cm contacts between rock and root.
+inline constexpr double infillSupportM=1.25, depositSupportM=.40, minFaceComponent=.55;
 // Active only during one synchronous regional sample. Inspection uses the disk.
 using DrawBounds = std::array<int,5>;
 struct WindowGrid {
     double radiusM;
     DrawBounds bounds{};
     QJsonObject terrain;
+    bool forest = false;
+    std::string revision = "1";
 };
 struct Selection {
     std::set<std::string> names;

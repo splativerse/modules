@@ -1,6 +1,10 @@
 #include "patch.h"
 #include "cube_grid.h"
 #include "frames.h"
+#ifdef BODIES_HAS_COMMUNITY
+#include "community.h"
+#include "population_key.h"
+#endif
 #include "../modules/surface/plates.h"
 #include <QJsonArray>
 #include <QScopedValueRollback>
@@ -16,6 +20,7 @@ using namespace land::cube;
 
 using Vector = std::array<double,3>;
 using Address = std::array<int,3>;
+using Sources = std::function<QJsonArray(Address,const Value&)>;
 
 Vector centreOfCell(Address address, double sphere) {
     const auto [face,x,z] = address;
@@ -25,7 +30,8 @@ Vector centreOfCell(Address address, double sphere) {
 // All plots in a survey cell use the same environmental observation.
 // Query order, viewport, requested filter and clip radius never enter it.
 QJsonObject habitat(Sample& outer, Entry& host, const Providers& rules, Address address,
-                    bool stones, bool plants, bool layers, double sphere, bool drawing, double& resolution) {
+                    bool stones, bool plants, bool layers, double sphere, bool drawing, double& resolution,
+                    const Sources& sources) {
     auto point = outer.point;
     point.frame = host.id;
     point.metres = centreOfCell(address,sphere);
@@ -63,6 +69,8 @@ QJsonObject habitat(Sample& outer, Entry& host, const Providers& rules, Address 
             const auto cover=answer["cover"].toObject();
             inputs["canopy"]=cover["canopy"];
             inputs["community"]=answer;
+            if (sources && cover["canopy"].toDouble()>0 && read("ray.terrain.wet-share").number==0.)
+                inputs["crowns"]=sources(address,community);
             if (community.number>0) inputs["plants"]=QJsonArray{cover["vigour"],community.number};
             return inputs;
         }
@@ -105,12 +113,29 @@ Observation window(Sample& s, Entry& host, const Providers& rules, QJsonObject& 
     // Over this small cap it exceeds .55, bounding the angular coordinate
     // gradient by 1/.55. Include three 20 cm contacts before clipping.
     // Infill adds a 45 cm crown and one short-root competition step.
-    const double support = infill ? infillSupportM : .60;
+    const bool forest=layers && rules.find("botanist.community") && (!grid || grid->forest);
+    const double support = (infill ? infillSupportM : .60)+(forest ? depositSupportM : 0.);
     const double margin = ((draw ? 0. : s.point.radius)+support)/(minFaceComponent*sphere*step);
     if (margin>subdivisions)
         return Observation::absent(Status::Unsupported,"Ground disk exceeds the supplied one-cell halo");
     const auto seed = keyed(keyed(host.seed,host.id),"ground/1");
-    QJsonArray plots, surveys;
+    QJsonArray plots, surveys, forests;
+    const auto disksOnGround=layers ? frames::groundDisks(s.graph,host) : std::vector<frames::GroundDisk>{};
+    Sources sources;
+#ifdef BODIES_HAS_COMMUNITY
+    // Expand only the touched cells, in their own chart, with the same
+    // identity as the regional population. Older palettes stay replayable.
+    if (forest) {
+        const auto reality=s.point.reality.empty() ? std::to_string(s.graph.seed) : s.point.reality;
+        const auto revision=grid ? grid->revision : (s.point.revision.empty() ? "1" : s.point.revision);
+        const auto key=land::populationKey(host,reality,revision);
+        sources=[&,key,provider=std::optional<land::Community>{}](Address cell,const Value& value) mutable {
+            if (!provider) provider=community(*rules.find("botanist.community"),
+                                             botanist::Pool::generate(host.id,"1",host.seed),false);
+            return crownSources(*provider,key,cell,value,sphere,disksOnGround);
+        };
+    }
+#endif
     std::map<Address,QJsonObject> cache;
     double resolution = subdivisions*step*sphere;
     // A nested terrain measurement must never replace the caller's evidence.
@@ -143,8 +168,14 @@ Observation window(Sample& s, Entry& host, const Providers& rules, QJsonObject& 
             const Address cell{face,x/subdivisions,z/subdivisions};
             auto [it,fresh] = cache.try_emplace(cell);
             if (fresh) {
-                it->second = habitat(s,host,rules,cell,stones,plants,layers,sphere,draw!=nullptr,resolution);
+                it->second = habitat(s,host,rules,cell,stones,plants,layers,sphere,draw!=nullptr,resolution,sources);
                 surveys.append(QJsonObject{{"cell",QJsonArray{face,cell[1],cell[2]}},{"inputs",it->second}});
+                const auto crowns=it->second.take("crowns").toArray();
+                if (!crowns.empty()) {
+                    it->second["forest"]=forests.size();
+                    const auto site=it->second["community"].toObject()["inputs"].toObject();
+                    forests.append(QJsonObject{{"crowns",crowns},{"moisture",site["moisture"]}});
+                }
             }
             auto plot = it->second;
             const auto owner = std::to_string(face)+"/"+std::to_string(x)+"/"+std::to_string(z);
@@ -157,6 +188,7 @@ Observation window(Sample& s, Entry& host, const Providers& rules, QJsonObject& 
     const QJsonArray centre{sphere*up[0],sphere*up[1],sphere*up[2]};
     QJsonObject request{{"op","window"},{"sphere",sphere},{"side",side},{"centre",centre},
                         {"radius",s.point.radius},{"plots",plots}};
+    if (!forests.isEmpty()) request["forests"]=forests;
     if (draw) {
         QJsonArray bounds;
         for (int i : *draw) bounds.append(i);
@@ -165,7 +197,7 @@ Observation window(Sample& s, Entry& host, const Providers& rules, QJsonObject& 
     }
     if (layers) {
         QJsonArray disks;
-        for (const auto& d : frames::groundDisks(s.graph,host)) {
+        for (const auto& d : disksOnGround) {
             const auto& [x,y,z] = d.up;
             const double distance = sphere*std::hypot(x-up[0],y-up[1],z-up[2]);
             if (distance > d.radiusM+s.point.radius+support+.1) continue;

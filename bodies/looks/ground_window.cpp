@@ -1,4 +1,5 @@
 #include "ground_window.h"
+#include "../sample/community.h"
 #include "../sample/cube_grid.h"
 #include "../sample/frames.h"
 #include "../sample/land_site.h"
@@ -127,38 +128,6 @@ namespace looks {
 std::optional<land::Community> GroundWindow::community(const botanist::Pool& pool) const {
     const auto* provider=providers.find("botanist.community");
     if (!provider) return {};
-    // Pool entries are visual references only. A palette change cannot
-    // seed, move or remove a single root.
-    std::map<QString,std::vector<botanist::Lineage>> trees;
-    for (const auto& l : pool.lineages)
-        if (l.stratum==botanist::Stratum::Canopy) trees[botanist::nameOf(l.form)].push_back(l);
-    if (trees.empty()) throw std::invalid_argument("Incomplete community palette");
-    return land::Community{*provider,pool.id,
-        [](const botanist::Entity& e){ return e.stratum==botanist::Stratum::Canopy ? .025*e.heightM : .04; },
-        [trees,tallgrass=tall](const graph::Value& value,const std::string& id,bool woodyOnly,double pitchM) {
-            const auto cover=std::static_pointer_cast<const QJsonObject>(value.whole)->value("cover").toObject();
-            land::RegionalStand stand{value.number,cover["canopy"].toDouble(),cover["crown_slots"].toInt(),{}};
-            if (!stand.canopy && (woodyOnly || !stand.ground)) return stand;
-            const auto seed=graph::keyed(graph::keyed(1,"botanist.population/1"),id);
-            const auto reply=patch::invoke(seed,{{"op","regional"},{"pitch_m",pitchM},{"cover",cover},{"woody_only",woodyOnly},{"tallgrass",tallgrass}});
-            stand.crownSlots=reply["crown_slots"].toInt();
-            for (const auto& item : reply["roots"].toArray()) {
-                const auto row=item.toArray();
-                const auto key="stand-1-"+row[0].toString().toStdString();
-                const botanist::Lineage* tree=nullptr;
-                if (row[1].toBool()) {
-                    const auto found=trees.find(row.at(6).toString());
-                    if (found==trees.end()) throw std::invalid_argument("Missing Botanist crown form in palette");
-                    const auto& variants=found->second;
-                    tree=&variants[graph::keyed(1,key)%variants.size()];
-                }
-                stand.roots.push_back({key,tree ? tree->id : "plantae.perennial",{},
-                    tree ? tree->form : botanist::Form::Tuft,tree ? botanist::Stratum::Canopy : botanist::Stratum::Ground,
-                    (row[2].toDouble()-.5)*pitchM,
-                    (.5-row[3].toDouble())*pitchM,
-                    row[4].toDouble(),row[5].toDouble(),!row[1].toBool()});
-            }
-            return stand;
-        }};
+    return patch::community(*provider,pool,tall);
 }
 }

@@ -389,7 +389,7 @@ void Selection::install(graph::Module& module, graph::Providers& providers, QJso
             } catch (const frames::Unavailable& why) {
                 return Observation::absent(why.status,why.what());
             }
-        },true,true,op=="community" ? "3" : substrate ? "2" : "1",method});
+        },true,true,(op=="community" || (community && layers)) ? "3" : substrate ? "2" : "1",method});
     };
     if (community && (names.contains("botanist") || names.contains("sward") || names.contains("ground-window")))
         throw std::invalid_argument("Select one ground community");
@@ -415,6 +415,7 @@ void Selection::install(graph::Module& module, graph::Providers& providers, QJso
             inputs.insert(inputs.end(),{{moisture,"1"},{cover,"1"},{"life.growth","1"}});
         if (community) {
             inputs.emplace_back("botanist.community","1");
+            if (!occupied) inputs.emplace_back(wet,"");
             if (names.contains("tallgrass")) inputs.emplace_back(growth,"m");
             inputs.emplace_back("bodies.land-liquid","1");
         }

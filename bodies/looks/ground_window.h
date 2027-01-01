@@ -12,7 +12,7 @@
 namespace looks {
 struct Prototypes;
 class RegionRecords;
-QJsonObject addGroundModels(Prototypes&, std::uint64_t seed, int standRevision, bool tall, bool pieces);
+QJsonObject addGroundModels(Prototypes&, std::uint64_t seed, int standRevision, bool tall, bool pieces, bool forest);
 // Callbacks refer to this registry and a single synchronous page request.
 class GroundWindow {
     graph::Providers providers;
@@ -24,14 +24,16 @@ class GroundWindow {
     const land::Region* current = nullptr;
     graph::Observation measure(const graph::Point&) const;
 public:
-    static constexpr double minDrawRadiusM=patch::infillSupportM*land::cube::faceRegions*
-        land::cube::cellsPerRegion/(patch::minFaceComponent*std::numbers::pi/2);
+    static constexpr double minDrawRadiusM(bool forest) {
+        return (patch::infillSupportM+(forest ? patch::depositSupportM : 0.))*land::cube::faceRegions*
+            land::cube::cellsPerRegion/(patch::minFaceComponent*std::numbers::pi/2);
+    }
     static constexpr int prototypeLimit=72;
     static constexpr int standPaletteSize=5*variants;
     GroundWindow() = default;
     GroundWindow(const GroundWindow&) = delete;
     void install(graph::Module&, const QJsonObject&, double radiusM, const QJsonObject& terrain);
-    void models(const QJsonObject&, int revision);
+    void models(const QJsonObject&, int revision, const std::string& terrainRevision);
     bool tallgrass() const { return tall; }
     bool tufts() const { return heights.contains({"tuft",1}); }
     bool stands() const { return heights.contains({"stand",0}); }

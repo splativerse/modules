@@ -237,6 +237,61 @@ with TemporaryDirectory() as tmp:
         assert set(mix) == {"pole", "compact", "branching"} and math.isclose(sum(mix.values()), 1)
     canopy = {k:v for k,_,v in records(trees)}
     assert canopy and canopy == {k:v for k,_,v in records(full) if k.startswith("stand-") and v[0]!="ground-tuft"}
+    # A closed canopy can shed material and shelter shrubs even though
+    # the field produced no meadow roots. Check across the page boundary.
+    other, opposite, repeated = run(native, north, upper, south)
+    assert repeated == disk
+    page_roots = {k for reply in (full, opposite) for k, _, _ in records(reply) if k.startswith("stand-")}
+    draws = placements(full) | placements(opposite)
+    floor = disk["groundWindow"]["patch"]
+    assert all(s["inputs"]["community"]["cover"]["density"] == 0 for s in floor["surveys"])
+    assert {"botanist.forest-floor", "plantae.shedding"} <= floor["generators"].keys()
+    assert "botanist.trials" not in floor["generators"]
+    overlap = other["groundWindow"]["patch"]
+    shared = [r for r in floor["decisions"] if math.dist(r["body_m"], overlap["centre_m"]) <= 2]
+    assert shared == [r for r in overlap["decisions"] if math.dist(r["body_m"],floor["centre_m"]) <= 2]
+    admitted = set()
+    for row in shared:
+        if row["kind"] == "stone":
+            continue
+        if row["kind"] in ("shrub","fern"):
+            assert 0 <= row["shade"] <= 1
+            assert row["sheltered_by"] in page_roots and "parent_id" not in row
+        else:
+            assert row["parent_id"] in page_roots
+            assert native["foliage"][row["parent_lineage"]] == row["parent_foliage"]
+            assert row["parent_stage"] == ("Mature" if row["parent_development"] < 57 else "Decline")
+            if row["kind"] == "litter":
+                assert row["variant"] == int(row["parent_foliage"] in
+                    ("Fir","Pine","Larch","Sequoia","Douglas fir"))
+        if row["admitted"]:
+            admitted.add(row["kind"])
+            assert draws[row["id"]][:2] == ("ground-"+row["kind"],row["variant"])
+    assert admitted == {"shrub","fern","litter","deadwood"}
+    # Partial cover lets the two layers compete. Every displaced root
+    # must touch an admitted deposit with a traceable parent tree.
+    edge = dict(south, **{k: [row[:5]+[.17,0.] for row in south[k]] for k in ("cells","halo")})
+    edge_reply, = run(native, edge)
+    claims = {r["id"]:r for r in edge_reply["groundWindow"]["patch"]["decisions"]}
+    displaced = [r for r in claims.values() if r["reason"] == "surface_deposit"]
+    assert {"tuft","short"} <= {r["kind"] for r in displaced}
+    for root in displaced:
+        drop = claims[root["blocked_by"]]
+        assert not root["admitted"] and drop["admitted"] and drop["kind"] in ("litter","deadwood")
+        assert root["blocked_by_parent"] == drop["parent_id"]
+        assert math.dist(root["body_m"],drop["body_m"]) <= root["radius_m"]+drop["radius_m"]
+    gap = dict(south, **{k: [row[:5]+[.3,0.] for row in south[k]] for k in ("cells","halo")})
+    opening, = run(native,gap)
+    opening = opening["groundWindow"]["patch"]
+    assert all(s["inputs"]["canopy"] == 0 for s in opening["surveys"])
+    assert {r["kind"] for r in opening["decisions"]} == {"stone","tuft","short","flower"}
+    cleared, = run(dict(native, catalogue=native["catalogue"]+[reserved]), south)
+    assert not cleared["groundWindow"]["patch"]["decisions"]
+    assert cleared["groundWindow"]["patch"]["skipped"] > 0
+    old = dict(native, detailModels={k:v for k,v in native["detailModels"].items()
+                                   if not k.startswith(("ground-shrub","ground-fern","ground-deadwood","ground-litter"))})
+    legacy, = run(old, south)
+    assert legacy["groundWindow"]["patch"]["decisions"] == [r for r in floor["decisions"] if r["kind"]=="stone"]
     # Reducing penetrable soil leaves part of a closed canopy open to grass.
     mixed = dict(plain, **{k: [row[:-1]+[0.45] for row in lower[k]] for k in ("cells", "halo")})
     mixed_page, = run(native, mixed)
@@ -289,7 +344,7 @@ with TemporaryDirectory() as tmp:
             if name in ("ground-tuft", "ground-flower"):
                 assert (int(x//4), int(z//4)) not in covered
     grouped = community(version='community-v2')
-    assert grouped["standRevision"] == 1 and len(grouped["detailModels"]) == 10
+    assert grouped["standRevision"] == 1 and len(grouped["detailModels"]) == 18
     stand_page, detailed, coarse = run(grouped, dict(dry, placementAudit=True),
                                      dict(dry, detail=[32,0,48,16], placementAudit=True),
                                      dict(dry, woodyOnly=True, facts=False))

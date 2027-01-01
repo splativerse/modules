@@ -10,11 +10,15 @@ namespace {
 QString nameOf(const QString& kind) { return "ground-"+kind; }
 }
 
-QJsonObject addGroundModels(Prototypes& resources,std::uint64_t seed,int standRevision,bool tall,bool pieces) {
+QJsonObject addGroundModels(Prototypes& resources,std::uint64_t seed,int standRevision,bool tall,bool pieces,bool forest) {
     const auto request=tall ? QJsonObject{{"op","tallpalette"},{"pieces",pieces},{"fitted",standRevision==2}} :
                        standRevision ? QJsonObject{{"op","standpalette"},{"pieces",pieces},{"brush",standRevision==3}} :
                                        QJsonObject{{"op","palette"}};
-    const auto palette=patch::invoke(seed,request)["models"].toArray();
+    auto palette=patch::invoke(seed,request)["models"].toArray();
+    if (forest) {
+        const auto floor=patch::invoke(seed,{{"op","forestpalette"},{"pieces",pieces}});
+        for (const auto model : floor["models"].toArray()) palette.append(model);
+    }
     if (resources.declarations.size()+palette.size()>GroundWindow::prototypeLimit)
         throw std::runtime_error("Surface detail exceeds prototype budget");
     QJsonObject heights;
@@ -28,18 +32,22 @@ QJsonObject addGroundModels(Prototypes& resources,std::uint64_t seed,int standRe
         resources.files[symbol+".mtl"]=model["mtl"];
         resources.bindings+=QString("(obj-mesh %1 \"%1.obj\")\n").arg(symbol);
         resources.declarations.append(QJsonObject{{"model",name},{"variant",variant},
-            {"heightM",model["height"]},{"trunkRadiusM",0},{"flexible",kind!="stone"}});
+            {"heightM",model["height"]},{"trunkRadiusM",0},{"flexible",kind!="stone" && kind!="deadwood" && kind!="litter"}});
         heights[symbol]=model["height"];
     }
     return heights;
 }
 
-void GroundWindow::models(const QJsonObject& table,int revision) {
+void GroundWindow::models(const QJsonObject& table,int revision,const std::string& terrainRevision) {
+    grid.revision=terrainRevision;
+    grid.forest=table.contains("ground-shrub0");
     brush=revision==3;
     const bool grouped=revision!=0;
-    if (table.size()!=(grouped ? standPaletteSize : 4*variants)) throw std::invalid_argument("Invalid detail palette size");
-    for (const QString kind : {"tuft","short","flower","stone","stand"}) {
-        if (!grouped && kind=="stand") continue;
+    QStringList kinds{"tuft","short","flower","stone"};
+    if (grouped) kinds.append("stand");
+    if (grid.forest) kinds.append({"shrub","fern","deadwood","litter"});
+    if (table.size()!=kinds.size()*variants) throw std::invalid_argument("Invalid detail palette size");
+    for (const QString& kind : kinds) {
         for (int variant=0;variant<variants;++variant) {
             const double height=table[nameOf(kind)+QString::number(variant)].toDouble();
             if (!(height>0 && height<=54)) throw std::invalid_argument("Invalid detail model height");
@@ -182,7 +190,7 @@ QJsonObject GroundWindow::append(const QJsonObject& result,const QJsonArray& box
         const double x=owner[1].toInt()%width+uv[0].toDouble();
         const double z=owner[2].toInt()%width+uv[1].toDouble();
         const auto pose=graph::keyed(2,placement.id);
-        const int variant=pose%variants;
+        const int variant=row["variant"].toInt(pose%variants);
         const double height=row["height_m"].toDouble();
         const double ratio=height/heights.at({kind,variant}), scale=std::clamp(ratio,.01,2.);
         limited+=scale!=ratio;

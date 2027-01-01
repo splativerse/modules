@@ -174,7 +174,6 @@ struct Habitat {
             if (!shoots && ((revision!=1 && !(revision==2 && ground.tallgrass())) || input["canopyPalette"]!=1))
                 throw std::invalid_argument("Unknown stand revision or missing placement palette");
         }
-        if (input.contains("detailModels")) ground.models(input["detailModels"].toObject(),input.value("standRevision").toInt());
 #endif
         QByteArray lines;
         bool companions=false;
@@ -208,6 +207,8 @@ struct Habitat {
             std::erase_if(pool.lineages,[](const auto& l){ return l.stratum!=botanist::Stratum::Canopy; });
         }
         community=ground.community(pool);
+        if (input.contains("detailModels"))
+            ground.models(input["detailModels"].toObject(),input.value("standRevision").toInt(),revision);
 #endif
         if (input.contains("plateFragments")) minerals = std::make_unique<MineralRegions>(input,finish);
     }
@@ -640,19 +641,20 @@ void attachStream(const QJsonArray& catalogue,const QJsonObject& body,double sec
     if (plate) input["basalContactRevision"]=botanist::basalContactRevision;
 #ifdef BODIES_HAS_PATCH
     const bool groundRequested=!qEnvironmentVariableIsEmpty("SPLATIVERSE_SURFACE_PROFILE");
-    // The draw requires 1.25 m of contact support inside one halo cell.
+    const auto profileName=qgetenv("SPLATIVERSE_SURFACE_PROFILE");
+    const bool requested=profileName=="community-v4";
+    const bool tall=requested || profileName=="community-v3";
+    const bool stands=tall || profileName=="community-v2";
+    const bool community=stands || profileName=="community-v1";
+    // All contact dependencies must fit inside one halo cell.
     // Tiny bodies can still use regional placement and the signed survey.
-    const bool narrow=survey && input["referenceRadiusM"].toDouble()<GroundWindow::minDrawRadiusM;
+    const bool narrow=survey && input["referenceRadiusM"].toDouble()<GroundWindow::minDrawRadiusM(community);
     if (detail && groundRequested && narrow)
         report["standFallback"]="Contact support exceeds the terrain halo";
     if (detail && (survey ? groundRequested && !narrow : !scene.terrain.value("radiusExplicit").toBool())) {
-        const bool requested=qgetenv("SPLATIVERSE_SURFACE_PROFILE")=="community-v4";
         const bool fitted=requested && aggregate;
         if (requested && !aggregate) report["standFallback"]="community-v3";
-        const bool tall=requested || qgetenv("SPLATIVERSE_SURFACE_PROFILE")=="community-v3";
-        const bool stands=tall || qgetenv("SPLATIVERSE_SURFACE_PROFILE")=="community-v2";
         if (stands) input["standRevision"]=fitted ? 2 : 1;
-        const bool community=stands || qgetenv("SPLATIVERSE_SURFACE_PROFILE")=="community-v1";
         QFile profile(tall ? ":/ground/tallgrass.json" : community ? ":/ground/community.json" : ":/ground/sward.json");
         if (!profile.open(QIODevice::ReadOnly)) throw std::runtime_error("Missing ground profile");
         auto selected=QJsonDocument::fromJson(profile.readAll()).object();
@@ -690,7 +692,7 @@ void attachStream(const QJsonArray& catalogue,const QJsonObject& body,double sec
             else report["standFallback"]="sward";
         }
         input["detailModels"]=addGroundModels(resources,h.host->seed,input.value("standRevision").toInt(),
-                                               h.ground.tallgrass(),pieces && (h.ground.tallgrass() || shoots));
+                                               h.ground.tallgrass(),pieces && (h.ground.tallgrass() || shoots),h.community.has_value());
     }
     if (spectrum) offerSpectra(resources.files,report);
 #endif
