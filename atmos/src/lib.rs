@@ -6,6 +6,8 @@ pub use column::{cloud, cloud_row, lower_row, sounding, Column, Veil, LOWER, UPP
 mod flow;
 pub use flow::{BodyClimate, Climate};
 mod projection;
+mod storm;
+pub use storm::StormBand;
 fn sat(x: f64) -> f64 {
     x.clamp(0., 1.)
 }
