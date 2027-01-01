@@ -237,7 +237,22 @@ For a diagnostic copy of a living surface resource, set `groundProfile` to the J
 {"groundWindow":{"x":64,"z":64,"radius":2}}
 ```
 
-The two offsets lie in the half-open interval [0,128) in the nominal page chart. Radius is in physical metres up to 2. The query supports the 6,371,000 m plates reference sphere. The reply contains `home` and `groundWindow`. Check status before reading the patch. The worker resolves the same graph observations and Rust decisions as the sampler, using the supplied terrain. It rejects mismatched owner centres and does not launch a terrain probe. The 16-unit spacing between survey centres differs from the 2-unit terrain grid that supplies centre height and normal. The five wet taps span a survey cell. A point probe can give a different slope or wet fraction and consequently different decisions. Compare the inputs in `surveys` first.
+The two offsets lie in the half-open interval [0,128) in the nominal page chart. Radius is in physical metres up to 2. The worker uses the radius bound to the signed height source. Original plates use 6,371,000 m. The reply contains `home` and `groundWindow`. Check status before reading the patch. The worker resolves the same graph observations and Rust decisions as the sampler, using the supplied terrain. It rejects mismatched owner centres and does not launch a terrain probe. The 16-unit spacing between survey centres differs from the 2-unit terrain grid that supplies centre height and normal. The five wet taps span a survey cell. A point probe can give a different slope or wet fraction and consequently different decisions. Compare the inputs in `surveys` first.
+
+On a signed survey the count of proposal plots per habitat cell axis
+scales with the reference radius, rounded from 16 at Earth radius and
+bounded to 1–32. The inspection reports the proposal grid width in
+`patch.sides`. Use the proposal owner and UV with that width for position.
+A draw converts those coordinates back to Ray's fixed chart after contact
+resolution. Root radii, exclusions and the inspection disk stay in metres.
+Even for identical occupancy, integer plot counts, cube distortion and
+the draw budget can change visible density.
+
+The worker requires the one-cell halo to cover the disk plus competition
+support. A larger disk reports unsupported. If even the 1.25 m support
+for a draw exceeds the halo, Looks reports `standFallback` and retains
+regional placement. Cells with positive wet share receive no extra dry
+detail in a draw. Inspection retains the reason dry exposure is unresolved.
 
 This inspection returns the full disk including overlapping owner plots. Ordinary page replies keep their existing draw records and budgets. The optional draw path below clips ownership after contact resolution.
 
@@ -267,8 +282,8 @@ Request a full page with facts, halo and an additional field like this.
 The four integer bounds are left, top, right and bottom in nominal
 page units. East and south ends are exclusive. Each extent must be
 positive and at most 16. Each graph decision uses the same canonical
-survey and neighbourhood as `groundWindow`. The worker clips to owned
-plots and ranks admitted IDs before emitting at most 4,096 additional
+survey and neighbourhood as `groundWindow`. The worker clips by centre
+in the page chart and ranks admitted IDs before emitting at most 4,096 additional
 secondary records. Yaw and model variant derive from the ID. Inspect
 `detail.admitted` and `detail.supplied` separately from the accepted
 groups in Ray's `surfaceStream`. Only frame-matched selection data

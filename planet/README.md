@@ -155,10 +155,12 @@ partial liquid water coasts with the library and a compatible renderer.
 Zero cloud cover stays clear. If the observation is unavailable or the
 renderer lacks support, check `weatherFallback` and the scene notices.
 Build with `--with-life --with-patch` and select `build/live-patch/graphs.json`
-to test the regional population with `--with biosphere`. Leave
-`SPLATIVERSE_SURFACE_PROFILE` unset. A named surface profile retains the
-original terrain for its nominal ground windows. Without the matching
-worker or renderer capability a placement build reports a weather fallback.
+to test the regional population with `--with biosphere`. For close-up
+detail set `SPLATIVERSE_SURFACE_PROFILE=community-v3` and use a Ray with
+`height-source-detail-v1` and `scatter-detail-v1`. The [ground window](../patch/README.md)
+uses the radius and digest of the same survey as weather. Leave the variable
+unset for the regional population alone. A placement build without a matching
+worker or renderer capability reports a weather fallback.
 To request a survey explicitly without placement, set
 `SPLATIVERSE_PLANET_PROFILE='{"body":"p2","forcing":"body"}'` in
 the launcher environment. An unavailable explicit selection fails.

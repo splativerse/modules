@@ -334,6 +334,19 @@ in `surface.json`, worker responses, root IDs and parent links stay
 identical. Omitting the capability preserves the original OBJ files
 and resource ID. Mineral-only streams are unchanged in either mode.
 
+#### Ground detail on a signed survey
+
+With a named profile, the worker and Ray need `height-source-stream-v1`,
+`height-source-detail-v1` and `scatter-detail-v1` for a combined terrain
+and detail stream. Check `surfaceStream.heightSource`, `referenceRadiusM`
+and `detailSpan` together. Each request must match the digest and radius.
+Ray sends centre heights, grade and five wet taps per habitat cell.
+The worker makes proposals using the physical cell scale and returns
+nominal page coordinates. Botanist scales regional slots per cell axis
+up to twice the original count for trees and 1.5 times for ground clumps.
+This bounds work on large bodies. The [window contract](../../patch/README.md)
+describes the separate fine grid and the one-cell halo limit.
+
 #### Projected coverage of groups
 
 Set `SPLATIVERSE_SURFACE_PROFILE=community-v4` to try the fitted tall

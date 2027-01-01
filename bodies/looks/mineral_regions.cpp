@@ -394,7 +394,7 @@ void MineralRegions::append(const QJsonObject& request, RegionRecords& records, 
                 if (state->plates && std::max(std::abs(f.eastM),std::abs(f.northM))+radius>widthM/2) continue;
                 if (occupied && std::any_of(occupied->roots[i].begin(),occupied->roots[i].end(),
                     [&](const auto& stem) {
-                        const double dx=stem.x-east, dz=stem.z-south, gap=stem.radius+radius;
+                        const double dx=stem.x-east, dz=stem.z-south, gap=stem.radius+radius*pitch/widthM;
                         return dx*dx+dz*dz<gap*gap;
                     })) continue;
             }

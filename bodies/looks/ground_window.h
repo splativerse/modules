@@ -1,6 +1,8 @@
 #pragma once
 #include "../sample/region_population.h"
 #include "../sample/patch.h"
+#include "../sample/cube_grid.h"
+#include <numbers>
 #include <sample.h>
 #include <QJsonObject>
 
@@ -16,17 +18,19 @@ class GroundWindow {
     graph::Providers providers;
     bool tall=false, brush=false;
     QJsonObject shoreline;
-    patch::DrawBounds bounds{};
+    patch::WindowGrid grid{};
     static constexpr int variants=2;
     std::map<std::pair<QString,int>,double> heights;
     const land::Region* current = nullptr;
     graph::Observation measure(const graph::Point&) const;
 public:
+    static constexpr double minDrawRadiusM=patch::infillSupportM*land::cube::faceRegions*
+        land::cube::cellsPerRegion/(patch::minFaceComponent*std::numbers::pi/2);
     static constexpr int prototypeLimit=72;
     static constexpr int standPaletteSize=5*variants;
     GroundWindow() = default;
     GroundWindow(const GroundWindow&) = delete;
-    void install(graph::Module&, const QJsonObject&);
+    void install(graph::Module&, const QJsonObject&, double radiusM);
     void models(const QJsonObject&, int revision);
     bool tallgrass() const { return tall; }
     bool tufts() const { return heights.contains({"tuft",1}); }

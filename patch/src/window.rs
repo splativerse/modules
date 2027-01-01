@@ -19,6 +19,9 @@ pub(crate) struct Window {
     layers: Option<layers::Layers>,
     // Half-open global owner bounds. Neighbours outside still compete.
     draw: Option<[u32; 5]>,
+    // Draw bounds use Ray's fixed chart. Proposal plots get their own
+    // resolution so the physical density survives a change in radius.
+    chart_side: Option<u32>,
 }
 
 #[derive(Deserialize)]
@@ -229,6 +232,16 @@ fn resolve(rows: &mut [Candidate], work: &mut layers::Work) {
 }
 
 impl Window {
+    fn chart(&self, [face, x, z]: [u32; 3], uv: [f64; 2]) -> ([u32; 3], [f64; 2]) {
+        let chart = self.chart_side.unwrap_or(self.side);
+        if chart == self.side {
+            return ([face, x, z], uv);
+        }
+        let axis = |i, u: f64| (f64::from(i) + u) * f64::from(chart) / f64::from(self.side);
+        let (u, v) = (axis(x, uv[0]), axis(z, uv[1]));
+        ([face, u as u32, v as u32], [u.fract(), v.fract()])
+    }
+
     pub(crate) fn evaluate(self) -> Result<Value, Invalid> {
         let mut generators = BTreeMap::new();
         let mut work = layers::Work::default();
@@ -271,14 +284,15 @@ impl Window {
             // towards the window. Keep totals, never the full rejected set.
             let mut decisions = BTreeMap::<_, BTreeMap<_, usize>>::new();
             for r in &rows {
-                let [f, x, z] = r.owner;
+                let (owner, uv) = self.chart(r.owner, r.uv);
+                let [f, x, z] = owner;
                 if f != face || !(left..right).contains(&x) || !(top..bottom).contains(&z) {
                     continue;
                 }
                 let counts = decisions.entry(r.kind).or_default();
                 *counts.entry(r.reason).or_default() += 1;
                 if r.reason == "admitted" {
-                    placements.push(json!({"id":r.id,"owner":r.owner,"uv":r.uv,
+                    placements.push(json!({"id":r.id,"owner":owner,"uv":uv,
                                           "kind":r.kind,"height_m":r.height}));
                 }
             }

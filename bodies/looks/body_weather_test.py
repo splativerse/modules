@@ -1,5 +1,7 @@
 """Exercise a recipe-free planet profile through the inspector and Looks."""
+import base64
 import hashlib
+import struct
 import json
 import math
 import os
@@ -38,6 +40,84 @@ def render(rows, caps=forms, error=None, body="p2"):
     return json.loads(result.stdout)
 
 
+def check_seam(files, radius):
+    source = json.loads(files["surface.json"])
+    scatter = json.loads(files["surface.scatter.json"])
+    height = hashlib.sha256(files["planet.height"].encode()).hexdigest()
+    assert source["heightSource"] == scatter["heightSource"] == height
+    assert scatter["detailSpan"] == 16 and source["groundProfile"]
+    # Same 2 m disk on the +Z/+X seam with a sunlit dry survey.
+    # The two charts agree to a fraction of a millimetre at the centre.
+    side = 8 * 65536
+
+    def page(face, grade):
+        cells, halo = [], []
+        x = 65535 if face == 4 else 0
+        for j in range(-1, 9):
+            for i in range(-1, 9):
+                f, a = face, x * 8 + i
+                if a >= side:
+                    f, a = 0, a - side
+                elif a < 0:
+                    f, a = 4, a + side
+                u = math.tan(((a + .5) / side - .5) * math.pi / 2)
+                v = math.tan((j + .5) / side * math.pi / 2)
+                r = math.hypot(u, v, 1)
+                up = [u/r, -v/r, 1/r] if f == 4 else [1/r, -v/r, -u/r]
+                target = cells if 0 <= i < 8 and 0 <= j < 8 else halo
+                target.append(up + [500, 0, grade, 0])
+        return dict(home=[face, x, 32768], radiusM=radius, heightSource=height,
+                    cells=cells, halo=halo, facts=True)
+
+    left, right = page(4, .02), page(0, .02)
+    west = dict(left, groundWindow=dict(x=128-1e-8, z=8, radius=2))
+    east = dict(right, groundWindow=dict(x=0, z=8, radius=2))
+    cliff = dict(page(0, 2.), groundWindow=east["groundWindow"])
+    draw = dict(left, detail=[120, 0, 128, 16])
+    wet = dict(draw, **{k: [row[:-1]+[1.] for row in draw[k]] for k in ("cells", "halo")})
+    requests = [west, east, cliff, draw, dict(draw, radiusM=radius+1), wet, draw]
+    with tempfile.TemporaryDirectory() as directory:
+        path = Path(directory)/"surface.json"
+        path.write_text(files["surface.json"])
+        replies = subprocess.check_output([looks, "--surface-worker", str(path)], env=env, timeout=30,
+                                          input="".join(json.dumps(q)+"\n" for q in requests), text=True)
+    a, b, steep, full, stale, submerged, repeat = map(json.loads, replies.splitlines())
+    assert submerged["detail"]["supplied"] == 0 and full["detail"]["supplied"] > 0
+    assert full == repeat and full["detail"]["populationProvider"] == "botanist.population"
+    assert "terrain snapshot" in stale["error"]
+    assert math.isclose(a["groundWindow"]["terrainCellM"], 2 * radius / 6371000)
+    first, second, changed = [p["groundWindow"]["patch"] for p in (a, b, steep)]
+    assert first["decisions"] == second["decisions"] and first["decisions"]
+    assert first["sides"] == side * round(16 * radius / 6371000)
+    assert {row["owner"][0] for row in first["decisions"]} == {0, 4}
+    assert all(abs(math.hypot(*row["body_m"]) - radius) < 1e-6 for row in first["decisions"])
+    assert changed["surveys"] != second["surveys"]
+    # Returned placement coordinates must project back to the actual proposal,
+    # including when the physical plot count does not divide the page width.
+    admitted = {r["id"]: r for r in first["decisions"] if r["admitted"]}
+    buf = base64.b64decode(full["records"])
+    at, checked = 4, 0
+    for _ in range(struct.unpack_from("<I", buf)[0]):
+        length = buf[at]
+        key = buf[at+1:at+1+length].decode()
+        at += 1 + length
+        x, z = struct.unpack_from("<ff", buf, at+2)
+        at += 18
+        if not key.startswith("ground-1/"):
+            continue
+        assert 120 <= x < 128 and 0 <= z < 16
+        if key in admitted:
+            item = admitted[key]
+            assert item["owner"][0] == 4
+            for offset, n, uv, tile in zip((x, z), item["owner"][1:], item["uv"], left["home"][1:]):
+                assert abs((n+uv)*16*side/first["sides"] - tile*128 - offset) < 1e-5
+            checked += 1
+    assert at == len(buf)
+    if full["detail"]["supplied"] > 100:
+        assert checked > 0
+    print("Physical seam", radius, first["sides"]//side, len(first["decisions"]), full["detail"]["supplied"])
+
+
 def check_placement(seed, radius, grid):
     rows = subprocess.check_output([system, str(seed), "--with", "climate", "--with", "biosphere"], env=env)
     caps = forms.replace("planet ", "planet scatter-v1 scatter-layered scatter-prototypes scatter-stream "
@@ -50,6 +130,9 @@ def check_placement(seed, radius, grid):
     stand = render(rows, caps)
     assert "surface profile" in stand["weatherFallback"] and "weatherSource" not in stand
     assert "groundProfile" in json.loads(stand["files"]["surface.json"])
+    scaled = render(rows, caps.replace("planet ", "planet height-source-detail-v1 "))
+    assert scaled["files"]["planet.conditions"].encode() == grid
+    check_seam(scaled["files"], radius)
     del env["SPLATIVERSE_SURFACE_PROFILE"]
     placed = render(rows, caps)
     del env["SPLATIVERSE_REGION_WORKER"]

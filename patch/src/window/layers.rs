@@ -66,7 +66,7 @@ impl Layers {
             let n = stones + roots * (1 + usize::from(self.infill));
             work.skipped += n;
             if let Some([face, left, top, right, bottom]) = window.draw {
-                let [f, x, z] = plot.owner;
+                let ([f, x, z], _) = window.chart(plot.owner, [0.5; 2]);
                 if f == face && (left..right).contains(&x) && (top..bottom).contains(&z) {
                     work.cleared_plots += 1;
                 }

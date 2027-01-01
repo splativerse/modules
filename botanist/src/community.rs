@@ -137,6 +137,33 @@ mod tests {
         }
     }
     #[test]
+    fn physical_cells_share_canopy_and_scale_with_area() {
+        let mut cover = Cover {
+            density: 0.,
+            vigour: 1.,
+            canopy: 1.,
+            crown_mix: Some(CrownMix::at(290.)),
+            crown_slots: CROWN_SLOTS,
+        };
+        for pitch in [8., 9.8, 14.73, 16., 24., 32., 50.] {
+            let trees: Vec<_> = roots_at_pitch(42, &cover, true, pitch).collect();
+            assert_eq!(trees.len() as u64, crown_slots(pitch));
+            assert_eq!(
+                trees,
+                roots_at_pitch(42, &cover, false, pitch).collect::<Vec<_>>()
+            );
+            if pitch == 16. {
+                assert_eq!(trees, roots(42, &cover, true).collect::<Vec<_>>());
+            }
+        }
+        cover.density = 1.;
+        cover.canopy = 0.;
+        for pitch in [8., 16., 24., 32.] {
+            let roots = roots_at_pitch(17, &cover, false, pitch).count();
+            assert_eq!(roots, (pitch.min(24.).powi(2) / 2.) as usize);
+        }
+    }
+    #[test]
     fn season_selects_the_canopy_without_moving_roots() {
         let site = Conditions {
             moisture: 0.6,
@@ -232,38 +259,58 @@ pub fn roots(
     cover: &Cover,
     woody_only: bool,
 ) -> impl Iterator<Item = (u64, bool, f64, f64, f64)> + '_ {
+    roots_at_pitch(seed, cover, woody_only, 16.)
+}
+
+/// Scale the proposal lattice, keeping metre-scale contacts and the same
+/// canopy in a coarse survey and a full cell. Limit work on large worlds.
+fn grid(pitch_m: f64, nx: u64, nz: u64) -> (u64, u64) {
+    let count = |n: u64| (n as f64 * pitch_m / 16.).round().clamp(1., (2 * n) as f64) as u64;
+    (count(nx), count(nz))
+}
+
+pub fn crown_slots(pitch_m: f64) -> u64 {
+    let (x, z) = grid(pitch_m, 4, 3);
+    x * z
+}
+
+pub fn roots_at_pitch(
+    seed: u64,
+    cover: &Cover,
+    woody_only: bool,
+    pitch_m: f64,
+) -> impl Iterator<Item = (u64, bool, f64, f64, f64)> + '_ {
+    let (cx, cz) = grid(pitch_m, 4, 3);
+    // Leave space for minerals and the 4096 near draws on a 32768-record page.
+    let (gx, gz) = grid(pitch_m.min(24.), 16, 8);
+    let crowns = cx * cz;
     let canopy = cover.canopy;
     let density = cover.density;
     let mut trees = Vec::new();
-    (0..if woody_only {
-        CROWN_SLOTS
-    } else {
-        CROWN_SLOTS + 128
+    (0..if woody_only { crowns } else { crowns + gx * gz }).filter_map(move |i| {
+        let woody = i < crowns;
+        let id = crate::mix(seed.wrapping_add(i));
+        if crate::draw(id, 1) >= if woody { canopy } else { density } {
+            return None;
+        }
+        let (slot, nx, nz) = if woody {
+            (i, cx, cz)
+        } else {
+            (i - crowns, gx, gz)
+        };
+        let axis = |index: u64, count: u64, channel| {
+            (index as f64 + 0.1 + 0.8 * crate::draw(id, channel)) / count as f64
+        };
+        let x = axis(slot % nx, nx, 2);
+        let z = axis(slot / nx, nz, 3);
+        if woody {
+            trees.push((x, z));
+        } else if trees
+            .iter()
+            .any(|&(u, v)| (x - u).hypot(z - v) < 0.55 / pitch_m)
+        {
+            return None;
+        }
+        Some((id, woody, x, z, 360. * crate::draw(id, 4)))
     })
-        .filter_map(move |i| {
-            let woody = i < CROWN_SLOTS;
-            let id = crate::mix(seed.wrapping_add(i));
-            if crate::draw(id, 1) >= if woody { canopy } else { density } {
-                return None;
-            }
-            let (slot, nx, nz) = if woody {
-                (i, 4, 3)
-            } else {
-                (i - CROWN_SLOTS, 16, 8)
-            };
-            let axis = |index: u64, count: u64, channel| {
-                (index as f64 + 0.1 + 0.8 * crate::draw(id, channel)) / count as f64
-            };
-            let x = axis(slot % nx, nx, 2);
-            let z = axis(slot / nx, nz, 3);
-            if woody {
-                trees.push((x, z));
-            } else if trees
-                .iter()
-                .any(|&(u, v)| (x - u).hypot(z - v) < 0.55 / 16.)
-            {
-                return None;
-            }
-            Some((id, woody, x, z, 360. * crate::draw(id, 4)))
-        })
 }

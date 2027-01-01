@@ -215,7 +215,7 @@ int main(int argc, char** argv) {
 #ifdef BODIES_HAS_HEIGHT_SOURCE
     bool scaledHeights = false, weatherGrid = false, regionalIce = false;
 #ifdef BODIES_HAS_PLACEMENT
-    bool surveyStream = false;
+    bool surveyStream = false, surveyDetail = false;
 #endif
 #endif
     looks::StreamFeatures features;
@@ -240,6 +240,9 @@ int main(int argc, char** argv) {
             scaledHeights = module.supports("ray","planet",{"height-source-radius-v1"});
 #ifdef BODIES_HAS_PLACEMENT
             surveyStream = stream && module.supports("ray","planet",{"height-source-stream-v1"});
+#ifdef BODIES_HAS_PATCH
+            surveyDetail = module.supports("ray","planet",{"height-source-detail-v1"});
+#endif
 #endif
 #endif
             signedHeights = module.supports("ray","planet",{"height-source-v1"});
@@ -391,9 +394,9 @@ int main(int argc, char** argv) {
             out["weatherFallback"] = "Placement requires a worker and height-source-stream-v1";
             automatic = false;
         }
-        // Explicit stand profiles still measure ground on the nominal sphere.
-        if (automatic && !qEnvironmentVariableIsEmpty("SPLATIVERSE_SURFACE_PROFILE")) {
-            out["weatherFallback"] = "The requested surface profile uses the original terrain";
+        if (automatic && !qEnvironmentVariableIsEmpty("SPLATIVERSE_SURFACE_PROFILE")
+            && !(surveyDetail && features.detail)) {
+            out["weatherFallback"] = "The requested surface profile needs height-source-detail-v1 and scatter-detail-v1";
             automatic = false;
         }
 #endif

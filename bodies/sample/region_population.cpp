@@ -156,7 +156,7 @@ void survey(graph::Graph& world, graph::Entry& host, const Region& region,
             throw std::invalid_argument("Invalid terrain measurement in cell " + std::to_string(row*span+col));
         if (c.groundM <= c.seaLevelM || c.wetShare == 1.) continue;
         wet = graph::Observation(c.wetShare);
-        wet.resolutionM = region.community ? 2. : field.pitchM;
+        wet.resolutionM = region.community ? field.pitchM/8 : field.pitchM;
         wet.value.whole = std::make_shared<const surface::Footprint>(surface::Footprint{
             degree*std::atan2(y,std::hypot(x,z)),degree*std::atan2(x,z),region.radiusM,
             c.groundM,c.seaLevelM,c.grade,false});
@@ -304,7 +304,7 @@ RegionPopulation resolveRegion(graph::Graph& world, graph::Entry& host, const Re
     }
     graph::Providers land;
     if (region.community) {
-        if (region.radiusM!=surface::terrainRadiusM || !world.module.extensions.contains("bodies.sample.land"))
+        if (!world.module.extensions.contains("bodies.sample.land"))
             throw std::invalid_argument("Community requires a reference terrain survey");
         bindProviders(land,false);
         land.add(region.community->provider);
@@ -362,7 +362,7 @@ RegionPopulation resolveRegion(graph::Graph& world, graph::Entry& host, const Re
         const bool cover=region.surveyCover && woodyOnly && local &&
             (region.reservations.empty() || !reserved(plot,cx,cz,.71*field.pitchM*(1<<region.surveyLevel)));
         if (plot.community) {
-            const auto stand=region.community->expand(*plot.community,id,woodyOnly);
+            const auto stand=region.community->expand(*plot.community,id,woodyOnly,field.pitchM);
             const int index=row*span+col;
             if (!woodyOnly || cover) out.mat[index]=stand.ground;
             auto* census=region.inspectCanopy ? &out.canopyCells[index].emplace() : nullptr;
@@ -380,8 +380,8 @@ RegionPopulation resolveRegion(graph::Graph& world, graph::Entry& host, const Re
                 if (trace) record(plot,x,z,e.id,e.lineageId,cleared ? "authored-exclusion" : "established",nullptr,{},false);
                 if (cleared) continue;
                 if (census && woody) ++census->established;
-                e.eastM=x;
-                e.northM=-z;
+                e.eastM=x/scale;
+                e.northM=-z/scale;
                 members.push_back(std::move(e));
             }
             continue;

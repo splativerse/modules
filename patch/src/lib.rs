@@ -38,6 +38,7 @@ enum Request {
     Community(botanist::community::Conditions),
     Regional {
         cover: botanist::community::Cover,
+        pitch_m: Option<f64>,
         woody_only: bool,
         #[serde(default)]
         tallgrass: bool,
@@ -128,6 +129,7 @@ fn evaluate(seed: u64, request: Request) -> Value {
         }
         Request::Regional {
             cover,
+            pitch_m,
             woody_only,
             tallgrass,
         } => {
@@ -144,7 +146,11 @@ fn evaluate(seed: u64, request: Request) -> Value {
             if cover.canopy > 0. && cover.crown_mix.is_none() {
                 return Value::Null;
             }
-            let rows: Vec<_> = botanist::community::roots(seed, &cover, woody_only)
+            let pitch = pitch_m.unwrap_or(16.);
+            if !(pitch.is_finite() && pitch > 0.) {
+                return Value::Null;
+            }
+            let rows: Vec<_> = botanist::community::roots_at_pitch(seed, &cover, woody_only, pitch)
                 .map(|(id, woody, x, z, turn)| {
                     let variation = 0.8 + 0.4 * (id >> 11) as f64 / 9007199254740992.;
                     let h = if woody {
@@ -162,7 +168,7 @@ fn evaluate(seed: u64, request: Request) -> Value {
                     json!([id.to_string(), woody, x, z, turn, h, form])
                 })
                 .collect();
-            json!({"value":rows.len(),"roots":rows})
+            json!({"value":rows.len(),"roots":rows,"crown_slots":botanist::community::crown_slots(pitch)})
         }
         Request::Sward(site) => {
             use botanist::sward::Sward;

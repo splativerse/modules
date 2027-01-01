@@ -26,7 +26,7 @@ struct Community {
     graph::Provider provider;
     std::string pool;
     std::function<double(const botanist::Entity&)> contact;
-    std::function<RegionalStand(const graph::Value&,const std::string&,bool)> expand;
+    std::function<RegionalStand(const graph::Value&,const std::string&,bool,double pitchM)> expand;
 };
 struct Region {
     int face, x, z; // tangent cube, level zero, 65536 regions per face axis

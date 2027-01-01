@@ -2,6 +2,7 @@
 #include "fragments.h"
 #include "mineral_regions.h"
 #include "ground.h"
+#include "../modules/surface/plates.h"
 #include <substrate/shore.h>
 #include <substrate/placement.h>
 #include "../system/physics.h"
@@ -154,7 +155,8 @@ struct Habitat {
         if (ownerHalo && input["vertexHalo"]!=1)
             throw std::runtime_error("Unrecognized vertex halo revision");
 #ifdef BODIES_HAS_PATCH
-        if (input.contains("groundProfile")) ground.install(module,input["groundProfile"].toObject());
+        if (input.contains("groundProfile")) ground.install(module,input["groundProfile"].toObject(),
+            input.contains("heightSource") ? input["referenceRadiusM"].toDouble() : surface::terrainRadiusM);
         if (input.contains("standRevision")) {
             const int revision=input["standRevision"].toInt();
             const bool shoots=(revision==1 || revision==3) && !input.contains("canopyPalette") &&
@@ -353,6 +355,8 @@ QJsonObject resolve(Habitat& h, const Shapes& shapes, const QJsonObject& request
                 const auto found=shapes.legacyBaseRatio.find(e.lineageId);
                 radius=found==shapes.legacyBaseRatio.end() ? .04 : found->second*e.heightM;
             }
+            // Reserve physical contact in the same chart units as the mineral search.
+            radius*=surface::terrainRadiusM/region.radiusM;
             for (int j=std::max(0,int((z-radius)/16));j<=std::min(7,int((z+radius)/16));++j)
                 for (int i=std::max(0,int((x-radius)/16));i<=std::min(7,int((x+radius)/16));++i)
                     occupied.roots[8*j+i].push_back({x,z,radius});
@@ -625,8 +629,13 @@ void attachStream(const QJsonArray& catalogue,const QJsonObject& body,double sec
     input["rootContactRevision"]=botanist::rootContactRevision;
     if (plate) input["basalContactRevision"]=botanist::basalContactRevision;
 #ifdef BODIES_HAS_PATCH
-    if (detail && survey) report["standFallback"]="regional population on signed terrain";
-    if (detail && !survey && !scene.terrain.value("radiusExplicit").toBool()) {
+    const bool groundRequested=!qEnvironmentVariableIsEmpty("SPLATIVERSE_SURFACE_PROFILE");
+    // The draw requires 1.25 m of contact support inside one halo cell.
+    // Tiny bodies can still use regional placement and the signed survey.
+    const bool narrow=survey && input["referenceRadiusM"].toDouble()<GroundWindow::minDrawRadiusM;
+    if (detail && groundRequested && narrow)
+        report["standFallback"]="Contact support exceeds the terrain halo";
+    if (detail && (survey ? groundRequested && !narrow : !scene.terrain.value("radiusExplicit").toBool())) {
         const bool requested=qgetenv("SPLATIVERSE_SURFACE_PROFILE")=="community-v4";
         const bool fitted=requested && aggregate;
         if (requested && !aggregate) report["standFallback"]="community-v3";
