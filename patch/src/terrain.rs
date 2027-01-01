@@ -133,7 +133,7 @@ pub fn conditions(owner: u64, q: FieldQuery) -> Result<Value, Invalid> {
         result["bodyClimate"] = json!(body);
     }
     if let Some(anchor) = q.anchor {
-        result["grid"] = json!({"version":2,"condensates":[planet::conditions::LOWER,planet::conditions::UPPER],"revision":c.revision,"tick":tick,"heightPerSqrtEnergy":c.height_per_sqrt_energy(),"swellLengthM":Conditions::WAVELENGTH_M,"surfaceWind":Conditions::SURFACE_WIND,
+        result["grid"] = json!({"version":2,"condensates":[planet::conditions::LOWER,planet::conditions::UPPER],"revision":c.revision,"seed":f.climate.seed,"tick":tick,"heightPerSqrtEnergy":c.height_per_sqrt_energy(),"swellLengthM":Conditions::WAVELENGTH_M,"surfaceWind":Conditions::SURFACE_WIND,
             "anchor":anchor,"detail":c.detail(anchor)?,"rows":c.rows()});
         if f.reservoir == Reservoir::AirTemperature {
             result["grid"]["seaIce"] = json!(c.sea_ice());

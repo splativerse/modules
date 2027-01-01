@@ -53,6 +53,7 @@ for seed in (704, 17305):
     assert hashlib.sha256(grid).hexdigest() in doc["scene"]
     assert field["forcing"]["reservoir"] == "airTemperature"
     packet = json.loads(grid)
+    assert packet["seed"] == field["seed"] == field["forcing"]["climate"]["seed"]
     ice = packet["seaIce"]
     assert len(ice) == 128 * 65
     wet = [row[15] for row in packet["rows"]]

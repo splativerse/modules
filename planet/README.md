@@ -215,7 +215,10 @@ altitude and optical depth. Both crates consume the same
 
 `planet.conditions` identifies the terrain, climate and absolute tick.
 Looks delivers the same observation via `planet weather-grid-v2`, with a
-finer inset at the requested site. The worker caches one snapshot.
+finer inset at the requested site. Its unsigned 32-bit `seed` is the
+climate seed reported by the inspector. It stays fixed across locations
+and ticks so Ray can reproduce local cloud and wave variations.
+The worker caches one snapshot.
 Reconstruction is independent of playback history. No wind input files or
 Studies installation are used during playback.
 
