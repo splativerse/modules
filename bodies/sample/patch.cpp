@@ -389,7 +389,7 @@ void Selection::install(graph::Module& module, graph::Providers& providers, QJso
             } catch (const frames::Unavailable& why) {
                 return Observation::absent(why.status,why.what());
             }
-        },true,true,op=="community" || substrate ? "2" : "1",method});
+        },true,true,op=="community" ? "3" : substrate ? "2" : "1",method});
     };
     if (community && (names.contains("botanist") || names.contains("sward") || names.contains("ground-window")))
         throw std::invalid_argument("Select one ground community");

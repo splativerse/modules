@@ -29,8 +29,8 @@ pub struct Cover {
 }
 
 /// Illustrative crown probabilities conditional on a surviving tree.
-/// The intermediate form peaks in the overlap. Retain rare exceptions
-/// at either extreme and use a separate draw from density and pose.
+/// The intermediate form peaks in the overlap. Use a separate draw
+/// from density and pose so a climate change can preserve root identity.
 #[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq)]
 pub struct CrownMix {
     pub pole: f64,
@@ -41,12 +41,18 @@ pub struct CrownMix {
 impl CrownMix {
     fn at(temperature_k: f64) -> Self {
         let t = ((temperature_k - 278.) / 23.).clamp(0., 1.);
-        let warm = t * t * (3. - 2. * t);
+        let smooth = |x: f64| x * x * (3. - 2. * x);
+        let warm = smooth(t);
         let cool = 1. - warm;
+        // Spreading lineages belong to the warm guild. Ease them in
+        // between the cool quartile and the midpoint of the same season
+        // range. Rounded crowns absorb their share on colder ground.
+        let pole = 0.04 + 0.8 * cool * cool;
+        let branching = (0.04 + 0.8 * warm * warm) * smooth((4. * t - 1.).clamp(0., 1.));
         Self {
-            pole: 0.04 + 0.8 * cool * cool,
-            compact: 0.12 + 1.6 * warm * cool,
-            branching: 0.04 + 0.8 * warm * warm,
+            pole,
+            compact: 1. - pole - branching,
+            branching,
         }
     }
 
@@ -64,7 +70,7 @@ impl CrownMix {
 
 impl Provider for Community {
     const NAME: &'static str = "botanist.community";
-    const REVISION: u32 = 2;
+    const REVISION: u32 = 3;
     type Input = Conditions;
     type Output = Cover;
 
@@ -200,8 +206,21 @@ mod tests {
                     counts[mix.form(id) as usize - 1] += 1;
                 }
             }
-            assert!(counts.iter().all(|&n| n > 0));
+            if i == 0 {
+                assert_eq!(counts[2], 0);
+                assert!(counts[1] > 0);
+            } else {
+                assert!(counts.iter().all(|&n| n > 0));
+            }
             assert!(counts[i] * 100 > counts.iter().sum::<usize>() * if i == 1 { 42 } else { 75 });
+        }
+        assert_eq!(CrownMix::at(279.04).branching, 0.);
+        let mut last = 0.;
+        for k in 2780..=3010 {
+            let mix = CrownMix::at(f64::from(k) / 10.);
+            assert!(mix.compact >= 0. && mix.branching >= last);
+            assert!(mix.branching - last < 0.02);
+            last = mix.branching;
         }
     }
     #[test]
