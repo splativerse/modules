@@ -52,7 +52,7 @@ if(Python3_FOUND)
         add_test(NAME looks-height-source COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/height_test.py
                  $<TARGET_FILE:system> $<TARGET_FILE:looks> $<TARGET_FILE:sample> ${CMAKE_CURRENT_SOURCE_DIR}/scenes)
         add_test(NAME looks-body-weather COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/body_weather_test.py
-                 $<TARGET_FILE:system> $<TARGET_FILE:looks> $<TARGET_FILE:sample> ${CMAKE_CURRENT_SOURCE_DIR}/scenes)
+                 $<TARGET_FILE:system> $<TARGET_FILE:looks> $<TARGET_FILE:sample> ${CMAKE_CURRENT_SOURCE_DIR}/scenes $<TARGET_EXISTS:land_sites>)
         add_test(NAME looks-mineral-finish COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/finish_test.py
                  $<TARGET_FILE:system> $<TARGET_FILE:looks> ${CMAKE_CURRENT_SOURCE_DIR}/scenes $<TARGET_EXISTS:land_sites>)
     endif()

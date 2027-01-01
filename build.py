@@ -53,6 +53,13 @@ def main():
             parser.error(f"missing {entry['executable']}, check Qt 6 Core and rebuild in a fresh directory")
     manifest = out / 'graphs.json'
     tools = dict(source=str(ROOT / 'bodies'), bin='bodies/bin')
+    if args.with_patch:
+        library = {'win32': 'planet_height.dll', 'darwin': 'libplanet_height.dylib'}.get(
+            sys.platform, 'libplanet_height.so')
+        height = Path(tools['bin']) / library
+        if not (out / height).is_file():
+            parser.error(f'missing signed terrain provider {out / height}')
+        tools['heightProvider'] = str(height)
     manifest.write_text(json.dumps(dict(format='splat.installations/1', graphs=graphs,
                                         bodyTools=tools), indent=2) + '\n')
     print(manifest)

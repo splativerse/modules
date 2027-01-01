@@ -1,6 +1,7 @@
 // looks as a program: reads bodies as `system` prints them, and says for each one
 // that was asked about what Ray needs to show it. One JSON object on a line.
 #include "looks.h"
+#include "ground.h"
 #include "../modules/surface/plates.h"
 #include "sheet.h"
 #include "debris.h"
@@ -367,36 +368,58 @@ int main(int argc, char** argv) {
         wish.heightRevision.clear();
         wish.weatherRevision.clear();
         QJsonObject files;
-        if (!host.isEmpty() && host == id && !wish.names && !wish.summary && wish.place != "globe" && wish.place != "moons") {
+        const bool local = !wish.names && !wish.summary && wish.place != "globe" && wish.place != "moons";
+        const bool selected = !host.isEmpty() && host == id;
+        bool automatic = false;
+#if defined(BODIES_HAS_HEIGHT_SOURCE) && !defined(BODIES_HAS_PLACEMENT)
+        // A trusted height library enables body surveys without a per-body
+        // recipe. Placement builds still require their own matching plates.
+        automatic = local && profile.isEmpty() && !qEnvironmentVariableIsEmpty("SPLATIVERSE_HEIGHT_PROVIDER")
+            && body["kind"] == "planet" && looks::groundOf(body) == looks::Ground::Sea
+            && looks::seaFraction(body).value_or(1.) < 1.
+            && body["water"].toObject()["value"] == "may be liquid"
+            && body["cloud"].toObject()["value"].toDouble(-1.) != 0.;
+        if (automatic && !(signedHeights && scaledHeights && weatherGrid && regionalIce && wish.bare)) {
+            out["weatherFallback"] = "Renderer lacks layered body survey support";
+            automatic = false;
+        }
+#endif
+        if (local && (selected || automatic)) {
             if (!signedHeights) return fail("Planet profile requires Ray height-source-v1");
 #ifdef BODIES_HAS_HEIGHT_SOURCE
             try {
-                QJsonObject grid;
                 const auto anchor=QJsonArray{wish.at ? wish.at->latitude : 0.,wish.at ? wish.at->longitude : 0.};
-                const auto offer = looks::heightSource(bodies,kept,body,epoch.value_or(0),anchor,grid);
-                const auto recipe = offer["recipe"].toObject();
-                const double metres = recipe["radiusKm"].toDouble() * 1000.;
-                wish.surveySeaPercent = recipe["coverage"].toInt();
-                if (metres != surface::terrainRadiusM) {
-                    if (!scaledHeights || grid.isEmpty())
-                        return fail("Scaled planet survey requires Ray height-source-radius-v1 and layered weather");
-                    if (!(metres >= 100000 && metres <= 20000000 && std::abs(metres - std::round(metres)) <= 1e-6))
-                        return fail("Planet survey needs a radius in whole metres between 100000 and 20000000");
-                    wish.surveyRadiusM = int(std::round(metres));
+                const auto survey = looks::heightSource(bodies,kept,body,epoch.value_or(0),anchor);
+                if (!survey.unavailable.isEmpty()) {
+                    if (selected) return fail(survey.unavailable);
+                    out["weatherFallback"] = survey.unavailable;
+                } else {
+                    const auto& offer = survey.height;
+                    const auto& grid = survey.grid;
+                    const auto recipe = offer["recipe"].toObject();
+                    const double metres = recipe["radiusKm"].toDouble() * 1000.;
+                    wish.surveySeaPercent = recipe["coverage"].toInt();
+                    if (metres != surface::terrainRadiusM) {
+                        if (!scaledHeights || grid.isEmpty())
+                            return fail("Scaled planet survey requires Ray height-source-radius-v1 and layered weather");
+                        if (!(metres >= 100000 && metres <= 20000000 && std::abs(metres - std::round(metres)) <= 1e-6))
+                            return fail("Planet survey needs a radius in whole metres between 100000 and 20000000");
+                        wish.surveyRadiusM = int(std::round(metres));
+                    }
+                    if (!grid.isEmpty()) {
+                        if (!weatherGrid) return fail("Planet weather requires Ray weather-grid-v2");
+                        if (grid.contains("seaIce") && !regionalIce)
+                            return fail("Planet reservoir requires Ray weather-sea-ice-v1");
+                        const auto bytes=QJsonDocument(grid).toJson(QJsonDocument::Compact);
+                        wish.weatherRevision=QString::fromLatin1(QCryptographicHash::hash(bytes,QCryptographicHash::Sha256).toHex());
+                        files["planet.conditions"]=QString::fromUtf8(bytes);
+                        out["weatherSource"]=grid["revision"];
+                    }
+                    const auto bytes = QJsonDocument(offer).toJson(QJsonDocument::Compact);
+                    wish.heightRevision = QString::fromLatin1(QCryptographicHash::hash(bytes,QCryptographicHash::Sha256).toHex());
+                    files["planet.height"] = QString::fromUtf8(bytes);
+                    out["heightSource"] = offer;
                 }
-                if (!grid.isEmpty()) {
-                    if (!weatherGrid) return fail("Planet weather requires Ray weather-grid-v2");
-                    if (grid.contains("seaIce") && !regionalIce)
-                        return fail("Planet reservoir requires Ray weather-sea-ice-v1");
-                    const auto bytes=QJsonDocument(grid).toJson(QJsonDocument::Compact);
-                    wish.weatherRevision=QString::fromLatin1(QCryptographicHash::hash(bytes,QCryptographicHash::Sha256).toHex());
-                    files["planet.conditions"]=QString::fromUtf8(bytes);
-                    out["weatherSource"]=grid["revision"];
-                }
-                const auto bytes = QJsonDocument(offer).toJson(QJsonDocument::Compact);
-                wish.heightRevision = QString::fromLatin1(QCryptographicHash::hash(bytes,QCryptographicHash::Sha256).toHex());
-                files["planet.height"] = QString::fromUtf8(bytes);
-                out["heightSource"] = offer;
             } catch (const std::exception& error) {
                 return fail(QString::fromUtf8(error.what()));
             }
@@ -440,6 +463,8 @@ int main(int argc, char** argv) {
                 else made.refused += " " + notice;
             }
         }
+        if (out.contains("weatherFallback"))
+            made.said << "Local weather fallback. " + out["weatherFallback"].toString();
         if (!made.refused.isEmpty()) out["refused"] = made.refused;
         else {
             auto places = looks::places(made.text);

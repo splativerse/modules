@@ -1,3 +1,4 @@
+#include "looks.h"
 #include "ground.h"
 #include "../sample/frames.h"
 #include "../sample/patch.h"
@@ -7,7 +8,7 @@
 namespace looks {
 // Bind the same provider the inspector uses. Only the immutable recipe and
 // its identity cross into the scene, never an executable path or a camera.
-QJsonObject heightSource(const QJsonArray& bodies, const QJsonObject& kept, const QJsonObject& body, double seconds, const QJsonArray& anchor, QJsonObject& grid) {
+Survey heightSource(const QJsonArray& bodies, const QJsonObject& kept, const QJsonObject& body, double seconds, const QJsonArray& anchor) {
     auto module = frames::world();
     graph::Providers providers;
     patch::Selection selection;
@@ -28,24 +29,31 @@ QJsonObject heightSource(const QJsonArray& bodies, const QJsonObject& kept, cons
     world.parts.insert("climate");
     const auto id = body["id"].toString().toStdString();
     graph::Sample sample(world,providers,graph::Point{id,{0,0,1},seconds,0});
+    const auto raw = qgetenv("SPLATIVERSE_PLANET_PROFILE");
+    const auto profile = QJsonDocument::fromJson(raw).object();
+    const bool generated = raw.isEmpty() || profile["forcing"]=="body";
+    const bool weather = generated || profile.contains("forcing");
+    // Inspect conditions first so an unsupported atmosphere does not
+    // require building all the height pages. This also caches the surface.
+    QJsonObject details;
+    if (weather) {
+        const auto conditions = sample.inspect(id,"planet.conditions");
+        if (!conditions.value.is() || !conditions.value.whole)
+            return {{}, {}, "planet.conditions unavailable: " + QString::fromStdString(conditions.value.none)};
+        patch::describe(details,"planet.conditions",conditions.value);
+    }
     const auto hit = sample.inspect(id,"planet.surface");
     if (!hit.value.is() || !hit.value.whole)
-        throw std::invalid_argument("planet.surface unavailable: "+hit.value.none);
+        return {{}, {}, "planet.surface unavailable: " + QString::fromStdString(hit.value.none)};
     QJsonObject record;
     patch::describe(record,"planet.surface",hit.value);
     const auto offer = record["patch"].toObject();
-    const auto profile=QJsonDocument::fromJson(qgetenv("SPLATIVERSE_PLANET_PROFILE")).object();
-    const bool generated=profile["forcing"]=="body";
+    QJsonObject grid;
     const auto recipe=offer["recipe"].toObject();
     const double share=generated ? std::round(100*seaFraction(body).value_or(-1))/100. : seaFraction(body).value_or(-1);
     if (recipe["coverage"].toInt(-1)/100. != share)
         throw std::invalid_argument("planet.surface sea coverage differs from host");
-    if (profile.contains("forcing")) {
-        const auto conditions = sample.inspect(id,"planet.conditions");
-        if (!conditions.value.is() || !conditions.value.whole)
-            throw std::invalid_argument("planet.conditions unavailable: "+conditions.value.none);
-        QJsonObject details;
-        patch::describe(details,"planet.conditions",conditions.value);
+    if (weather) {
         const auto field=details["patch"].toObject();
         grid=patch::invoke(offer["owner"].toString().toULongLong(),
                            {{"op","conditions"},{"forcing",field["forcing"]},{"recipe",offer["recipe"]},{"up",offer["up"]},
@@ -55,7 +63,7 @@ QJsonObject heightSource(const QJsonArray& bodies, const QJsonObject& kept, cons
         if (field["terrain"]!=offer["terrain"] || grid.isEmpty() || field["revision"]!=grid["revision"])
             throw std::invalid_argument("planet.conditions and surface snapshot disagree");
     }
-    return {{"owner",offer["owner"]},{"revision",offer["revision"]},
-            {"terrain",offer["terrain"]},{"recipe",offer["recipe"]}};
+    return {{{"owner",offer["owner"]},{"revision",offer["revision"]},
+            {"terrain",offer["terrain"]},{"recipe",offer["recipe"]}},grid,{}};
 }
 }

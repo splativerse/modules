@@ -71,11 +71,14 @@ not yet establish that a renderer consumed those pages.
 
 ## Deliver signed heights to Ray
 
-Build the optional library with `cargo build --locked --release -p planet-height`.
+The native Patch build installs the height library alongside Looks.
+For a standalone library use `cargo build --locked --release -p planet-height`.
 Use Looks built with the patch providers and a Ray advertising
 `planet height-source-v1`. In the same environment as the sampling
 check set `SPLATIVERSE_HEIGHT_PROVIDER` to the absolute path of the
-trusted library (on Linux, `target/release/libplanet_height.so`).
+trusted library (on Linux, `target/release/libplanet_height.so` for the
+standalone build). The application launcher reads `bodyTools.heightProvider`
+from the trusted installation unless the environment sets the path.
 Use a host whose radius and sea fraction match the recipe. Leave
 `SPLATIVERSE_PLANET_PROFILE` unset for ordinary sessions.
 
@@ -96,7 +99,7 @@ plate observations and the original footprint filters.
 The Looks binding supports partial water coasts. An explicit radius
 requires layered weather and Ray's `height-source-radius-v1`. The survey
 excludes placement tied to the legacy plate survey.
-Without a forcing profile Ray supplies the local weather and waves. The hash in
+An explicit recipe without forcing leaves weather and waves to Ray. The hash in
 `whereami` identifies the loaded snapshot. With `RAY_LOG_LAND=1`,
 `terrain.heightPages` reports resident grids beneath the observer,
 their selection state and their surface hashes after inundation.
@@ -105,13 +108,29 @@ their selection state and their surface hashes after inundation.
 
 ### Generated bodies
 
-To select the physical inputs of a generated body directly, set
+From the Modules checkout, build the native providers and select the
+installation. No individual body, land seed or weather seed is required
+in the environment.
 
 ```sh
-export SPLATIVERSE_PLANET_PROFILE='{"body":"p2","forcing":"body"}'
-unset SPLATIVERSE_PLANET_RELIEF
-system 704 --with climate | sample --with=planet p2 0 0 1 0 0 p2
+python3 build.py --latentverse ../latentverse --with-patch
+export SPLATIVERSE_INSTALLATIONS="$PWD/build/bare-patch/graphs.json"
+unset SPLATIVERSE_PLANET_PROFILE SPLATIVERSE_PLANET_RELIEF SPLATIVERSE_HEIGHT_PROVIDER
+bin=build/bare-patch/bodies/bin
+"$bin/system" 704 --with climate | "$bin/sample" --with=planet p2 0 0 1 0 0 p2
+../splativerse/splat 704 --no-session --browse
 ```
+
+In the session use `clock set 0; at p2; go p2 7.7 45`. Check
+`whereami` for the physical radius, signed terrain and weather grid.
+The inspector resolves each requested body. Looks uses this route for
+partial liquid water coasts with the library and a compatible renderer.
+Zero cloud cover stays clear. If the observation is unavailable or the
+renderer lacks support, check `weatherFallback` and the scene notices.
+Placement builds retain the terrain their populations sample. To request
+a survey explicitly without placement, set
+`SPLATIVERSE_PLANET_PROFILE='{"body":"p2","forcing":"body"}'` in
+the launcher environment. An unavailable explicit selection fails.
 
 Repeat with seed 17305. Use the same installation for both commands.
 Inspect `planet.conditions.patch.bodyClimate`, `forcing`, `reads` and

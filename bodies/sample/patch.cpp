@@ -193,12 +193,16 @@ void Selection::install(graph::Module& module, graph::Providers& providers, QJso
     }
 #endif
     if (names.contains("planet")) {
-        const auto profile = QJsonDocument::fromJson(qgetenv("SPLATIVERSE_PLANET_PROFILE")).object();
+        // A named profile restricts the graph to one body. Without one,
+        // resolve the inputs of each requested host independently.
+        const auto raw = qgetenv("SPLATIVERSE_PLANET_PROFILE");
+        const auto profile = raw.isEmpty() ? QJsonObject{{"forcing","body"}}
+                                           : QJsonDocument::fromJson(raw).object();
         const auto body = profile["body"].toString().toStdString();
         const auto recipe = profile["recipe"].toObject();
         const bool fromBody = profile["forcing"] == "body";
         const bool survey = fromBody && !profile.contains("recipe");
-        if (body.empty() || (!survey && recipe.isEmpty()))
+        if ((!raw.isEmpty() && body.empty()) || (!survey && recipe.isEmpty()))
             throw std::invalid_argument("SPLATIVERSE_PLANET_PROFILE needs a body and recipe or body forcing");
         std::vector<R> terrainNeeds{{R::Property,"planet","radius","earth"}};
         if (survey) {
@@ -209,7 +213,7 @@ void Selection::install(graph::Module& module, graph::Providers& providers, QJso
             graph.registerCapabilities("planet.surface",{{"cube-heights",{"1","metres","65x65"}}});
         });
         providers.add({"planet.surface","m",stars::Planet,[body,recipe,survey](Sample& sample,Entry& host) {
-            if (body!=host.id) return Observation::absent(Status::Inapplicable,"Outside selected terrain body");
+            if (!body.empty() && body!=host.id) return Observation::absent(Status::Inapplicable,"Outside selected terrain body");
             const auto& radius=sample.graph.get(host,"radius");
             if (!radius.is()) return Observation::absent(Status::Unknown,radius.none);
             const double metres=radius.number*stars::physics::earthRadius;
@@ -265,7 +269,7 @@ void Selection::install(graph::Module& module, graph::Providers& providers, QJso
                 graph.registerCapabilities("planet.conditions",{{"weather-grid",{"2","body","128x65"}}});
             });
             providers.add({"planet.conditions","1",stars::Planet,[body,fromBody,forcing,recipe](Sample& sample,Entry& host) {
-                if (body!=host.id) return Observation::absent(Status::Inapplicable,"Outside selected weather body");
+                if (!body.empty() && body!=host.id) return Observation::absent(Status::Inapplicable,"Outside selected weather body");
                 auto source=forcing;
                 QJsonArray reads{"planet.surface"};
                 if (fromBody) {

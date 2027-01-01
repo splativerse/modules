@@ -39,7 +39,11 @@ struct Map {
     QJsonObject metadata;
     Map(QString path, QString why = {}) : file(path), reason(why) {}
 };
-QJsonObject heightSource(const QJsonArray& bodies, const QJsonObject& kept, const QJsonObject& body, double seconds, const QJsonArray& anchor, QJsonObject& grid);
+struct Survey {
+    QJsonObject height, grid;
+    QString unavailable;
+};
+Survey heightSource(const QJsonArray& bodies, const QJsonObject& kept, const QJsonObject& body, double seconds, const QJsonArray& anchor);
 struct Wish {
     int surveyRadiusM = 0;
     int surveySeaPercent = 0;

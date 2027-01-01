@@ -6,10 +6,11 @@ import os
 import subprocess
 import sys
 
-system, looks, sample, scenes = sys.argv[1:]
+system, looks, sample, scenes = sys.argv[1:5]
+placement = sys.argv[5:] == ["1"]
 forms = "planet bare ice ground landforms sea height-source-v1 height-source-radius-v1 weather-grid-v2 weather-sea-ice-v1\nsun toward"
 env = os.environ.copy()
-for key in ("SPLATIVERSE_REGION_WORKER", "SPLATIVERSE_PLANET_RELIEF"):
+for key in ("SPLATIVERSE_REGION_WORKER", "SPLATIVERSE_PLANET_RELIEF", "SPLATIVERSE_HEIGHT_PROVIDER"):
     env.pop(key, None)
 
 
@@ -24,8 +25,8 @@ def query(rows, body="p2", tick=0, **profile):
     return json.loads(result)["targets"][0]["planet.conditions"]
 
 
-def render(rows, caps=forms, error=None):
-    result = subprocess.run([looks, "p2", "--scenes", scenes, "--at", "7.7,45", "--ray-forms", caps],
+def render(rows, caps=forms, error=None, body="p2"):
+    result = subprocess.run([looks, body, "--scenes", scenes, "--at", "7.7,45", "--ray-forms", caps],
                             input=rows, env=env, capture_output=True, timeout=30)
     if error:
         assert result.returncode and error in result.stderr, result.stderr
@@ -74,6 +75,25 @@ for seed in (704, 17305):
     render(rows, forms.replace("weather-sea-ice-v1", ""), b"weather-sea-ice-v1")
     render(rows, forms.replace("height-source-radius-v1", ""), b"height-source-radius-v1")
     assert query(rows, recipe=dict(recipe, coverage=50))["status"] == "unsupported"
+    del env["SPLATIVERSE_PLANET_PROFILE"]
+    # Without a named profile the inspector resolves the target host.
+    targets = json.loads(subprocess.check_output(
+        [sample, "--with=planet", "p2", "0", "0", "1", "0", "0", "p2", "p3"],
+        input=rows, env=env))["targets"]
+    assert targets[0]["planet.conditions"]["patch"] == field
+    assert "patch" not in targets[1]["planet.conditions"]
+    assert "weatherSource" not in render(rows)
+    # Only Ray opens the trusted library. Looks uses its declaration.
+    env["SPLATIVERSE_HEIGHT_PROVIDER"] = "/declared/planet-height"
+    automatic = render(rows)
+    if placement:
+        assert "weatherSource" not in automatic
+    else:
+        assert automatic == doc
+        missing = render(rows, forms.replace("weather-grid-v2", ""))
+        assert "weatherFallback" in missing and "weatherSource" not in missing
+        assert "planet.conditions" not in missing["files"]
+    del env["SPLATIVERSE_HEIGHT_PROVIDER"]
 assert len(seeds) == 2
 
 for seed, body, status, reason in [
@@ -86,3 +106,10 @@ for seed, body, status, reason in [
 ]:
     field = query(generated(seed), body)
     assert field["status"] == status and reason in field["none"] and field["value"] is None, field
+
+if not placement:
+    env.pop("SPLATIVERSE_PLANET_PROFILE")
+    env["SPLATIVERSE_HEIGHT_PROVIDER"] = "/declared/planet-height"
+    unresolved = render(generated(1), body="p3")
+    assert "denser air" in unresolved["weatherFallback"]
+    assert "weatherSource" not in unresolved
