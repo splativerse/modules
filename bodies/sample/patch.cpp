@@ -287,6 +287,41 @@ void Selection::install(graph::Module& module, graph::Providers& providers, QJso
             answer.validity="Body-fixed plate elevation relative to liquid datum. Footprint diameter filters fine relief.";
             return answer;
         },true,true,"1","Planet Lab plate terrain on the selected body"});
+        // Drainage is queried explicitly. Region workers and Navigator
+        // portraits never need a flood to resolve ordinary point heights.
+        const auto drainage=profile.value("watershed");
+        if (!drainage.isUndefined() && !drainage.isBool() && !drainage.isArray())
+            throw std::invalid_argument("Expected watershed switch or survey cells");
+        if (drainage.isArray() || drainage.toBool()) {
+            module.extend("planet.drainage",{{R::Capability,"planet.surface","cube-heights",{},{"1","metres","65x65"}}},[](auto& graph){
+                graph.registerCapabilities("planet.watershed",{{"potential-overflow",{"1","body","D8"}}});
+            });
+            providers.add({"planet.watershed","m2",stars::Planet,[drainage](Sample& sample,Entry& host) {
+                const auto& surface=sample.inspect(host.id,"planet.surface");
+                if (!surface.value.is()) return surface;
+                const auto survey=detail(surface.value);
+                QJsonObject result;
+                try {
+                    result=invoke(host.seed,{{"op","planet"},{"recipe",survey["recipe"]},
+                        {"up",survey["up"]},{"footprint_m",survey["footprintM"]},{"watershed",drainage}});
+                } catch (const std::invalid_argument& e) {
+                    return Observation::absent(Status::Unsupported,e.what());
+                }
+                if (result["terrain"]!=survey["terrain"] || result["owner"]!=survey["owner"] ||
+                    result["revision"]!=survey["revision"] || !result["watershed"].isObject())
+                    return Observation::absent(Status::Unsupported,"Watershed and surface revisions differ");
+                auto record=result["watershed"].toObject();
+                record["terrain"]=survey["terrain"];
+                record["revision"]=result["drainageRevision"];
+                record["owner"]=survey["owner"];
+                record["body"]=QString::fromStdString(host.id);
+                record["reads"]=QJsonArray{"planet.surface"};
+                Observation answer(record["areaM2"].toDouble());
+                answer.value.whole=std::make_shared<const QJsonObject>(record);
+                answer.validity="Contributing land area at the body mesh cell under potential overflow.";
+                return answer;
+            },true,true,"1","Potential surface drainage on the selected body"});
+        }
         if (profile.contains("forcing")) {
             const auto forcing=profile["forcing"].toObject();
             if (!fromBody && forcing.isEmpty())
@@ -447,7 +482,7 @@ void Selection::install(graph::Module& module, graph::Providers& providers, QJso
 }
 
 void describe(QJsonObject& out, const std::string& name, const graph::Value& v) {
-    if (v.whole && (name=="planet.conditions" || name=="planet.surface" || name=="lithos.granite" || name==stones || name==growth || name==roots || name==finish || name=="botanist.community" || name=="botanist.sward" || name=="ground.occupied" || name=="ground.layers"))
+    if (v.whole && (name=="planet.conditions" || name=="planet.watershed" || name=="planet.surface" || name=="lithos.granite" || name==stones || name==growth || name==roots || name==finish || name=="botanist.community" || name=="botanist.sward" || name=="ground.occupied" || name=="ground.layers"))
         out["patch"] = detail(v);
 }
 } // namespace patch

@@ -59,6 +59,55 @@ setting `PLANET_STUDIES` to the Studies checkout and running
 The check supplies only the sampled bed to the reference solver, then
 compares every receiver, outlet, spill height and contributing area.
 
+### Keep a catchment fixed during travel
+
+To register `planet.watershed` in Bodies, add `"watershed": true` to
+`SPLATIVERSE_PLANET_PROFILE` for an explicit body. Query a point through
+`splat graph` with a `bodies.sample` profile containing `bodies.planet`.
+The value is upstream land area in m². The patch reports the terrain
+and drainage revisions separately. With the switch alone, the map
+covers exactly the selected revision. Changing the selection can then
+move a divide outside the view and change a tributary inside it.
+
+For a crossing, set `watershed` to the union of the non-null
+`{index, digest}` records in the participating `mosaic-v1` recipes.
+Deduplicate by index and verify equal digests before submitting.
+Patch sorts that list and keeps one map. Each active survey must
+belong to the list. Planet checks the owner, recipe, model, common
+cube, shelf setting and chart location. Extra charts load one at a
+time. Only their contributions to the mesh survive. Outside the
+declared area the shared six-face guide supplies the ground.
+The current diagnostic accepts up to 64 charts. It never discovers
+membership by scanning a mutable cache. A missing chart prevents a
+fresh build. Save the list and protect all its digests separately
+if you need to replay it after the live lease ends. Ordinary camera
+checkpoints pin the view and do not yet store the catchment list.
+
+For a land crossing on 704/p2, warm the five chart centres below.
+Use `PLANET_STUDIES` as above and `SPLATIVERSE_TERRAIN_CACHE` set
+to the populated generation directory for the Rust test.
+
+| Latitude | Longitude |
+| ---: | ---: |
+| 35.0978128492 | −134.6484375 |
+| 35.5965257625 | −135 |
+| 35.0978128492 | −135.3515625 |
+| 35.4212185330 | −133.9453125 |
+| 35.9259770304 | −134.2967161 |
+
+With the Splat installation pointing at the same Bodies build,
+run from Modules with the launcher and Bodies bin directory supplied.
+
+```sh
+cargo test --release -p planet cached_land_outlets -- --ignored --nocapture
+python3 planet/tests/watershed.py --splat "$SPLAT" --bin "$BIN" --cache "$SPLATIVERSE_TERRAIN_CACHE"
+```
+
+Looks selects three camera footprints. The check uses fresh graph
+processes on a temporary copy, protects the five surveys under
+pressure, releases them, evicts and restores in reverse order, and
+checks a damaged offscreen input followed by repair. It runs no model.
+
 ## Prepare terrain during an approach
 
 On Linux, select the Planet height provider and run the application with

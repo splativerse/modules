@@ -5,8 +5,8 @@ pub mod conditions;
 mod cube;
 mod diffusion;
 mod drainage;
-pub use drainage::Watershed;
 pub use diffusion::Diffusion;
+pub use drainage::{Watershed, WatershedMap};
 mod excavation;
 mod gorges;
 mod landforms;
@@ -185,6 +185,7 @@ impl Source {
     }
 }
 pub struct Terrain {
+    owner: u64,
     id: String,
     grit: Option<Noise>,
     recipe: Recipe,
@@ -274,6 +275,7 @@ impl Provider for Planet {
         })?;
         let gorges = gorges::Gorges::new(&drainage, p);
         Ok(Terrain {
+            owner,
             id,
             grit: (p.detail_pct < 20).then(|| Noise::new(p.land_seed ^ 0x5b621d)),
             recipe: p,

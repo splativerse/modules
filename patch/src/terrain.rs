@@ -12,8 +12,14 @@ pub struct Query {
     pub recipe: Survey,
     pub up: [f64; 3],
     pub footprint_m: f64,
-    #[serde(default)]
-    pub watershed: bool,
+    watershed: Option<Drainage>,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Drainage {
+    Active(bool),
+    Charts(Vec<planet::SurveyCell>),
 }
 
 #[derive(Deserialize)]
@@ -146,8 +152,26 @@ pub fn sample(owner: u64, q: Query) -> Result<Value, Invalid> {
  "revision":Planet::REVISION,"recipe":recipe,"observation":observation,
  "dryMaterials":observation.dry_materials(),
  "wet":observation.height_m<=0.,"footprintM":q.footprint_m,"up":q.up});
-    if q.watershed {
-        answer["watershed"] = json!(terrain.watershed(q.up)?);
+    match q.watershed {
+        Some(Drainage::Active(true)) => {
+            let record = terrain.watershed(q.up)?;
+            answer["drainageRevision"] = json!(format!("{}/d8-{}-v1", terrain.id(), record.width));
+            answer["watershed"] = json!(record);
+        }
+        Some(Drainage::Charts(mut cells)) => {
+            // Keep one immutable catchment across observer moves. Validate
+            // active membership even on a hit, before returning any record.
+            static MAP: Mutex<Option<planet::WatershedMap>> = Mutex::new(None);
+            cells.sort_unstable_by_key(|c| c.index);
+            let revision = terrain.watershed_revision(&cells)?;
+            let mut map = MAP.lock().map_err(|_| Invalid("watershed cache"))?;
+            if map.as_ref().is_none_or(|m| m.revision() != revision) {
+                *map = Some(terrain.watershed_map(&cells)?);
+            }
+            answer["watershed"] = json!(map.as_ref().unwrap().watershed(q.up)?);
+            answer["drainageRevision"] = json!(revision);
+        }
+        _ => {}
     }
     if q.footprint_m <= 2. {
         if let Some(shape) = terrain.site_relief(q.up)? {

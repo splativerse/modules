@@ -58,6 +58,47 @@ impl Support {
     }
 }
 
+#[derive(Clone, Copy, Default)]
+struct Blend {
+    total: f64,
+    bed: f64,
+    detail: f64,
+}
+impl Blend {
+    fn add(&mut self, w: f64, sample: impl FnOnce() -> (f64, f64)) {
+        if w == 0. {
+            return;
+        }
+        let (base, h) = sample();
+        self.total += w;
+        self.bed += w * base;
+        self.detail += w * (h - base);
+    }
+    fn finish(self, guide: impl FnOnce() -> f64) -> f64 {
+        let Self {
+            total,
+            mut bed,
+            mut detail,
+        } = self;
+        // A fully covered edge sums to one. A three-face corner sums
+        // to 3/4. Fade incomplete outer coverage into the common guide.
+        if total < 0.5 {
+            let guide = guide();
+            if total == 0. {
+                return guide;
+            }
+            let gain = smooth(total * 2.);
+            bed = mix(guide, bed / total, gain);
+            detail *= gain / total;
+        } else {
+            bed /= total;
+            detail /= total;
+        }
+        let limit = 0.5 * (bed - 2.).max(0.);
+        bed + detail.clamp(-limit, limit)
+    }
+}
+
 pub struct Diffusion {
     header: Header,
     pub(super) digest: String,
@@ -106,23 +147,14 @@ impl Diffusion {
         if !(1.0..=100000.).contains(&radius) || cells.len() < 2 {
             return Err(Invalid("missing terrain chart"));
         }
-        let n = approach::resolution(radius);
         let mut charts = Vec::with_capacity(cells.len());
         let mut previous = None;
         for cell in cells {
-            let i = cell.index as usize;
-            if i >= 6 * n * n || previous.is_some_and(|last| i <= last) {
+            if previous.is_some_and(|last| cell.index <= last) {
                 return Err(Invalid("invalid terrain cell order"));
             }
-            previous = Some(i);
-            let centre = |v: usize| (v as f64 + 0.5) / n as f64;
-            let guides =
-                approach::guide_centres(radius, i / (n * n), centre(i % n), centre(i / n % n));
-            let mut chart = approach::prepared(cell.digest)?;
-            if !chart.matches(&guides) {
-                return Err(Invalid("wrong terrain chart"));
-            }
-            chart.support = Some(Support::new(n, cell.index));
+            previous = Some(cell.index);
+            let chart = Self::chart(radius, cell)?;
             charts.push(chart);
         }
         let mut first = charts.remove(0);
@@ -130,6 +162,23 @@ impl Diffusion {
             first = first.join(chart)?;
         }
         Ok(first)
+    }
+
+    fn chart(radius: f64, cell: &SurveyCell) -> Result<Self, Invalid> {
+        let n = approach::resolution(radius);
+        let i = cell.index as usize;
+        if i >= 6 * n * n {
+            return Err(Invalid("invalid terrain cell order"));
+        }
+
+        let centre = |v: usize| (v as f64 + 0.5) / n as f64;
+        let guides = approach::guide_centres(radius, i / (n * n), centre(i % n), centre(i / n % n));
+        let mut chart = approach::prepared(cell.digest)?;
+        if !chart.matches(&guides) {
+            return Err(Invalid("wrong terrain chart"));
+        }
+        chart.support = Some(Support::new(n, cell.index));
+        Ok(chart)
     }
 
     fn charts(&self) -> impl Iterator<Item = &Self> {
@@ -145,34 +194,74 @@ impl Diffusion {
         procedural: impl FnOnce() -> f64,
     ) -> f64 {
         let reference = std::cell::LazyCell::new(procedural);
-        let (mut total, mut bed, mut detail) = (0., 0., 0.);
+        let mut blend = Blend::default();
         for field in self.charts() {
-            let w = field.support.as_ref().unwrap().weight(up);
-            if w == 0. {
-                continue;
-            }
-            let (base, h) = field.single_height(up, broad, radius, fine, || *reference);
-            total += w;
-            bed += w * base;
-            detail += w * (h - base);
+            blend.add(field.support.as_ref().unwrap().weight(up), || {
+                field.single_height(up, broad, radius, fine, || *reference)
+            });
         }
-        // A fully covered edge sums to one. A three-face corner sums
-        // to 3/4. Fade incomplete outer coverage into the common guide.
-        if total < 0.5 {
-            let roughness = fine.map_or(1., |(forms, _)| 1. - forms.smooth_floor);
-            let guide = self.regional(up, broad, radius, roughness) as f32 as f64;
-            if total == 0. {
-                return guide;
+        blend.finish(|| {
+            self.regional(
+                up,
+                broad,
+                radius,
+                fine.map_or(1., |(forms, _)| 1. - forms.smooth_floor),
+            ) as f32 as f64
+        })
+    }
+
+    // A fixed catchment may span more charts than the active scene.
+    // Stream one missing survey at a time and retain just the contributions
+    // at drainage cell centres. Use the same sorted blend as a resident mosaic.
+    pub(super) fn drainage_heights(
+        &self,
+        terrain: &Terrain,
+        cells: &[SurveyCell],
+        count: usize,
+    ) -> Result<Vec<f32>, Invalid> {
+        let radius = terrain.recipe.radius_km * 1000.;
+        let centres: Vec<_> = (0..count).map(drainage::center).collect();
+        let mut sparse = std::collections::BTreeMap::<usize, Blend>::new();
+        for cell in cells {
+            let loaded;
+            let field = if let Some(active) = self
+                .charts()
+                .find(|c| c.support.as_ref().unwrap().index == cell.index)
+            {
+                active
+            } else {
+                loaded = Self::chart(terrain.recipe.radius_km, cell)?;
+                self.check_join(&loaded)?;
+                &loaded
+            };
+            let support = field.support.as_ref().unwrap();
+            for (i, &up) in centres.iter().enumerate() {
+                let weight = support.weight(up);
+                if weight > 0. {
+                    sparse.entry(i).or_default().add(weight, || {
+                        let (g, _) = terrain.broad(up);
+                        field.single_height(
+                            up,
+                            g.height_m,
+                            radius,
+                            Some((&g.landforms, 90.)),
+                            || terrain.original(up, g.height_m),
+                        )
+                    });
+                }
             }
-            let gain = smooth(total * 2.);
-            bed = mix(guide, bed / total, gain);
-            detail *= gain / total;
-        } else {
-            bed /= total;
-            detail /= total;
         }
-        let limit = 0.5 * (bed - 2.).max(0.);
-        bed + detail.clamp(-limit, limit)
+        Ok((0..count)
+            .map(|i| {
+                let blend = sparse.get(&i).copied().unwrap_or_default();
+                blend.finish(|| {
+                    let up = centres[i];
+                    let (g, _) = terrain.broad(up);
+                    self.regional(up, g.height_m, radius, 1. - g.landforms.smooth_floor) as f32
+                        as f64
+                }) as f32
+            })
+            .collect())
     }
 
     fn matches(&self, guides: &[[f64; 3]]) -> bool {
@@ -189,6 +278,12 @@ impl Diffusion {
 
     // A pair must agree everywhere outside its two local footprints.
     pub(super) fn join(mut self, other: Self) -> Result<Self, Invalid> {
+        self.check_join(&other)?;
+        self.others.push(other);
+        Ok(self)
+    }
+
+    fn check_join(&self, other: &Self) -> Result<(), Invalid> {
         if (self.support.is_none() && self.digest >= other.digest)
             || !other.others.is_empty()
             || self.support.is_some() != other.support.is_some()
@@ -203,8 +298,7 @@ impl Diffusion {
         {
             return Err(Invalid("incompatible diffusion surveys"));
         }
-        self.others.push(other);
-        Ok(self)
+        Ok(())
     }
 
     pub fn load(path: impl AsRef<std::path::Path>) -> Result<Self, Invalid> {

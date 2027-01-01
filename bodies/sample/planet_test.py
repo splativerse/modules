@@ -15,8 +15,10 @@ recipe = dict(landSeed=12, featureSeed=0, radiusKm=6371, peakKm=4, coverage=61,
 up = [0.7007213203268051, 0.1340867721996396, 0.7007213203268051]
 
 
-def query(enabled=True, body="p2", detail=0, point=up, radius=0, asset=None, tick=0, forcing=None, reject=False):
+def query(enabled=True, body="p2", detail=0, point=up, radius=0, asset=None, tick=0, forcing=None, reject=False, watershed=False):
     profile=dict(body=body, recipe=dict(recipe, detailPct=detail))
+    if watershed:
+        profile["watershed"]=watershed
     if forcing is not None:
         profile["forcing"]=forcing
     env = dict(os.environ, SPLATIVERSE_PLANET_PROFILE=json.dumps(profile))
@@ -43,6 +45,17 @@ assert b[name]["status"] == "inapplicable"
 assert query(body="p3")[1][name]["status"] == "unsupported"
 assert query(point=[0,0,0])[0][name]["status"] == "unsupported"
 query(detail=80)
+assert "planet.watershed" not in a
+def drainage(radius):
+    chosen, other = query(radius=radius, watershed=True)
+    key = "planet.watershed"
+    assert other[key]["status"] == "inapplicable"
+    assert chosen[key]["unit"] == "m2"
+    record = chosen[key]["patch"]
+    assert record["reads"] == [name] and record["terrain"] == chosen[name]["patch"]["terrain"]
+    assert record["areaM2"] == chosen[key]["value"]
+    return record
+assert drainage(0) == drainage(7000)
 broad = a[name]
 assert broad["unit"] == "m" and broad["patch"]["observation"]["plate"] == 8
 assert broad["patch"]["recipe"] == recipe

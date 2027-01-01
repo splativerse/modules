@@ -1,0 +1,131 @@
+"""Replay the 704/p2 land corner using a warm Planet cache and ordinary Splat."""
+import argparse
+import json
+import math
+import os
+import resource
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+modules = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(modules / "planet/tools"))
+import cache_store
+
+
+def replay(args, root):
+    cache = root / "cache" / args.cache.name
+    cache.mkdir(parents=True)
+    env = dict(os.environ, SPLATIVERSE_SETTINGS=str(root / "settings"),
+               SPLATIVERSE_HEIGHT_PROVIDER=str(args.bin / "libplanet_height.so"),
+               SPLATIVERSE_TERRAIN_CACHE=str(cache))
+    for key in ("SPLATIVERSE_SURFACE_PROFILE", "SPLATIVERSE_PLANET_PROFILE", "SPLATIVERSE_TERRAIN_LEASE", "SPLATIVERSE_TERRAIN_SESSION"):
+        env.pop(key, None)
+    world = subprocess.check_output([args.bin / "system", "704", "--with", "climate", "--with", "biosphere"])
+    point = dict(id="spot", kind="scene", parent="p2", asset="survey/reference",
+                 latitude=math.degrees(math.atan2(1, math.sqrt(2))), longitude=-135, height=0)
+    (root / "world").write_bytes(world + b"\n" + json.dumps(point).encode() + b"\n")
+    (root / "profile").write_text(json.dumps(dict(graph="bodies.sample", modules=["bodies.planet"])))
+
+    # Ask Looks to select the three actual camera footprints. No online
+    # producer runs and no indexes in the operator's cache are changed.
+    forms = ("planet scatter-v1 scatter-layered scatter-prototypes scatter-stream scatter-solid-stream "
+             "scatter-detail-v1 height-source-stream-v1 height-source-detail-v1 bare ice ground landforms sea height-source-v1 height-source-radius-v1 "
+             "weather-grid-v2 weather-sea-ice-v1\nsun toward")
+    charts = {}
+
+    def visit(x, count):
+        z = math.tan((x / 128 - .5) * math.pi / 2)
+        lat = math.degrees(math.atan2(1, math.hypot(-1, z)))
+        lon = math.degrees(math.atan2(-1, z))
+        raw = subprocess.check_output(
+            [args.bin / "looks", "p2", "--scenes", modules / "bodies/looks/scenes",
+             f"--at={lat},{lon}", "--ray-forms", forms], input=world, timeout=30,
+            env=dict(env, SPLATIVERSE_TERRAIN_CACHE=str(args.cache),
+                     SPLATIVERSE_TERRAIN_SESSION=str(root), SPLATIVERSE_SURFACE_PROFILE="community-v3",
+                     SPLATIVERSE_REGION_WORKER=str(args.bin / "looks")))
+        offer = json.loads(json.loads(raw)["files"]["planet.height"])
+        cells = [c for c in offer["recipe"]["reliefModel"]["mosaic-v1"] if c]
+        assert len(cells) == count, "warm all five land surveys first"
+        for cell in cells:
+            previous = charts.setdefault(cell["index"], cell)
+            assert previous == cell
+        return offer
+
+    offers = [visit(0, 3), visit(.5, 2), visit(1, 4)]
+    assert len(charts) == 5
+    cells = list(charts.values())
+
+    def copy(cell):
+        name = bytes(cell["digest"]).hex() + ".survey"
+        shutil.copyfile(args.cache / name, cache / name)
+        return cache / name
+
+    for cell in cells:
+        copy(cell)
+    # Only copies ever face cache pressure. Hold the same live lease as
+    # the launcher while inspecting, then release and evict the surveys.
+    lease = cache.parent / ".live" / ("a" * 32)
+    lease.mkdir(parents=True)
+    env["SPLATIVERSE_TERRAIN_LEASE"] = str(lease)
+    (cache.parent / ".eviction.lock").touch()
+
+    def sample(i, width, members):
+        env["SPLATIVERSE_PLANET_PROFILE"] = json.dumps(dict(
+            body="p2", recipe=offers[i]["recipe"], watershed=members))
+        raw = subprocess.check_output(
+            [args.splat, "graph", "--profile", root / "profile", "--world", root / "world",
+             "--sample", "spot", "0", "0", "0", "0", str(width), "p2"], env=env, timeout=30)
+        target = json.loads(raw)["targets"][0]
+        record = target["planet.watershed"]
+        assert target["planet.surface"]["status"] == "available"
+        if record["status"] == "unsupported":
+            return None
+        route = record["patch"]
+        assert route.pop("terrain") == target["planet.surface"]["patch"]["terrain"] == offers[i]["terrain"]
+        return route
+
+    with cache_store.locked(cache.parent / "producer.lock"):
+        def pressure():
+            return cache_store.trim(cache.parent, manual=True, policy=(1, 0, 80))
+        with cache_store.locked(lease / "owner"):
+            start = time.monotonic()
+            expected = sample(0, 0, cells)
+            assert expected and expected["receiver"] is not None
+            assert len(cache_store.pins(cache.parent)) == 5
+            assert pressure() == (False, 0)
+            assert sample(1, 7.5, cells) == sample(2, 45, cells) == expected
+        assert pressure()[0] and not list(cache.glob("*.survey"))
+        env.pop("SPLATIVERSE_TERRAIN_LEASE")
+        reverse = cells[::-1]
+        for cell in reverse:
+            copy(cell)
+        assert sample(1, 7.5, reverse) == sample(0, 0, reverse) == expected
+        print("Five fresh graph queries including pressure and reload", time.monotonic() - start, "s")
+        print(expected)
+        print("Largest child peak RSS (KiB)", resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss)
+        # Corrupt only a nonresident tributary. The map must refuse
+        # the request even though the local surface itself is valid.
+        offscreen = next(c for c in cells if c not in offers[1]["recipe"]["reliefModel"]["mosaic-v1"])
+        copy(offscreen).write_bytes(b"damaged")
+        assert sample(1, 0, cells) is None
+        copy(offscreen)
+        assert sample(1, 0, cells) == expected
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    for name in ("splat", "bin", "cache"):
+        parser.add_argument("--" + name, type=Path, required=True)
+    args = parser.parse_args()
+    if not cache_store.NAMESPACE.fullmatch(args.cache.name):
+        parser.error("select a cpu-… or gpu-… cache namespace")
+    if not __debug__:
+        parser.error("assertions required for verification")
+    args.splat = args.splat.absolute()
+    args.bin = args.bin.absolute()
+    with tempfile.TemporaryDirectory() as tmp:
+        replay(args, Path(tmp))

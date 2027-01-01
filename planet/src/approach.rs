@@ -352,10 +352,20 @@ mod tests {
     #[test]
     #[ignore = "requires five warm 704/p2 surveys around the +X +Y +Z corner"]
     fn cached_corner_replay() {
+        check_corner(0, false);
+    }
+
+    #[test]
+    #[ignore = "requires PLANET_STUDIES and five warm 704/p2 land surveys around the -X +Y -Z corner"]
+    fn cached_land_outlets() {
+        check_corner(1, true);
+    }
+
+    fn check_corner(face: usize, land: bool) {
         let owner = 10964399009835241353;
         let recipe = Recipe::from_body(owner, 3902.524, 0.66).unwrap();
         let n = resolution(recipe.radius_km);
-        let dir = |x: f64, z: f64| cube::direction(0, x / n as f64, z / n as f64);
+        let dir = |x: f64, z: f64| cube::direction(face, x / n as f64, z / n as f64);
         let select = |up: V| {
             let site = [up.y.asin().to_degrees(), up.x.atan2(up.z).to_degrees()];
             recipe.prepared(&recipe.approach(owner, Some(site)))[0].1
@@ -377,12 +387,30 @@ mod tests {
         all.sort_by_key(|c| c.index);
         all.dedup_by_key(|c| c.index);
         assert_eq!(all.len(), 5);
-        let reference = Diffusion::mosaic(recipe.radius_km, &all).unwrap();
+        let reference = Planet::generate(
+            owner,
+            Source {
+                recipe: corner,
+                relief: None,
+                diffusion: Some(Arc::new(Diffusion::mosaic(recipe.radius_km, &all).unwrap())),
+            },
+        )
+        .unwrap();
+        if land {
+            reference.compare_basins();
+        }
         let mut covered = [[false; 9]; 129];
-        let base = Planet::generate(owner, Source::local(recipe).unwrap()).unwrap();
         let mut checks = 0;
+        let mut seam = false;
+        let mut revision = None;
         for p in [corner, edge, four, edge, corner] {
             let field = Planet::generate(owner, Source::local(p).unwrap()).unwrap();
+            let map = field.watershed_map(&all).unwrap();
+            if let Some(ref id) = revision {
+                assert_eq!(map.revision(), id);
+            }
+            revision = Some(map.revision().to_owned());
+            map.compare_all(&reference);
             for i in 0..=128 {
                 for j in -4..=4 {
                     let up = dir(i as f64 / 128., j as f64 / 128.);
@@ -390,6 +418,13 @@ mod tests {
                         continue;
                     }
                     covered[i][(j + 4) as usize] = true;
+                    let w = map.watershed(up.to_array()).unwrap();
+                    assert_eq!(w, reference.watershed(up.to_array()).unwrap());
+                    assert_eq!(w.height_m > 0., land);
+                    let owner_face = |i: u32| i / (w.width * w.width) as u32;
+                    seam |= w
+                        .receiver
+                        .is_some_and(|down| owner_face(w.cell) != owner_face(down));
                     // Compare the centre, slopes and steepest descent over
                     // a shared 90 m eight-neighbour stencil.
                     let east = up.cross(V::Y).normalize();
@@ -400,14 +435,7 @@ mod tests {
                         for k in 0..9 {
                             let d = east * ((k % 3) as f64 - 1.) + north * ((k / 3) as f64 - 1.);
                             let v = (up + d * (0.09 / recipe.radius_km)).normalize();
-                            let (g, _) = base.broad(v);
-                            expected[k] = reference.height(
-                                v,
-                                g.height_m,
-                                recipe.radius_km * 1000.,
-                                Some((&g.landforms, width)),
-                                || base.original(v, g.height_m),
-                            );
+                            expected[k] = reference.observe(v.to_array(), width).unwrap().height_m;
                             actual[k] = field.observe(v.to_array(), width).unwrap().height_m;
                         }
                         assert_eq!(expected, actual, "at {i}/{j} footprint {width}");
@@ -417,6 +445,14 @@ mod tests {
             }
         }
         assert!(covered.iter().flatten().all(|v| *v));
-        eprintln!("{checks} matched nine-sample stencils");
+        assert_eq!(seam, land);
+        let mut reversed = all.clone();
+        reversed.reverse();
+        assert!(reference.watershed_map(&reversed).is_err());
+        assert!(reference.watershed_map(&all[1..]).is_err());
+        eprintln!(
+            "{checks} matched nine-sample stencils, 5 exact drainage meshes, {}",
+            revision.unwrap()
+        );
     }
 }

@@ -256,14 +256,7 @@ impl Terrain {
                 for i in 0..CELLS {
                     height.push(self.observe(center(i).to_array(), 90.)?.height_m as f32);
                 }
-                let (routes, area) = body(self.recipe.radius_km * 1000., &height)?;
-                Ok(SurfaceRoutes {
-                    height,
-                    outlet: routes.outlets(),
-                    receiver: routes.receiver,
-                    spill: routes.spill,
-                    area,
-                })
+                SurfaceRoutes::new(self.recipe.radius_km * 1000., height)
             })
             .as_ref()
             .map_err(|e| *e)
@@ -272,24 +265,100 @@ impl Terrain {
     /// The first query builds one mesh for this immutable terrain revision.
     /// No cell on a survey boundary becomes an outlet merely by being unloaded.
     pub fn watershed(&self, direction: [f64; 3]) -> Result<Watershed, Invalid> {
-        let up = V::from_array(direction);
-        if !up.is_finite() || (up.length_squared() - 1.).abs() > 1e-8 {
-            return Err(Invalid("watershed direction"));
+        let i = cell(direction)?;
+        Ok(self.surface_network()?.at(i))
+    }
+
+    /// A graph supplies the complete immutable set covering a reach.
+    /// Camera selection may change within that set. A different digest
+    /// for a participating cell always requires a new map.
+    pub fn watershed_revision(&self, cells: &[SurveyCell]) -> Result<String, Invalid> {
+        use sha2::{Digest, Sha256};
+        let Some(ReliefModel::Mosaic(active)) = self.recipe.relief_model else {
+            return Err(Invalid("watershed charts require a terrain mosaic"));
+        };
+        if cells.len() > 64
+            || cells.windows(2).any(|pair| pair[0].index >= pair[1].index)
+            || !active.iter().flatten().all(|c| cells.contains(c))
+        {
+            return Err(Invalid("inconsistent watershed charts"));
         }
-        let (face, x, z) = cube::locate(up);
-        let index = |u: f64| ((u * N as f64) as usize).min(N - 1);
-        let i = (face * N + index(z)) * N + index(x);
-        let net = self.surface_network()?;
-        Ok(Watershed {
+        let mut base = self.recipe;
+        base.relief_model = None;
+        let mut hash = Sha256::new();
+        hash.update(base.terrain_id());
+        for c in cells {
+            hash.update(c.index.to_le_bytes());
+            hash.update(c.digest);
+        }
+        Ok(format!(
+            "{:016x}/planet/{}/d8-{N}-mosaic-v1/{:x}",
+            self.owner,
+            Planet::REVISION,
+            hash.finalize()
+        ))
+    }
+
+    pub fn watershed_map(&self, cells: &[SurveyCell]) -> Result<WatershedMap, Invalid> {
+        let revision = self.watershed_revision(cells)?;
+        let field = self
+            .diffusion
+            .as_ref()
+            .ok_or(Invalid("missing terrain mosaic"))?;
+        let height = field.drainage_heights(self, cells, CELLS)?;
+        Ok(WatershedMap {
+            revision,
+            network: SurfaceRoutes::new(self.recipe.radius_km * 1000., height)?,
+        })
+    }
+}
+
+pub struct WatershedMap {
+    revision: String,
+    network: SurfaceRoutes,
+}
+impl WatershedMap {
+    pub fn revision(&self) -> &str {
+        &self.revision
+    }
+    pub fn watershed(&self, direction: [f64; 3]) -> Result<Watershed, Invalid> {
+        Ok(self.network.at(cell(direction)?))
+    }
+}
+
+fn cell(direction: [f64; 3]) -> Result<usize, Invalid> {
+    let up = V::from_array(direction);
+    if !up.is_finite() || (up.length_squared() - 1.).abs() > 1e-8 {
+        return Err(Invalid("watershed direction"));
+    }
+    let (face, x, z) = cube::locate(up);
+    let index = |u: f64| ((u * N as f64) as usize).min(N - 1);
+    let i = (face * N + index(z)) * N + index(x);
+    Ok(i)
+}
+
+impl SurfaceRoutes {
+    fn new(radius_m: f64, height: Vec<f32>) -> Result<Self, Invalid> {
+        let (routes, area) = body(radius_m, &height)?;
+        Ok(SurfaceRoutes {
+            height,
+            outlet: routes.outlets(),
+            receiver: routes.receiver,
+            spill: routes.spill,
+            area,
+        })
+    }
+    fn at(&self, i: usize) -> Watershed {
+        Watershed {
             width: N,
             cell: i as u32,
             center: center(i).to_array(),
-            receiver: u32::try_from(net.receiver[i]).ok(),
-            outlet: net.outlet[i],
-            height_m: net.height[i],
-            spill_m: net.spill[i],
-            area_m2: net.area[i],
-        })
+            receiver: u32::try_from(self.receiver[i]).ok(),
+            outlet: self.outlet[i],
+            height_m: self.height[i],
+            spill_m: self.spill[i],
+            area_m2: self.area[i],
+        }
     }
 }
 
@@ -393,4 +462,14 @@ fn compare_final_surface() {
     Planet::generate(7, Source::local(p).unwrap())
         .unwrap()
         .compare_basins();
+}
+
+#[cfg(test)]
+impl WatershedMap {
+    pub(crate) fn compare_all(&self, terrain: &Terrain) {
+        let expected = terrain.surface_network().unwrap();
+        for i in 0..CELLS {
+            assert_eq!(self.network.at(i), expected.at(i), "drainage mesh cell {i}");
+        }
+    }
 }
