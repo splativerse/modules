@@ -208,6 +208,24 @@ interval. Narrow test slots can imply very deep water. Use
 `"channelWidthsM":{"37250":5,"37443":9}` for a pair of downstream
 sections on the 704/p2 crossing fixture.
 
+### Check bank contact
+
+With a width for the sampled cell, add
+`"bankSection":{"station":170,"cutM":3}` to inspect a potential
+incision on that link. Count stations from zero in downstream order.
+`planet.runoff` reports `bank.revision` for the static cut and
+`bank.section` for the selected cross section. The section contains
+33 body-fixed points with offsets, original and proposed ground and
+water depth in metres. The maximum cut is independent of weather. It
+tapers to zero at both endpoints to preserve the regional elevations.
+A reverse pass keeps the proposed water level from climbing downstream.
+
+`bank.contained` counts stations with a wet centre and two dry
+shoulders. Check it against `bank.stations` before using the result.
+A dry event leaves the same ground in place. This test leaves
+`planet.surface` unchanged. It does not prove containment between
+samples or update the regional budget for a changed channel shape.
+
 The [crossing test](#keep-a-catchment-fixed-during-travel) checks
 the water budget, traces a tributary across a rotated edge into
 a closed lake and repeats with clear weather. For synthetic spill,

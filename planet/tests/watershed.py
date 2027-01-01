@@ -72,7 +72,7 @@ def replay(args, root):
     env["SPLATIVERSE_TERRAIN_LEASE"] = str(lease)
     (cache.parent / ".eviction.lock").touch()
 
-    def sample(i, width, members, forcing="body", up=None, widths=None):
+    def sample(i, width, members, forcing="body", up=None, widths=None, bank=None):
         if up is not None:
             x, y, z = up
             site = dict(point, latitude=math.degrees(math.asin(y)), longitude=math.degrees(math.atan2(x, z)))
@@ -83,6 +83,8 @@ def replay(args, root):
             body="p2", recipe=offers[i]["recipe"], watershed=members, forcing=forcing, channel=True)
         if widths is not None:
             profile["channelWidthsM"] = widths
+        if bank is not None:
+            profile["bankSection"] = bank
         env["SPLATIVERSE_PLANET_PROFILE"] = json.dumps(profile)
         raw = subprocess.check_output(
             [args.splat, "graph", "--profile", root / "profile", "--world", root / "world",
@@ -207,17 +209,35 @@ def replay(args, root):
         next_site = second["directions"][-1]
         start = sample(0, 0, cells, up=next_site)["channel"]["directions"][-1]
         pair = {37250: 5., 37443: 9.}
-        left = sample(0, 0, cells, up=start, widths=pair)["flow"]
-        assert sample(2, 45, reverse, up=start, widths=pair)["flow"] == left
+        bank = dict(station=170, cutM=3.)
+        left = sample(0, 0, cells, up=start, widths=pair, bank=bank)["flow"]
+        assert sample(2, 45, reverse, up=start, widths=pair, bank=bank)["flow"] == left
         a = check_current(left)
-        right = sample(1, 7.5, cells, up=a["directions"][-1], widths=pair)["flow"]
+        right = sample(1, 7.5, cells, up=a["directions"][-1], widths=pair, bank=bank)["flow"]
         b = check_current(right)
         for key in ("directions", "bedM", "levelM", "iceFraction"):
             assert a[key][-1] == b[key][0]
         assert b["iceFraction"][-1] == 0 and a["from"] in right["upstream"]
         assert right["reach"]["inflowM3"] >= left["seconds"]*a["dischargeM3S"] - 1.e-7
-        clear = sample(1, 0, cells, dict(expected["forcing"], clear=True), start, widths=pair)["flow"]
+        clear = sample(1, 0, cells, dict(expected["forcing"], clear=True), start, widths=pair, bank=bank)["flow"]
         assert clear["current"] is None and clear["reach"]["dischargeM3S"] == 0
+        # An incision study is distinct from the unmodified terrain.
+        # Check both shoulders and the dry bed at the identical station.
+        for wet in (left, right):
+            report = wet["bank"]
+            section = report["section"]
+            points = section["points"]
+            print("Bank stations contained", section["from"], report["contained"], "/", report["stations"])
+            assert 0 < report["contained"] < report["stations"]
+            assert section["contained"] and section["cutM"] == 3
+            assert points[16]["depthM"] > 0 and points[16]["up"] == wet["current"]["directions"][170]
+            assert points[16]["groundM"] == points[16]["originalM"] - 3
+            assert all(p["depthM"] == 0 and p["groundM"] == p["originalM"] for p in (points[4], points[28]))
+        assert left["bank"]["revision"] == clear["bank"]["revision"]
+        assert clear["bank"]["contained"] == 0
+        for p, q in zip(left["bank"]["section"]["points"], clear["bank"]["section"]["points"], strict=True):
+            assert p["up"] == q["up"] and p["groundM"] == q["groundM"]
+            assert q["depthM"] == 0
         print("Largest child peak RSS (KiB)", resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss)
         # Corrupt only a nonresident tributary. The map must refuse
         # the request even though the local surface itself is valid.

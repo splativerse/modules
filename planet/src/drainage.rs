@@ -2,6 +2,8 @@
 use super::*;
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
+mod banks;
+pub use banks::{BankPoint, Section};
 mod channel;
 pub use channel::Channel;
 mod runoff;

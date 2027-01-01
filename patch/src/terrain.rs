@@ -274,7 +274,16 @@ fn field(
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct BankRequest {
+    station: usize,
+    #[serde(rename = "cutM")]
+    cut_m: f64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct WaterEvent {
+    section: Option<BankRequest>,
     #[serde(default)]
     widths: std::collections::BTreeMap<String, f64>,
     forcing: Forcing,
@@ -325,7 +334,28 @@ fn attach_water(
             terrain.refined_runoff(&weather, charts, &widths)?,
         ));
     }
-    let mut record = slot.as_ref().unwrap().1.inspect(up)?;
+    let flow = &slot.as_ref().unwrap().1;
+    let mut record = flow.inspect(up)?;
+    if let Some(request) = event.section {
+        let cell = record["reach"]["cell"]
+            .as_u64()
+            .ok_or(Invalid("missing reach"))? as u32;
+        let sections = terrain.bank_sections(flow, charts, cell, request.cut_m)?;
+        let section = sections
+            .get(request.station)
+            .ok_or(Invalid("bank station outside channel"))?;
+        let revision = format!(
+            "bank-v1/{}/{}@{}/{}",
+            answer["drainageRevision"].as_str().unwrap(),
+            cell,
+            section.width_m,
+            request.cut_m
+        );
+        record["bank"] = json!({
+            "revision": revision, "section": section, "stations": sections.len(),
+            "contained": sections.iter().filter(|s|s.contained).count(),
+        });
+    }
     record["revision"] = json!(id);
     record["weather"] = json!(weather.revision);
     record["tick"] = json!(event.tick);

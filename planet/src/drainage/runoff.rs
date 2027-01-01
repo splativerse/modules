@@ -62,6 +62,8 @@ struct Impoundment {
     #[serde(skip)]
     bed: Arc<channel::Bed>,
     #[serde(skip)]
+    drainage: String,
+    #[serde(skip)]
     surface: Option<Current>,
     samples: usize,
     rise_m: f32,
@@ -180,6 +182,28 @@ pub struct RunoffMap {
 }
 
 impl RunoffMap {
+    pub(super) fn section_input(
+        &self,
+        id: u32,
+        network: &SurfaceRoutes,
+        drainage: &str,
+    ) -> Result<banks::SectionInput<'_>, Invalid> {
+        let s = self
+            .impoundments
+            .get(&id)
+            .ok_or(Invalid("missing channel profile"))?;
+        if s.drainage != drainage {
+            return Err(Invalid("bank and runoff revisions differ"));
+        }
+        Ok(banks::SectionInput {
+            from: id,
+            to: network.receiver[id as usize] as u32,
+            bed: &s.bed,
+            width_m: s.width_m,
+            current: s.surface.as_ref(),
+        })
+    }
+
     pub fn current(&self, id: u32) -> Option<&Current> {
         self.impoundments.get(&id)?.surface.as_ref()
     }
@@ -290,6 +314,7 @@ impl Terrain {
                 id,
                 Impoundment {
                     bed: bed.clone(),
+                    drainage: charts.map_or(self.id(), |(map, _)| map.revision()).into(),
                     surface: None,
                     samples: bed.samples,
                     rise_m: bed.rise_m,
@@ -600,6 +625,7 @@ mod tests {
             sections.insert(
                 i as u32,
                 Impoundment {
+                    drainage: String::new(),
                     bed: Arc::new(channel::Bed {
                         directions: vec![center(i).to_array(), center(to).to_array()],
                         heights: vec![net.height[i], net.height[to]],

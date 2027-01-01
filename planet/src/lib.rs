@@ -6,7 +6,7 @@ mod cube;
 mod diffusion;
 mod drainage;
 pub use diffusion::Diffusion;
-pub use drainage::{Channel, Current, RunoffMap, Watershed, WatershedMap};
+pub use drainage::{BankPoint, Channel, Current, RunoffMap, Section, Watershed, WatershedMap};
 mod excavation;
 mod gorges;
 mod landforms;
