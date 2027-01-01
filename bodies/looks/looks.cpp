@@ -560,9 +560,9 @@ looks::Scene looks::scene(const QJsonArray& bodies, const QString& id, const QSt
     // A local clearing on an old renderer cannot exclude distant stands.
     const bool profiled = body.contains("biosphere-key") || body.contains("biosphere");
     const auto occupancy = value(body, "biosphere").toString();
-    // Placement still samples legacy plates. Do not put that population on a different shore.
     const bool supplied = !wish.heightRevision.isEmpty();
-    const bool excludePlants = supplied || wish.suppressVegetation || (profiled && occupancy != "established");
+    const bool excludePlants = wish.suppressVegetation || (profiled && occupancy != "established") ||
+                               (supplied && (!wish.surveyStream || !profiled));
     if (excludePlants && !(fromSpace ? wish.space : wish.bare))
         return {{}, {}, {}, {}, {}, "This renderer cannot exclude preview vegetation for " + id + "."};
     auto light = lightOf(star, value(round, "orbit").toDouble(), value(body, "light").toDouble(), fromSpace);
@@ -951,7 +951,9 @@ looks::Scene looks::scene(const QJsonArray& bodies, const QString& id, const QSt
         if (ground == Ground::Frozen) said << (open ? "The sea is solid. In this renderer the sea stays open." : "The sea is solid.");
         const double states = value(body, "sea").toDouble(-1);
         if (!facetNote.isEmpty()) said << facetNote.trimmed();
-        if (supplied) said << "Local placement is unavailable on this terrain source.";
+        if (supplied) {
+            if (!wish.surveyStream || wish.suppressVegetation) said << "Local placement is disabled on this terrain source.";
+        }
         else if (continuous) said << "There is no coastline.";
         else if (states * 100 > mostSea + .5) said << "Its sea covers " + percentOf(states) + " of the ground. In Ray it is 95 %, the most there is.";
         else if (states >= 0 && states * 100 < leastSea - .5) said << "Its sea covers " + percentOf(states) + " of the ground. In Ray it is 3 %, the least there is.";
@@ -1021,5 +1023,5 @@ looks::Scene looks::scene(const QJsonArray& bodies, const QString& id, const QSt
     }
     const QString groundName = mapped || radius || supplied ? terrain : continuous ? "continuous sea" : wet ? "coasts " + share : "mountains";
     return {text, table, lights, groundName, said, {}, stand, true, illumination, render.records, terrainInfo, directional, preview,
-            profiled && coastalPlants && !radius && !bareSurface ? percent : 0};
+            profiled && coastalPlants && (!radius || wish.surveyStream) && !bareSurface ? percent : 0};
 }

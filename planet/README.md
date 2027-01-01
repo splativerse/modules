@@ -97,8 +97,12 @@ applies the Studies 1 cm minimum on dry ground. Compare point probes with
 plate observations and the original footprint filters.
 
 The Looks binding supports partial water coasts. An explicit radius
-requires layered weather and Ray's `height-source-radius-v1`. The survey
-excludes placement tied to the legacy plate survey.
+requires layered weather and Ray's `height-source-radius-v1`. A regional
+worker can place vegetation and minerals on that sphere when Ray also
+advertises `height-source-stream-v1`. Both the scatter manifest and worker
+input carry the SHA-256 of `planet.height`. The worker verifies it and
+the radius on each exact page and canopy survey before using Ray's
+sampled ground. Streams from the original plate survey cannot be reused.
 An explicit recipe without forcing leaves weather and waves to Ray. The hash in
 `whereami` identifies the loaded snapshot. With `RAY_LOG_LAND=1`,
 `terrain.heightPages` reports resident grids beneath the observer,
@@ -127,8 +131,12 @@ The inspector resolves each requested body. Looks uses this route for
 partial liquid water coasts with the library and a compatible renderer.
 Zero cloud cover stays clear. If the observation is unavailable or the
 renderer lacks support, check `weatherFallback` and the scene notices.
-Placement builds retain the terrain their populations sample. To request
-a survey explicitly without placement, set
+Build with `--with-life --with-patch` and select `build/live-patch/graphs.json`
+to test the regional population with `--with biosphere`. Leave
+`SPLATIVERSE_SURFACE_PROFILE` unset. A named surface profile retains the
+original terrain for its nominal ground windows. Without the matching
+worker or renderer capability a placement build reports a weather fallback.
+To request a survey explicitly without placement, set
 `SPLATIVERSE_PLANET_PROFILE='{"body":"p2","forcing":"body"}'` in
 the launcher environment. An unavailable explicit selection fails.
 

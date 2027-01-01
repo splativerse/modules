@@ -132,8 +132,11 @@ struct MineralRegions::State {
         referenceRadius = plates || frozen ? surface::terrainRadiusM : std::round(radius);
         if (input.contains("referenceRadiusM")) {
             referenceRadius = scalar(input["referenceRadiusM"]);
-            if (!frozen || referenceRadius!=std::round(radius))
-                throw std::runtime_error("Unconfirmed frozen surface projection");
+            const bool survey = plates && input.contains("heightSource") &&
+                                input["heightSource"]==input["terrainRevision"];
+            if ((!frozen && !survey) || referenceRadius!=std::round(radius))
+                throw std::runtime_error(frozen ? "Unconfirmed frozen surface projection" :
+                                                "Unconfirmed signed surface projection");
         }
         const auto& size = world->get(*body,"radius");
         if (!size.is() || !(std::abs(size.number*stars::physics::earthRadius-radius)<radius*1e-5))

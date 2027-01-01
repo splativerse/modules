@@ -175,7 +175,7 @@ struct Habitat {
             module=frames::world(std::move(module));
         auto source = graph::fromLines(module,lines.toStdString());
         reality = std::to_string(source.seed);
-        revision = "1"; // generation revision, independent of catalogue ordering
+        revision = input["heightSource"].toString("1").toStdString(); // independent of the weather tick
         world = std::make_unique<graph::Graph>(module,source.seed,std::move(source.statements),source.kept);
         world->parts.insert("climate");
         world->parts.insert("biosphere");
@@ -474,7 +474,9 @@ void publish(const QJsonObject& input,const Resources& resources,const QString& 
     QJsonObject scatter{{"id",id},{"version",1},{"instances",QJsonArray{}},{"smallPolicy","layered"},
                         {"prototypes",resources.declarations},{"stream","surface.json"}};
     if (input.contains("detailModels")) scatter["detailSpan"]=16;
-    const QString location = support.isEmpty() ? "(landforms plates)" : "(planet (seed 1)";
+    const bool survey = input.contains("heightSource");
+    if (survey) scatter["heightSource"]=input["heightSource"];
+    const QString location = support.isEmpty() && !survey ? "(landforms plates)" : "(planet (seed 1)";
     if (scene.text.count(location)!=1) throw std::runtime_error("Unsupported stream surface");
     if (!support.isEmpty()) scatter["support"]=support;
     for (auto f=resources.files.begin(); f!=resources.files.end(); ++f) files.insert(f.key(),f.value());
@@ -489,6 +491,7 @@ void publish(const QJsonObject& input,const Resources& resources,const QString& 
         summary["populationProvider"]="botanist.population";
     if (input.contains("groundReservations")) summary["groundReservations"]=input["groundReservations"];
     if (input.contains("referenceRadiusM")) summary["referenceRadiusM"]=input["referenceRadiusM"];
+    if (survey) summary["heightSource"]=input["heightSource"];
     if (input.contains("dryGrade")) summary["dryGrade"]=input["dryGrade"];
     if (input.contains("chipSupplyRevision")) summary["chipSupplyRevision"]=input["chipSupplyRevision"];
     if (input.contains("chipSizeRevision")) summary["chipSizeRevision"]=input["chipSizeRevision"];
@@ -561,7 +564,9 @@ void attachStream(const QJsonArray& catalogue,const QJsonObject& body,double sec
             prop("rock").toDouble(-1),*sea,prop("sea-of").toString().toStdString(),
             prop("sea-phase").toString().toStdString()).status == graph::Status::Available;
     };
-    const bool plate=solid && scene.text.contains("(landforms plates)") &&
+    const auto height = scene.terrain.value("heightSource").toString();
+    const bool survey = !height.isEmpty();
+    const bool plate=solid && (survey || scene.text.contains("(landforms plates)")) &&
         (scene.populationSeaPercent || (scene.text.contains("(bare ") && prop("biosphere")=="sterile")) &&
         rockyShore() && groundColor(body);
     if (!scene.populationSeaPercent && !mineral && !plate) return;
@@ -575,6 +580,11 @@ void attachStream(const QJsonArray& catalogue,const QJsonObject& body,double sec
     }
     QJsonObject input{{"version",1},{"catalogue",rows},{"body",body["id"]},{"seconds",seconds}};
     if (reserved) input["groundReservations"]=reserved;
+    if (survey) {
+        input["heightSource"]=height;
+        input["referenceRadiusM"]=scene.terrain["referenceRadiusM"];
+        input["terrainRevision"]=height;
+    }
     if (mineral || plate) {
         input["chipSizeRevision"]=substrate::chipSizeRevision;
         if (plate) {
@@ -593,7 +603,7 @@ void attachStream(const QJsonArray& catalogue,const QJsonObject& body,double sec
         // unchanged so an archived session regenerates the original page.
         if (frozen && scene.terrain.value("radiusExplicit").toBool())
             input["referenceRadiusM"]=scene.terrain["referenceRadiusM"];
-        input["terrainRevision"]=plate ? surface::plateSea(sea).terrain() :
+        if (!survey) input["terrainRevision"]=plate ? surface::plateSea(sea).terrain() :
             frozen ? "frozen-sea-1" : scene.terrain["id"].toString();
         input["albedo"]=frozen ? QJsonArray{iceReflectance[0],iceReflectance[1],iceReflectance[2]}
                               : body["ground-color"].toObject()["value"].toArray();
@@ -615,7 +625,8 @@ void attachStream(const QJsonArray& catalogue,const QJsonObject& body,double sec
     input["rootContactRevision"]=botanist::rootContactRevision;
     if (plate) input["basalContactRevision"]=botanist::basalContactRevision;
 #ifdef BODIES_HAS_PATCH
-    if (detail && !scene.terrain.value("radiusExplicit").toBool()) {
+    if (detail && survey) report["standFallback"]="regional population on signed terrain";
+    if (detail && !survey && !scene.terrain.value("radiusExplicit").toBool()) {
         const bool requested=qgetenv("SPLATIVERSE_SURFACE_PROFILE")=="community-v4";
         const bool fitted=requested && aggregate;
         if (requested && !aggregate) report["standFallback"]="community-v3";
@@ -669,6 +680,11 @@ int surfaceWorker(const QString& resource) {
     try {
         const auto input=QJsonDocument::fromJson(file.readAll()).object();
         if (input["version"].toInt()!=1) return 2;
+        const auto checkTerrain = [&](const QJsonObject& request) {
+            if (request.value("heightSource") != input.value("heightSource") ||
+                (input.contains("heightSource") && request.value("radiusM") != input.value("referenceRadiusM")))
+                throw std::invalid_argument("Surface request does not match the terrain snapshot");
+        };
 #ifndef BODIES_HAS_PATCH
         if (input.contains("groundProfile")) return 2;
 #endif
@@ -676,6 +692,7 @@ int surfaceWorker(const QString& resource) {
             if (input.contains("groundProfile")) return 2;
             MineralRegions minerals(input);
             return serve([&](const auto& request){
+                checkTerrain(request);
                 if (request.contains("groundWindow") || request.contains("detail")) throw std::invalid_argument("No habitat ground profile");
                 auto reply=minerals.resolve(request);
                 if (request.contains("explain")) {
@@ -697,6 +714,7 @@ int surfaceWorker(const QString& resource) {
         Habitat habitat(input);
         const Shapes shapes(habitat.pool,input);
         return serve([&](const QJsonObject& request){
+            checkTerrain(request);
 #ifdef LATENTVERSE_SAMPLE_AUDIT
             if (request["placementAudit"].toBool()) {
                 graph::SampleAudit audit(*habitat.world);

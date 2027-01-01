@@ -32,7 +32,7 @@ struct Scene {
     QJsonObject terrain = {}; // local metric source actually installed in this scene
     QJsonArray directionalLights = {}; // expected scene inputs, distinct from physical illumination
     QJsonObject previewLights = {}; // a candidate on quick queries, confirmed by the full scene
-    int populationSeaPercent = 0; // established profile on the standard partial water plates only
+    int populationSeaPercent = 0; // established profile on a partial liquid coast
 };
 struct Map {
     QString file, reason;
@@ -46,6 +46,7 @@ struct Survey {
 Survey heightSource(const QJsonArray& bodies, const QJsonObject& kept, const QJsonObject& body, double seconds, const QJsonArray& anchor);
 struct Wish {
     int surveyRadiusM = 0;
+    bool surveyStream = false; // worker uses measurements of this signed surface
     int surveySeaPercent = 0;
     QString weatherRevision;
     QString heightRevision; // SHA-256 of the signed height provider snapshot

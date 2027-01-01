@@ -5,12 +5,15 @@ import math
 import os
 import subprocess
 import sys
+import tempfile
+from pathlib import Path
 
 system, looks, sample, scenes = sys.argv[1:5]
 placement = sys.argv[5:] == ["1"]
 forms = "planet bare ice ground landforms sea height-source-v1 height-source-radius-v1 weather-grid-v2 weather-sea-ice-v1\nsun toward"
 env = os.environ.copy()
-for key in ("SPLATIVERSE_REGION_WORKER", "SPLATIVERSE_PLANET_RELIEF", "SPLATIVERSE_HEIGHT_PROVIDER"):
+for key in ("SPLATIVERSE_REGION_WORKER", "SPLATIVERSE_PLANET_RELIEF", "SPLATIVERSE_HEIGHT_PROVIDER",
+            "SPLATIVERSE_SURFACE_PROFILE"):
     env.pop(key, None)
 
 
@@ -33,6 +36,52 @@ def render(rows, caps=forms, error=None, body="p2"):
         return
     assert result.returncode == 0, result.stderr
     return json.loads(result.stdout)
+
+
+def check_placement(seed, radius, grid):
+    rows = subprocess.check_output([system, str(seed), "--with", "climate", "--with", "biosphere"], env=env)
+    caps = forms.replace("planet ", "planet scatter-v1 scatter-layered scatter-prototypes scatter-stream "
+                         "scatter-solid-stream scatter-detail-v1 height-source-stream-v1 ")
+    env["SPLATIVERSE_REGION_WORKER"] = looks
+    legacy = render(rows, caps.replace("height-source-stream-v1", ""))
+    assert "weatherFallback" in legacy and "weatherSource" not in legacy
+    assert "heightSource" not in legacy["surfaceStream"]
+    env["SPLATIVERSE_SURFACE_PROFILE"] = "community-v3"
+    stand = render(rows, caps)
+    assert "surface profile" in stand["weatherFallback"] and "weatherSource" not in stand
+    assert "groundProfile" in json.loads(stand["files"]["surface.json"])
+    del env["SPLATIVERSE_SURFACE_PROFILE"]
+    placed = render(rows, caps)
+    del env["SPLATIVERSE_REGION_WORKER"]
+    files = placed["files"]
+    height = hashlib.sha256(files["planet.height"].encode()).hexdigest()
+    assert files["planet.conditions"].encode() == grid
+    stream = placed["surfaceStream"]
+    scatter = json.loads(files["surface.scatter.json"])
+    source = json.loads(files["surface.json"])
+    assert stream["id"] == scatter["id"] != legacy["surfaceStream"]["id"]
+    assert stream["heightSource"] == scatter["heightSource"] == source["heightSource"] == height
+    assert stream["referenceRadiusM"] == source["referenceRadiusM"] == radius
+    assert stream["prototypeCount"] and "detailSpan" not in scatter and "groundProfile" not in source
+
+    cell = [0, .6, .8, 5, 0, .08, 0]
+    survey = dict(heightSource=height, radiusM=radius, cells=[cell]*64,
+                  home=[4, 8192, 1480], woodyOnly=True, surveyLevel=2)
+    exact = dict(heightSource=height, radiusM=radius, cells=[cell]*64,
+                 home=[4, 32768, 5920], halo=[cell]*36, facts=True)
+    missing = exact.copy()
+    del missing["heightSource"]
+    requests = [exact, missing, dict(exact, radiusM=radius+1), dict(survey, heightSource="0"*64),
+                survey, exact]
+    with tempfile.TemporaryDirectory() as directory:
+        path = Path(directory)/"surface.json"
+        path.write_text(files["surface.json"])
+        replies = subprocess.check_output([looks, "--surface-worker", str(path)], env=env, timeout=30,
+                                          input="".join(json.dumps(q)+"\n" for q in requests), text=True)
+    first, absent, scaled, stale, coarse, repeat = map(json.loads, replies.splitlines())
+    assert first == repeat and "records" in first
+    assert coarse["surveyLevel"] == 2 and "records" in coarse
+    assert all("terrain snapshot" in reply["error"] for reply in (absent, scaled, stale))
 
 
 seeds = set()
@@ -89,6 +138,7 @@ for seed in (704, 17305):
     automatic = render(rows)
     if placement:
         assert "weatherSource" not in automatic
+        check_placement(seed, radius, grid)
     else:
         assert automatic == doc
         missing = render(rows, forms.replace("weather-grid-v2", ""))

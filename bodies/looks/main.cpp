@@ -214,6 +214,9 @@ int main(int argc, char** argv) {
     bool stream = false, signedHeights = false;
 #ifdef BODIES_HAS_HEIGHT_SOURCE
     bool scaledHeights = false, weatherGrid = false, regionalIce = false;
+#ifdef BODIES_HAS_PLACEMENT
+    bool surveyStream = false;
+#endif
 #endif
     looks::StreamFeatures features;
 #ifdef BODIES_HAS_PLACEMENT
@@ -235,6 +238,9 @@ int main(int argc, char** argv) {
             weatherGrid = module.supports("ray","planet",{"weather-grid-v2"});
             regionalIce = module.supports("ray","planet",{"weather-sea-ice-v1"});
             scaledHeights = module.supports("ray","planet",{"height-source-radius-v1"});
+#ifdef BODIES_HAS_PLACEMENT
+            surveyStream = stream && module.supports("ray","planet",{"height-source-stream-v1"});
+#endif
 #endif
             signedHeights = module.supports("ray","planet",{"height-source-v1"});
             features.finish = stream && module.supports("ray","planet",{"ground-finish-v1"});
@@ -365,20 +371,32 @@ int main(int argc, char** argv) {
             };
         }
         wish.surveyRadiusM = wish.surveySeaPercent = 0;
+        wish.surveyStream = false;
         wish.heightRevision.clear();
         wish.weatherRevision.clear();
         QJsonObject files;
         const bool local = !wish.names && !wish.summary && wish.place != "globe" && wish.place != "moons";
         const bool selected = !host.isEmpty() && host == id;
         bool automatic = false;
-#if defined(BODIES_HAS_HEIGHT_SOURCE) && !defined(BODIES_HAS_PLACEMENT)
-        // A trusted height library enables body surveys without a per-body
-        // recipe. Placement builds still require their own matching plates.
+#ifdef BODIES_HAS_HEIGHT_SOURCE
+        // The live stream must use the same terrain as the renderer.
+        // Keep explicit control profiles independent of placement.
         automatic = local && profile.isEmpty() && !qEnvironmentVariableIsEmpty("SPLATIVERSE_HEIGHT_PROVIDER")
             && body["kind"] == "planet" && looks::groundOf(body) == looks::Ground::Sea
             && looks::seaFraction(body).value_or(1.) < 1.
             && body["water"].toObject()["value"] == "may be liquid"
             && body["cloud"].toObject()["value"].toDouble(-1.) != 0.;
+#ifdef BODIES_HAS_PLACEMENT
+        if (automatic && !surveyStream) {
+            out["weatherFallback"] = "Placement requires a worker and height-source-stream-v1";
+            automatic = false;
+        }
+        // Explicit stand profiles still measure ground on the nominal sphere.
+        if (automatic && !qEnvironmentVariableIsEmpty("SPLATIVERSE_SURFACE_PROFILE")) {
+            out["weatherFallback"] = "The requested surface profile uses the original terrain";
+            automatic = false;
+        }
+#endif
         if (automatic && !(signedHeights && scaledHeights && weatherGrid && regionalIce && wish.bare)) {
             out["weatherFallback"] = "Renderer lacks layered body survey support";
             automatic = false;
@@ -398,6 +416,9 @@ int main(int argc, char** argv) {
                     const auto& grid = survey.grid;
                     const auto recipe = offer["recipe"].toObject();
                     const double metres = recipe["radiusKm"].toDouble() * 1000.;
+#ifdef BODIES_HAS_PLACEMENT
+                    wish.surveyStream = automatic;
+#endif
                     wish.surveySeaPercent = recipe["coverage"].toInt();
                     if (metres != surface::terrainRadiusM) {
                         if (!scaledHeights || grid.isEmpty())
@@ -438,7 +459,8 @@ int main(int argc, char** argv) {
             out["groundFinish"] = QJsonObject{{"status","fallback"},{"reason",
                 qgetenv("SPLATIVERSE_MINERAL_FINISH")=="off" ? "Offer disabled" :
                 !stream ? "No surface stream" : !features.finish ? "No ground-finish-v1" : "No eligible mineral source"}};
-        if (made.refused.isEmpty() && !wish.names && stream && wish.heightRevision.isEmpty()) {
+        if (made.refused.isEmpty() && !wish.names && stream && (wish.heightRevision.isEmpty() || wish.surveyStream)) {
+            const auto surveyFiles = files;
             try {
                 // A kept catalogue's drawn values are authoritative. Leave
                 // generated catalogues unmarked to replay full-precision draws.
@@ -450,7 +472,7 @@ int main(int argc, char** argv) {
                 if (made.populationSeaPercent && !out.contains("surfaceStream"))
                     throw std::runtime_error("No population provider in this build");
             } catch (const std::exception& error) {
-                files = {};
+                files = surveyFiles;
                 const auto reason = QString::fromUtf8(error.what());
                 out["surfaceStream"] = QJsonObject{{"status","unavailable"},{"reason",reason}};
                 if (made.populationSeaPercent) {
