@@ -10,6 +10,7 @@ splat-provider = { path = "../provider" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
 lithos = { path = "../lithos" }
+planet = { path = "../planet" }
 plantae = { path = "../plantae" }
 botanist = { path = "../botanist" }
 materia = { path = "../materia" }

@@ -4,6 +4,7 @@ First-party providers for the [Latentverse](https://github.com/splativerse/laten
 graph contract. Applications select the capabilities they use. The build
 can include several independent providers.
 See [one square metre](patch/README.md) to try the optional Rust providers.
+See [Planet terrain](planet/README.md) to compare a seeded coast and inspect the graph observation.
 See [compute shader registration](shaders/README.md) to inspect and replay the optional Studies stages.
 Compare [Studies with the live providers](shaders/STUDIES.md) for coverage, test sites and known gaps.
 See [the native provider contract](provider/README.md) for Rust study ports.

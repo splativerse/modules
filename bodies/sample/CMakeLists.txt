@@ -56,6 +56,8 @@ if(TARGET bodies_biosphere AND TARGET botanist_population)
 endif()
 if(BODIES_TESTS AND Python3_FOUND)
     if(TARGET ground_patch)
+        add_test(NAME sampled-planet COMMAND Python3::Interpreter
+                 ${CMAKE_CURRENT_SOURCE_DIR}/planet_test.py $<TARGET_FILE:sample>)
         add_test(NAME sampled-mineral-finish COMMAND Python3::Interpreter
                  ${CMAKE_CURRENT_SOURCE_DIR}/finish_test.py $<TARGET_FILE:sample> $<TARGET_FILE:system>)
     endif()

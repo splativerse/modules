@@ -184,11 +184,23 @@ dependencies = [
  "botanist",
  "lithos",
  "materia",
+ "planet",
  "plantae",
  "serde",
  "serde_json",
  "splat-provider",
  "splat-shaders",
+]
+
+[[package]]
+name = "planet"
+version = "0.1.0"
+dependencies = [
+ "glam",
+ "serde",
+ "serde_json",
+ "sha2",
+ "splat-provider",
 ]
 
 [[package]]

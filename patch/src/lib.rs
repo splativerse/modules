@@ -1,6 +1,7 @@
 //! Wire adapter for the sampler. Domain libraries use ordinary safe Rust types.
 mod finish;
 mod palette;
+mod terrain;
 mod window;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -9,6 +10,7 @@ use std::ffi::{c_char, CStr, CString};
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "lowercase", deny_unknown_fields)]
 enum Request {
+    Planet(terrain::Query),
     MineralFinish {
         reflectance: [f64; 3],
         profile: finish::Profile,
@@ -81,6 +83,7 @@ fn decisions(mut rows: Value) -> Value {
 
 fn evaluate(seed: u64, request: Request) -> Value {
     match request {
+        Request::Planet(query) => terrain::sample(seed, query).unwrap_or_else(|e| json!({"error":e.0})),
         Request::MineralFinish {
             reflectance,
             profile,

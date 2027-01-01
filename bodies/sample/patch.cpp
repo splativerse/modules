@@ -1,6 +1,7 @@
 // Shared bridge for graph queries and regional terrain measurements.
 #include "patch.h"
 #include "frames.h"
+#include "../system/physics.h"
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <cmath>
@@ -112,6 +113,7 @@ QJsonObject invoke(std::uint64_t seed, const QJsonObject& request) {
     std::unique_ptr<char,decltype(&patch_release)> response(patch_evaluate(seed,payload.constData()),patch_release);
     if (!response) throw std::runtime_error("Invalid Rust patch request for " + request["op"].toString().toStdString());
     auto result = QJsonDocument::fromJson(response.get()).object();
+    if (result.value("error").isString()) throw std::invalid_argument(result["error"].toString().toStdString());
     if (!result["value"].isDouble()) throw std::runtime_error("Invalid Rust patch response");
     return result;
 }
@@ -153,7 +155,7 @@ bool Selection::accept(std::string_view arg) {
 #ifdef BODIES_HAS_SHADERS
     if (op=="shaders" || op.starts_with("shader-")) return names.emplace(op).second;
 #endif
-    if (op!="mineral-finish" && op!="community" && op!="tallgrass" && op!="lithos" && op!="plantae" && op!="botanist" && op!="materia" && op!="sward" && op!="ground-window" && op!="ground-layers" && op!="ground-founders") return false;
+    if (op!="planet" && op!="mineral-finish" && op!="community" && op!="tallgrass" && op!="lithos" && op!="plantae" && op!="botanist" && op!="materia" && op!="sward" && op!="ground-window" && op!="ground-layers" && op!="ground-founders") return false;
     return names.emplace(op).second;
 }
 
@@ -190,6 +192,37 @@ void Selection::install(graph::Module& module, graph::Providers& providers, QJso
         if (!requested.empty()) throw std::invalid_argument("Unknown shader provider "+*requested.begin());
     }
 #endif
+    if (names.contains("planet")) {
+        const auto profile = QJsonDocument::fromJson(qgetenv("SPLATIVERSE_PLANET_PROFILE")).object();
+        const auto body = profile["body"].toString().toStdString();
+        const auto recipe = profile["recipe"].toObject();
+        if (body.empty() || recipe.isEmpty())
+            throw std::invalid_argument("SPLATIVERSE_PLANET_PROFILE needs a body and recipe");
+        module.extend("planet.terrain",{{R::Property,"planet","radius","earth"}},[](auto& graph){
+            graph.registerCapabilities("planet.surface",{{"cube-heights",{"1","metres","65x65"}}});
+        });
+        providers.add({"planet.surface","m",stars::Planet,[body,recipe](Sample& sample,Entry& host) {
+            if (body!=host.id) return Observation::absent(Status::Inapplicable,"Outside selected terrain body");
+            const auto& radius=sample.graph.get(host,"radius");
+            if (!radius.is()) return Observation::absent(Status::Unknown,radius.none);
+            if (std::abs(radius.number*stars::physics::earthRadius-recipe["radiusKm"].toDouble()*1000.)>0.01)
+                return Observation::absent(Status::Unsupported,"Planet radius differs from the selected recipe");
+            const auto site = frames::radialSite(sample,host);
+            if (!site.value.is()) return site;
+            const auto& ll = site.value.list;
+            const double rad=std::numbers::pi/180, lat=ll[0]*rad, lon=ll[1]*rad;
+            const double r=std::abs(ll[0])==90 ? 0 : std::cos(lat);
+            const QJsonArray up{r*std::sin(lon),std::sin(lat),r*std::cos(lon)};
+            auto result=invoke(host.seed,{{"op","planet"},{"recipe",recipe},{"up",up},
+                                          {"footprint_m",2*sample.point.radius}});
+            Observation answer(result.take("value").toDouble());
+            result["body"]=QString::fromStdString(host.id);
+            result["reads"]=QJsonArray{"radius"};
+            answer.value.whole=std::make_shared<const QJsonObject>(result);
+            answer.validity="Body-fixed plate elevation relative to liquid datum. Footprint diameter filters fine relief.";
+            return answer;
+        },true,true,"1","Planet Lab plate terrain on the selected body"});
+    }
     if (names.contains("mineral-finish")) registerFinish(module,providers,finishProfile());
     const bool community=names.contains("community");
     const bool occupied = names.contains("lithos");
@@ -264,7 +297,7 @@ void Selection::install(graph::Module& module, graph::Providers& providers, QJso
 }
 
 void describe(QJsonObject& out, const std::string& name, const graph::Value& v) {
-    if (v.whole && (name=="lithos.granite" || name==stones || name==growth || name==roots || name==finish || name=="botanist.community" || name=="botanist.sward" || name=="ground.occupied" || name=="ground.layers"))
+    if (v.whole && (name=="planet.surface" || name=="lithos.granite" || name==stones || name==growth || name==roots || name==finish || name=="botanist.community" || name=="botanist.sward" || name=="ground.occupied" || name=="ground.layers"))
         out["patch"] = detail(v);
 }
 } // namespace patch

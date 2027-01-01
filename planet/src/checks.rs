@@ -1,0 +1,261 @@
+use super::*;
+use std::path::PathBuf;
+
+fn mixed() -> Recipe {
+    Recipe {
+        land_seed: 12,
+        feature_seed: 0,
+        radius_km: 6371.,
+        peak_km: 4.,
+        coverage: 61,
+        uplift_pct: 28,
+        super_uplift_pct: 46,
+        basin_pct: 38,
+        margin_pct: 50,
+        gorge_pct: 65,
+        detail_pct: 80,
+    }
+}
+
+#[test]
+#[ignore = "generate the independent reference with tests/reference.mjs"]
+fn compare_studies() {
+    let dir = PathBuf::from(std::env::var_os("PLANET_REFERENCE").expect("PLANET_REFERENCE"));
+    let read = |name: &str| std::fs::read(dir.join(name)).unwrap();
+    let reference: serde_json::Value = serde_json::from_slice(&read("reference.json")).unwrap();
+    assert_eq!(
+        reference["revision"],
+        "e282acb91f6776d5a86b5d99fc41ed8848dd174c"
+    );
+    assert_eq!(reference["params"]["right"], "mixed");
+    assert_eq!(reference["params"]["tick"], 64);
+    assert_eq!(reference["params"]["seed"], 1729);
+    let p = mixed();
+    for (k, v) in serde_json::to_value(p).unwrap().as_object().unwrap() {
+        assert_eq!(v.as_f64(), reference["params"][k].as_f64(), "{k}");
+    }
+    let start = std::time::Instant::now();
+    let terrain = Planet::generate(
+        7,
+        Source {
+            recipe: p,
+            relief: Some(Arc::new(Relief::decode(&read("coast.i16")).unwrap())),
+        },
+    )
+    .unwrap();
+    eprintln!(
+        "cold survey {:?}, sea {}",
+        start.elapsed(),
+        terrain.plates.sea
+    );
+    assert!((terrain.plates.sea - reference["sea"].as_f64().unwrap()).abs() < 1e-12);
+    let (rocks, routes, change) = &terrain.survey;
+    let matches = |name: &str, values: &[f32]| {
+        let bytes = read(name);
+        assert_eq!(bytes.len(), values.len() * 4);
+        let mut worst = 0f32;
+        let mut mismatch = 0;
+        for (a, b) in values.iter().zip(bytes.as_chunks::<4>().0) {
+            let error = (a - f32::from_le_bytes(*b)).abs();
+            assert!(error.is_finite());
+            worst = worst.max(error);
+            mismatch += usize::from(error != 0.);
+        }
+        eprintln!("{name} mismatches {mismatch}, max {worst}");
+        worst
+    };
+    let rock = matches("rock.f32", rocks);
+    let erosion = matches("erosion.f32", change);
+    let receivers = read("receiver.i32");
+    assert_eq!(receivers.len(), 4 * routes.len());
+    let different = routes
+        .iter()
+        .zip(receivers.as_chunks::<4>().0)
+        .filter(|(a, b)| a.to_le_bytes() != **b)
+        .count();
+    eprintln!("{} / {} receivers differ", different, routes.len());
+    assert_eq!(different, 0);
+    assert!(rock < 0.001 && erosion < 0.001);
+
+    let (wet, km): (Vec<u8>, Vec<_>) = terrain.boundary().map(|(wet, h)| (wet as u8, h)).unzip();
+    let boundary = matches("boundary.f32", &km);
+    assert_eq!(wet.len(), read("wet.u8").len());
+    let different = wet
+        .iter()
+        .zip(read("wet.u8"))
+        .filter(|(a, b)| **a != *b)
+        .count();
+    eprintln!("wet differences {different}");
+    let mut worst = [0.0f64; 4];
+    for s in reference["sites"].as_array().unwrap() {
+        let up = serde_json::from_value(s["up"].clone()).unwrap();
+        let g = terrain
+            .observe(up, s["footprint"].as_f64().unwrap())
+            .unwrap();
+        assert_eq!(g.plate, s["plate"].as_u64().unwrap() as u8);
+        for (err, (key, value)) in worst.iter_mut().zip([
+            ("rock", g.rock_m),
+            ("delta", g.erosion_m),
+            ("incision", g.incision_m),
+            ("height", g.height_m),
+        ]) {
+            let d = (value - s[key].as_f64().unwrap()).abs();
+            assert!(d.is_finite());
+            *err = err.max(d);
+        }
+    }
+    eprintln!("rock, delta, incision, height max m: {worst:?}");
+    assert!(worst.iter().all(|&e| e < 1e-4));
+    assert_eq!(different, 0);
+    assert!(boundary < 1e-6);
+
+    let pages: serde_json::Value = serde_json::from_slice(&read("pages.json")).unwrap();
+    assert_eq!(pages["terrainId"], p.terrain_id());
+    let sites = reference["sites"].as_array().unwrap();
+    assert!(sites.len() > 5700);
+    let tiles = pages["pages"].as_array().unwrap();
+    assert_eq!(tiles.len(), 8);
+    let mut cached = Vec::new();
+    let mut generation = std::time::Duration::ZERO;
+    for (pair, level) in tiles.as_chunks::<2>().0.iter().zip([0, 4, 9, 16]) {
+        let mut edges = vec![];
+        for (info, face) in pair.iter().zip([4, 0]) {
+            let addr: Address = serde_json::from_value(info.clone()).unwrap();
+            assert_eq!((addr.face, addr.level), (face, level));
+            let start = std::time::Instant::now();
+            let tile = terrain.page(addr).unwrap();
+            generation += start.elapsed();
+            let name = info["file"].as_str().unwrap();
+            assert!(matches(name, &tile.height_m) < 1e-4);
+            assert_eq!(tile.height_m.len(), 65 * 65);
+            edges.push(
+                tile.height_m
+                    .as_chunks::<65>()
+                    .0
+                    .iter()
+                    .map(|row| row[if face == 4 { 64 } else { 0 }])
+                    .collect::<Vec<_>>(),
+            );
+            assert!(cached.iter().all(|(id, _)| id != &tile.id));
+            cached.push((tile.id, tile.height_m));
+        }
+        assert_eq!(edges[0], edges[1]);
+        if level == 0 {
+            assert!(edges[0].iter().any(|&h| h > 0.) && edges[0].iter().any(|&h| h <= 0.));
+        }
+    }
+    eprintln!("eight pages {generation:?}");
+    let coast = serde_json::from_value(reference["coast"]["up"].clone()).unwrap();
+    assert!(terrain.observe(coast, 0.).unwrap().height_m.abs() < 0.001);
+    drop(terrain);
+    let again = Planet::generate(
+        7,
+        Source {
+            recipe: p,
+            relief: Some(Arc::new(Relief::decode(&read("coast.i16")).unwrap())),
+        },
+    )
+    .unwrap();
+    for (info, (id, heights)) in tiles.iter().zip(cached).rev() {
+        let addr = serde_json::from_value(info.clone()).unwrap();
+        let tile = again.page(addr).unwrap();
+        assert_eq!(tile.id, id);
+        assert_eq!(tile.height_m, heights);
+    }
+}
+
+#[test]
+fn reject_invalid_and_unavailable_inputs() {
+    let p = mixed();
+    assert!(Relief::decode(&[0; 16]).is_err());
+    for recipe in [
+        p,
+        Recipe {
+            radius_km: f64::NAN,
+            detail_pct: 0,
+            ..p
+        },
+        Recipe {
+            coverage: 100,
+            detail_pct: 0,
+            ..p
+        },
+    ] {
+        assert!(Planet::generate(
+            4,
+            Source {
+                recipe,
+                relief: None
+            }
+        )
+        .is_err());
+    }
+}
+
+#[test]
+fn no_detail_seams_and_parent_samples() {
+    let recipe = Recipe {
+        detail_pct: 0,
+        ..mixed()
+    };
+    let t = Planet::generate(
+        12,
+        Source {
+            recipe,
+            relief: None,
+        },
+    )
+    .unwrap();
+    assert!(t.observe([0.; 3], 0.).is_err());
+    assert!(t.observe([1., 0., 0.], -1.).is_err());
+    assert!(t
+        .page(Address {
+            face: 4,
+            x: 0,
+            z: 0,
+            level: 17
+        })
+        .is_err());
+    assert!(t
+        .page(Address {
+            face: 4,
+            x: 1,
+            z: 0,
+            level: 16
+        })
+        .is_err());
+    for e in [64, 32768, 4194304] {
+        for i in 0..=64 {
+            let k = i * e / 64;
+            assert_eq!(t.vertex(0, 0, k, e), t.vertex(4, e, k, e));
+            assert_eq!(t.vertex(4, e, k, e), t.vertex(4, 64, i, 64));
+        }
+    }
+    let (wet, heights): (Vec<bool>, Vec<f32>) = t.boundary().unzip();
+    assert_eq!(wet.len(), 8320);
+    assert!(wet.contains(&true) && wet.contains(&false));
+    assert!(heights.iter().all(|v| v.is_finite() && *v >= 0.));
+}
+
+#[test]
+fn every_cube_edge_and_corner_has_one_direction() {
+    // Count the occurrences of each boundary direction, including reversed
+    // edges and corners shared by three faces.
+    use std::collections::HashMap;
+    let mut counts = HashMap::new();
+    for f in 0..6 {
+        for x in 0..=64 {
+            for z in 0..=64 {
+                if x != 0 && z != 0 && x != 64 && z != 64 {
+                    continue;
+                }
+                let p = cube::direction(f, x as f64 / 64., z as f64 / 64.);
+                let key = p.to_array().map(|v| if v == 0. { 0 } else { v.to_bits() });
+                *counts.entry(key).or_insert(0) += 1;
+            }
+        }
+    }
+    assert_eq!(counts.len(), 12 * 63 + 8);
+    assert_eq!(counts.values().filter(|&&v| v == 3).count(), 8);
+    assert_eq!(counts.values().filter(|&&v| v == 2).count(), 12 * 63);
+}

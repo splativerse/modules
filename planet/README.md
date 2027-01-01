@@ -1,0 +1,68 @@
+# Planet terrain
+
+The Rust `planet` provider resolves a per-body plate survey, erosion and
+gorge cuts. It samples the resulting field twice. The weather boundary
+uses the broad surface. Terrain pages add the local relief, which can move
+the waterline. Elevations are signed metres above the liquid datum.
+Coordinates use +Y north, +Z at longitude zero and +X east.
+
+This version supports mixed land and water on solid plate worlds. It
+implements the controls in [Recipe](src/lib.rs). Other geology, weather,
+ocean dynamics and renderer integration are separate work.
+
+## Reproduce the Mixed coast comparison
+
+Use Node.js with the [Studies checkout](https://github.com/splativerse/studies/tree/e282acb91f6776d5a86b5d99fc41ed8848dd174c)
+at revision `e282acb` and its Planet dependencies installed. Set
+`STUDIES` to that checkout. From the modules root run
+
+```sh
+root=$(mktemp -d)
+export PLANET_REFERENCE="$root/reference"
+node planet/tests/reference.mjs "$STUDIES" "$PLANET_REFERENCE"
+cargo test --release --locked -p planet -- --include-ignored --nocapture
+```
+
+The comparison generator checks the revision and reads the interactive
+`labPreset` recipe. It writes reference observations, drainage arrays,
+the dry and wet mask and eight independent signed-height pages. It also
+extracts a 1024 × 1024 signed little-endian height sample at 5 cm per unit
+from the published prediction. Only the latter is an input to the Rust
+generator. The provider removes the broad relief, blends the edges and
+uses three residual textures across four physical scales. No neural
+weights or JavaScript runtime are needed by the provider. A zero-detail
+recipe runs without this sample. Missing detail data for a nonzero
+request raises an error.
+
+The tests compare every drainage receiver on six 192 × 192 faces and
+every broad boundary sample on a 128 × 65 grid. Point and tile heights
+allow 0.1 mm error against Studies. Neighbouring Rust edges and
+regenerated pages must agree exactly. The test drops the survey and
+requests the pages in reverse order.
+
+## Inspect the graph observation
+
+Use a Bodies build with the optional patch providers. Life is optional.
+Run from the modules root with the same reference directory.
+
+```sh
+python3 build.py --latentverse ../latentverse --with-patch
+bin=build/bare-patch/bodies/bin
+python3 bodies/sample/planet_test.py "$bin/sample" "$PLANET_REFERENCE"
+```
+
+[The sampler check](../bodies/sample/planet_test.py) supplies a stated
+one-Earth-radius body. It selects `sample --with=planet`, passing
+`SPLATIVERSE_PLANET_PROFILE` as JSON containing a body ID and a typed
+recipe. `SPLATIVERSE_PLANET_RELIEF` selects the local sample file. Keep
+the asset immutable for the life of a worker. Each process caches one
+survey. The terrain ID includes the graph owner, provider revision,
+physical recipe and digest of the selected relief input.
+
+Query `planet.surface` for signed elevation. Its `patch` record carries
+the plate, bedrock, erosion, gorge incision, local wet state and terrain
+ID. The sample diameter filters the relief bands. The sampler reports
+an incompatible radius separately from a different host or an
+unresolved radial direction. The standalone provider can return a 65 × 65
+page for levels 0 through 16. Observing the field in the sampler does
+not yet establish that a renderer consumed those pages.
