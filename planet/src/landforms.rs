@@ -203,7 +203,7 @@ impl Terrain {
     pub fn site_relief(&self, direction: [f64; 3]) -> Result<Option<SiteRelief>, Invalid> {
         if !matches!(
             self.recipe.relief_model,
-            Some(ReliefModel::Prepared(_) | ReliefModel::Joined(_))
+            Some(ReliefModel::Prepared(_) | ReliefModel::Joined(_) | ReliefModel::Mosaic(_))
         ) {
             return Ok(None);
         }

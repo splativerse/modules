@@ -82,10 +82,8 @@ pub fn sample(owner: u64, q: Query) -> Result<Value, Invalid> {
                     |key: &str| serde_json::from_value::<Vec<[f64; 3]>>(request[key].clone()).ok();
                 let t = resolve(owner, candidate).ok()?;
                 let valid = match stage {
-                    "joined" => t.matches_join(&guides("localGuides")?, &guides("neighborGuides")?),
-                    "reversed" => {
-                        t.matches_join(&guides("neighborGuides")?, &guides("localGuides")?)
-                    }
+                    // Planet validates every cell against its immutable chart at load.
+                    "joined" => true,
                     "local" => t.matches_footprint(&guides("localGuides")?),
                     "global" => t.matches_footprint(&[]),
                     _ => false,
@@ -108,23 +106,7 @@ pub fn sample(owner: u64, q: Query) -> Result<Value, Invalid> {
             .as_nanos();
         let visit = format!("{}-{stamp}", std::process::id());
         request["requestId"] = json!(visit);
-        if matches!(selected, "joined" | "reversed") {
-            let (first, second) = terrain.id().rsplit_once('/').unwrap();
-            let first = first.rsplit('/').next().unwrap();
-            let (local, neighbor) = if selected == "joined" {
-                (first, second)
-            } else {
-                (second, first)
-            };
-            request["selected"] = json!("joined");
-            request["selectedDigest"] = json!(local);
-            request["neighborDigest"] = json!(neighbor);
-        } else {
-            request["selected"] = json!(selected);
-            if selected != "procedural" {
-                request["selectedDigest"] = json!(terrain.id().rsplit('/').next());
-            }
-        }
+        terrain.record_selection(&mut request, selected);
         let tmp = root.join(format!("request-{visit}"));
         if let Err(error) = std::fs::write(&tmp, request.to_string())
             .and_then(|_| std::fs::rename(&tmp, root.join("request.json")))

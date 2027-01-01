@@ -17,6 +17,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import cache_store as store
 
 GENERATOR = Path(__file__).with_name("diffusion.mjs")
+STAGES = ('global', 'local', 'neighbor', 'side', 'diagonal')
+SPECULATIVE = STAGES[2:]
 
 
 def verify(path, request, stage):
@@ -62,7 +64,7 @@ def latest(session):
         return None
     if not isinstance(request, dict) or 'global' not in request:
         raise ValueError("missing terrain request")
-    for key in ('global', 'local', 'neighbor'):
+    for key in STAGES:
         if key in request and not re.fullmatch('[a-f0-9]{64}', str(request[key])):
             raise ValueError("invalid terrain request")
     return request
@@ -81,10 +83,12 @@ def ready(cache, request, stage):
 
 
 def wanted(current, original, stage):
-    if stage == 'neighbor':
-        # Promote a prediction in flight when crossing into its cell.
+    if stage in SPECULATIVE:
+        # Keep a promoted cell, or a still relevant neighbour if only
+        # the order of the incident cells changed.
         return current.get('local') == original[stage] or (
-            current.get('local') == original['local'] and current.get(stage) == original[stage])
+            current.get('local') == original['local'] and
+            any(current.get(s) == original[stage] for s in SPECULATIVE))
     return current.get(stage) == original[stage]
 
 
@@ -112,7 +116,7 @@ def produce(root, session, cache, request, stage, stopped):
         if gpu := os.environ.get('SPLATIVERSE_TERRAIN_GPU'):
             args.extend(['--device', 'cuda', '--python', gpu])
         if stage != 'global':
-            site = request['site' if stage == 'local' else 'nextSite']
+            site = request[{'local': 'site', 'neighbor': 'nextSite'}.get(stage, stage + 'Site')]
             args.append('--site=' + ','.join(map(str, site)))
         print('Preparing', stage, key, flush=True)
         peak = 0
@@ -179,7 +183,7 @@ def serve(root, session, cache, stopped):
                 deferred = None
                 if request != active:
                     active, results, waiting = request, {}, None
-                for stage in ('global', 'local', 'neighbor'):
+                for stage in STAGES:
                     if stage not in request or stage in results:
                         continue
                     # Readers can use immutable surveys even while a different
@@ -209,7 +213,7 @@ def serve(root, session, cache, stopped):
                         reserve = (12 if stage == 'global' else 32) * store.MIB
                         keep = {v['digest'] for v in results.values()}
                         policy = store.limits(root_dir)
-                        ok, _ = store.trim(root_dir, reserve, protect=keep, speculative=stage == 'neighbor',
+                        ok, _ = store.trim(root_dir, reserve, protect=keep, speculative=stage in SPECULATIVE,
                                            policy=policy)
                         if not ok:
                             deferred = policy

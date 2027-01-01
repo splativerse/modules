@@ -51,7 +51,9 @@ class Predictions(unittest.TestCase):
         status = self.status()
         self.assertEqual((status["state"], status["stage"]), ("preparing", stage))
         axes = {"local": [[1,0,0],[0,1,0],[0,0,1]],
-                "neighbor": [[0,0,-1],[0,1,0],[1,0,0]]}.get(stage)
+                "neighbor": [[0,0,-1],[0,1,0],[1,0,0]],
+                "side": [[-1,0,0],[0,1,0],[0,0,-1]],
+                "diagonal": [[0,0,1],[0,1,0],[-1,0,0]]}.get(stage)
         meta = dict(version=1, seed=123, terrainId="coast", axes=axes,
                     modelSha256="a"*64, shelfPct=20 if axes else 0)
         data = json.dumps(meta).encode() + b"\n" + bytes(4*(12*128**2 + (2*1024**2 if axes else 0)))
@@ -220,23 +222,30 @@ class Predictions(unittest.TestCase):
             api(root, "unpin", other)
             self.assertGreater(api(root, "prune")["details"]["releasedBytes"], 0)
 
-    def test_joined_checkpoint_protects_both_members(self):
-        self.serve()
+    def test_mosaic_checkpoint_protects_all_members(self):
+        self.request.update(side="3"*64, sideGuides=[[0,0,-1]],
+                            diagonal="4"*64, diagonalGuides=[[-1,0,0]])
+        self.visit("corner")
+        stages = ["local", "neighbor", "side", "diagonal"]
+        self.serve(6)
+        self.assertEqual(self.jobs, ["global", *stages])
+        self.serve(6)
+        self.assertEqual(self.jobs, [])
         root = self.folder.parent
-        pair = [(self.folder / self.request[k]).read_text() for k in ("local", "neighbor")]
+        members = [(self.folder / self.request[k]).read_text() for k in stages]
         saved = root / ".saved" / ("4"*64)
         saved.parent.mkdir()
-        saved.write_text("/".join(pair))
+        saved.write_text("/".join(members))
         with patch.dict(os.environ, SPLATIVERSE_TERRAIN_CACHE_MIB="2"):
             producer.store.command(root, "prune")
-            self.assertTrue(all((self.folder / (d + ".survey")).exists() for d in pair))
-            saved.write_text(pair[0] + "/bad")
+            self.assertTrue(all((self.folder / (d + ".survey")).exists() for d in members))
+            saved.write_text(members[0] + "/bad")
             with self.assertRaisesRegex(ValueError, "Eviction suspended"):
                 producer.store.command(root, "prune")
-            saved.write_text(pair[1])
+            saved.write_text(members[1])
             producer.store.command(root, "prune")
-            self.assertFalse((self.folder / (pair[0] + ".survey")).exists())
-            self.assertTrue((self.folder / (pair[1] + ".survey")).exists())
+            self.assertFalse((self.folder / (members[0] + ".survey")).exists())
+            self.assertTrue((self.folder / (members[1] + ".survey")).exists())
 
     def test_eviction_order_across_generations(self):
         root = self.folder.parent

@@ -169,9 +169,9 @@ def pins(root, clean=False):
     for path in children(root / '.saved'):
         if KEY.fullmatch(path.name) and path.is_file():
             with path.open('rb') as f:
-                # A checkpoint atomically pins one field or both joined fields.
-                value = f.read(130)
-            if not re.fullmatch(rb'[0-9a-f]{64}(?:/[0-9a-f]{64})?', value):
+                # Read one byte past the largest four-field checkpoint.
+                value = f.read(260)
+            if not re.fullmatch(rb'[0-9a-f]{64}(?:/[0-9a-f]{64}){0,3}', value):
                 raise ValueError('Invalid saved terrain pin. Eviction suspended.')
             protected.update(value.decode('ascii').split('/'))
     for folder in children(root / '.live'):
@@ -246,7 +246,7 @@ def inventory(root):
 def note_access(cache, digest, stage, published=False):
     path = cache / (digest + '.survey')
     marker = cache / (digest + '.speculative')
-    if stage != 'neighbor':
+    if stage in ('global', 'local'):
         try:
             os.utime(path, follow_symlinks=False)
         except FileNotFoundError:

@@ -46,6 +46,17 @@ impl Recipe {
             Some(ReliefModel::Diffusion) => key.push_str("/diffusion-v1"),
             Some(ReliefModel::Prepared(_)) => key.push_str("/diffusion-v1/fine-v2"),
             Some(ReliefModel::Joined(_)) => key.push_str("/diffusion-v1/fine-v2/joined-v1"),
+            Some(ReliefModel::Mosaic(cells)) => {
+                key.push_str("/diffusion-v1/fine-v2/mosaic-v1/");
+                key.push_str(
+                    &cells
+                        .iter()
+                        .flatten()
+                        .map(|cell| cell.index.to_string())
+                        .collect::<Vec<_>>()
+                        .join(","),
+                );
+            }
             Some(ReliefModel::Geologic) => key.push_str("/geologic-v1"),
             Some(ReliefModel::Excavated([x, y, z])) => {
                 key.push_str(&format!("/excavated-v1/{x}/{y}/{z}"));

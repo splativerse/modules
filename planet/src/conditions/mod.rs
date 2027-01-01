@@ -93,9 +93,17 @@ impl Conditions {
         let waves = (!dry).then(|| hydros::waves(&ground, &wind));
         let sky = atmos::Sky::new(&wind);
         let upper = sky.upper(&wind, &ground);
+        // A four-survey ID plus the climate key exceeds the 512-byte
+        // weather-grid header limit. Keep the full ID on the surface offer.
+        let ground_id = match terrain.recipe.relief_model {
+            Some(super::ReliefModel::Mosaic(_)) => {
+                format!("sha256-{:x}", Sha256::digest(terrain.id()))
+            }
+            _ => terrain.id().to_owned(),
+        };
         let revision = format!(
             "planet-water-air-v3/{}/{}/{}/{}",
-            terrain.id(),
+            ground_id,
             if dry {
                 "dry"
             } else if thermal {

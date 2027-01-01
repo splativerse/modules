@@ -80,6 +80,12 @@ pub struct Recipe {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SurveyCell {
+    pub index: u32,
+    pub digest: [u8; 32],
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub enum ReliefModel {
     #[serde(rename = "geologic-v1")]
     Geologic,
@@ -90,6 +96,9 @@ pub enum ReliefModel {
     /// Sorted immutable survey digests in the same cache generation.
     #[serde(rename = "joined-v1")]
     Joined([[u8; 32]; 2]),
+    /// Chart membership and spatial support are part of immutable identity.
+    #[serde(rename = "mosaic-v1")]
+    Mosaic([Option<SurveyCell>; 4]),
     /// Prescribed ancient abrasion axis in body coordinates, independent of the live wind.
     #[serde(rename = "excavated-v1")]
     Excavated([i16; 3]),
@@ -151,6 +160,12 @@ impl Source {
             Some(Arc::new(Diffusion::load(path)?))
         } else if let Some(ReliefModel::Prepared(digest)) = recipe.relief_model {
             Some(Arc::new(approach::prepared(digest)?))
+        } else if let Some(ReliefModel::Mosaic(cells)) = recipe.relief_model {
+            let members: Vec<_> = cells.into_iter().flatten().collect();
+            if cells[..members.len()].contains(&None) {
+                return Err(Invalid("missing terrain chart"));
+            }
+            Some(Arc::new(Diffusion::mosaic(recipe.radius_km, &members)?))
         } else if let Some(ReliefModel::Joined([a, b])) = recipe.relief_model {
             if a >= b {
                 return Err(Invalid("unordered terrain join"));
@@ -231,7 +246,12 @@ impl Provider for Planet {
         );
         if matches!(
             p.relief_model,
-            Some(ReliefModel::Diffusion | ReliefModel::Prepared(_) | ReliefModel::Joined(_))
+            Some(
+                ReliefModel::Diffusion
+                    | ReliefModel::Prepared(_)
+                    | ReliefModel::Joined(_)
+                    | ReliefModel::Mosaic(_)
+            )
         ) != source.diffusion.is_some()
         {
             return Err(Invalid("diffusion survey selection"));
@@ -289,7 +309,7 @@ impl Terrain {
             // Explicit diffusion profiles remain the exact Planet Lab control.
             let fine = matches!(
                 self.recipe.relief_model,
-                Some(ReliefModel::Prepared(_) | ReliefModel::Joined(_))
+                Some(ReliefModel::Prepared(_) | ReliefModel::Joined(_) | ReliefModel::Mosaic(_))
             )
             .then_some((&g.landforms, footprint_m));
             g.height_m = field.height(up, g.height_m, self.recipe.radius_km * 1000., fine, || {

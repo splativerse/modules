@@ -258,7 +258,7 @@ void Selection::install(graph::Module& module, graph::Providers& providers, QJso
                 // Replaying a prepared recipe in the inspector must use the
                 // same whole-metre datum as Planet::from_body and the worker.
                 const auto model=recipe["reliefModel"].toObject();
-                const bool prepared=model.contains("prepared-v1") || model.contains("joined-v1");
+                const bool prepared=model.contains("prepared-v1") || model.contains("joined-v1") || model.contains("mosaic-v1");
                 const double datum=prepared || !pinned.isEmpty() ? std::round(metres) : metres;
                 if (std::abs(datum-recipe["radiusKm"].toDouble()*1000.)>0.01)
                     return Observation::absent(Status::Unsupported,"Planet radius differs from the selected recipe");

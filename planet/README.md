@@ -43,7 +43,10 @@ inference. GPU jobs share the device with Ray.
 
 The first ordinary body survey queues a six-face guide. An explicit
 latitude and longitude also request a fixed 92.16 km prediction and
-then one neighbour across the closest edge. Selection uses the graph
+then one neighbour across the closest edge. Within 3/8 of a cell on both
+axes of a corner, request the remaining incident charts too. Three
+charts meet at a cube vertex and four at other junctions.
+Selection uses the graph
 owner, Planet revision, body recipe and cube coordinates. The cube
 resolution scales with body radius to target 48 km cells. Subdivision
 for rendering and the weather tick leave those keys unchanged.
@@ -58,8 +61,8 @@ Changing the installed scripts, model or interpreter can invalidate
 the index. Choose a fresh cache after an in-place driver or package
 upgrade. Cache generations share the storage limits below.
 
-On a new approach the provider tries the local survey joined with its
-nearest neighbour, then the local survey alone, the six-face guide and
+On a new approach the provider tries the available group, the nearest
+pair, the local survey alone, the six-face guide and
 finally ordinary geological ground. A scene pins the selected surveys
 across height, placement and weather. Use
 `tool terrain-status` to see what the last approach selected and which
@@ -75,21 +78,24 @@ inputs. Each visit has a separate request ID outside the scene recipe.
 Failed jobs stay stopped until a fresh approach.
 A missing or damaged pinned field fails explicit recipe replay.
 
-A `joined-v1` recipe carries both SHA-256 digests in sorted order. Each
-index must match its requested window. The two local charts must share
-the terrain recipe, model, shelf setting and global guide. Planet uses
-a smooth weight per chart axis, rising from zero at the outer taper
-to full weight 384 samples inward. Normalize the weights at the same
-body position. Combine the signed beds first and limit filtered detail
-to keep the shoreline fixed. This joins one pair. Changing the selected
-pair near a corner can still change the field. Live replacement remains
-a separate gate.
+The `mosaic-v1` recipe sorts contributors by cell index. Each index has
+a signed survey digest and a checked window centre. Charts must share
+the recipe, model, shelf setting and global guide. Each edge of a cell
+defines an inward plane through the body centre. A smooth transition
+extends 14% of the nominal cell arc to either side. Multiply the four
+edge weights and normalize across contributors. Blend signed beds before
+limiting fine detail to preserve their sign. The outer edge of an
+incomplete group returns to the shared guide. Older `joined-v1` saves
+retain their original taper. Changing an incomplete group can change
+heights and live replacement remains a separate gate.
 
 To compare warm fir, wash and coast pairs from both directions, point
 `SPLATIVERSE_TERRAIN_CACHE` directly at the producer's populated
 `gpu-…` or `cpu-…` subdirectory for the test process alone. Run
 `cargo test --release -p planet cached_boundary_replay -- --ignored --nocapture`.
-This reads the existing surveys without starting the producer.
+For the five charts along the +X/+Y edge starting at +Z on 704/p2,
+use `cached_corner_replay` instead. Both tests read existing surveys
+without starting the producer.
 
 Online local surveys use `fine-v2` over the same cached predictions.
 Five deterministic relief bands cover 60 m down to 2.56 m. The finer
@@ -181,8 +187,9 @@ observer checkpoints protect their terrain across restarts. Replacing a
 checkpoint in that cache updates its pin. For an older save or an
 independently exported scene, run `./splat cache pin DIGEST` before
 pruning. Use the full 64 hexadecimal characters of each digest at the end
-of the `planet.height` terrain ID. Pin both digests following `joined-v1/`
-individually for an exported pair. `./splat cache unpin DIGEST` releases only
+of the `planet.height` terrain ID. For a mosaic, skip the comma-separated
+cell indices after `mosaic-v1/` and pin each digest separately. Pin both
+digests of a legacy `joined-v1` pair. `./splat cache unpin DIGEST` releases only
 the manual pin. Protection preserves the bytes. Replay still requires
 a compatible generator namespace, installation and scene revision.
 

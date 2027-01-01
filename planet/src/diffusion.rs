@@ -19,12 +19,52 @@ struct Header {
     axes: Option<[[f64; 3]; 3]>,
 }
 
+// Great circles bound each cube cell. Inward signed distances make the
+// blend independent of the face used to look up the observer's address.
+struct Support {
+    index: u32,
+    normals: [V; 4],
+}
+impl Support {
+    fn new(n: usize, index: u32) -> Self {
+        let i = index as usize;
+        let face = i / (n * n);
+        let (x, z) = (i % n, i / n % n);
+        let point =
+            |u, v| cube::direction(face, (x + u) as f64 / n as f64, (z + v) as f64 / n as f64);
+        let corners = [point(0, 0), point(1, 0), point(1, 1), point(0, 1)];
+        let mid = corners[0] + corners[2];
+        // Half-width is 14% of the nominal cell arc, narrower than the
+        // minimum distance to a nonincident edge at the selection cutoff.
+        let scale = 1. / (0.14 * PI / (2. * n as f64)).sin();
+        let normals = std::array::from_fn(|k| {
+            let normal = corners[k].cross(corners[(k + 1) % 4]).normalize();
+            normal * (scale * normal.dot(mid).signum())
+        });
+        Self { index, normals }
+    }
+    fn weight(&self, up: V) -> f64 {
+        let mut w = 1.;
+        for normal in self.normals {
+            let d = normal.dot(up);
+            if d <= -1. {
+                return 0.;
+            }
+            if d < 1. {
+                w *= smooth((d + 1.) * 0.5);
+            }
+        }
+        w
+    }
+}
+
 pub struct Diffusion {
     header: Header,
     pub(super) digest: String,
     planes: Vec<f32>,
     noise: Noise,
-    neighbor: Option<Box<Diffusion>>,
+    support: Option<Support>,
+    others: Vec<Self>,
 }
 
 impl Terrain {
@@ -37,14 +77,104 @@ impl Terrain {
         field.matches(guides)
     }
 
-    pub fn matches_join(&self, guides: &[[f64; 3]], neighbor: &[[f64; 3]]) -> bool {
-        self.diffusion.as_ref().is_some_and(|field| {
-            field.matches(guides) && field.neighbor.as_ref().is_some_and(|b| b.matches(neighbor))
-        })
+    pub fn record_selection(&self, request: &mut serde_json::Value, stage: &str) {
+        request["selected"] = serde_json::json!(stage);
+        let Some(field) = &self.diffusion else {
+            return;
+        };
+        if field.support.is_none() {
+            request["selectedDigest"] = serde_json::json!(field.digest);
+            return;
+        }
+        for key in approach::STAGES {
+            let Some(id) = request["cells"][key].as_u64() else {
+                continue;
+            };
+            if let Some(member) = field
+                .charts()
+                .find(|c| c.support.as_ref().unwrap().index as u64 == id)
+            {
+                let k = if key == "local" { "selected" } else { key };
+                request[format!("{k}Digest")] = serde_json::json!(member.digest);
+            }
+        }
     }
 }
 
 impl Diffusion {
+    pub(super) fn mosaic(radius: f64, cells: &[SurveyCell]) -> Result<Self, Invalid> {
+        if !(1.0..=100000.).contains(&radius) || cells.len() < 2 {
+            return Err(Invalid("missing terrain chart"));
+        }
+        let n = approach::resolution(radius);
+        let mut charts = Vec::with_capacity(cells.len());
+        let mut previous = None;
+        for cell in cells {
+            let i = cell.index as usize;
+            if i >= 6 * n * n || previous.is_some_and(|last| i <= last) {
+                return Err(Invalid("invalid terrain cell order"));
+            }
+            previous = Some(i);
+            let centre = |v: usize| (v as f64 + 0.5) / n as f64;
+            let guides =
+                approach::guide_centres(radius, i / (n * n), centre(i % n), centre(i / n % n));
+            let mut chart = approach::prepared(cell.digest)?;
+            if !chart.matches(&guides) {
+                return Err(Invalid("wrong terrain chart"));
+            }
+            chart.support = Some(Support::new(n, cell.index));
+            charts.push(chart);
+        }
+        let mut first = charts.remove(0);
+        for chart in charts {
+            first = first.join(chart)?;
+        }
+        Ok(first)
+    }
+
+    fn charts(&self) -> impl Iterator<Item = &Self> {
+        std::iter::once(self).chain(self.others.iter())
+    }
+
+    fn mosaic_height(
+        &self,
+        up: V,
+        broad: f64,
+        radius: f64,
+        fine: Option<(&Landforms, f64)>,
+        procedural: impl FnOnce() -> f64,
+    ) -> f64 {
+        let reference = std::cell::LazyCell::new(procedural);
+        let (mut total, mut bed, mut detail) = (0., 0., 0.);
+        for field in self.charts() {
+            let w = field.support.as_ref().unwrap().weight(up);
+            if w == 0. {
+                continue;
+            }
+            let (base, h) = field.single_height(up, broad, radius, fine, || *reference);
+            total += w;
+            bed += w * base;
+            detail += w * (h - base);
+        }
+        // A fully covered edge sums to one. A three-face corner sums
+        // to 3/4. Fade incomplete outer coverage into the common guide.
+        if total < 0.5 {
+            let roughness = fine.map_or(1., |(forms, _)| 1. - forms.smooth_floor);
+            let guide = self.regional(up, broad, radius, roughness) as f32 as f64;
+            if total == 0. {
+                return guide;
+            }
+            let gain = smooth(total * 2.);
+            bed = mix(guide, bed / total, gain);
+            detail *= gain / total;
+        } else {
+            bed /= total;
+            detail /= total;
+        }
+        let limit = 0.5 * (bed - 2.).max(0.);
+        bed + detail.clamp(-limit, limit)
+    }
+
     fn matches(&self, guides: &[[f64; 3]]) -> bool {
         match self.header.axes {
             None => guides.is_empty() && self.header.shelf_pct == 0,
@@ -59,12 +189,12 @@ impl Diffusion {
 
     // A pair must agree everywhere outside its two local footprints.
     pub(super) fn join(mut self, other: Self) -> Result<Self, Invalid> {
-        if self.digest >= other.digest
-            || self.neighbor.is_some()
-            || other.neighbor.is_some()
+        if (self.support.is_none() && self.digest >= other.digest)
+            || !other.others.is_empty()
+            || self.support.is_some() != other.support.is_some()
             || self.header.axes.is_none()
             || other.header.axes.is_none()
-            || self.header.axes == other.header.axes
+            || self.charts().any(|f| f.header.axes == other.header.axes)
             || self.header.seed != other.header.seed
             || self.header.terrain_id != other.header.terrain_id
             || self.header.model_sha256 != other.header.model_sha256
@@ -73,7 +203,7 @@ impl Diffusion {
         {
             return Err(Invalid("incompatible diffusion surveys"));
         }
-        self.neighbor = Some(Box::new(other));
+        self.others.push(other);
         Ok(self)
     }
 
@@ -140,7 +270,8 @@ impl Diffusion {
             planes.extend(residual);
         }
         Ok(Self {
-            neighbor: None,
+            support: None,
+            others: vec![],
             noise: Noise::new(header.seed ^ 0x74c1ab),
             header,
             digest: format!("{digest:x}"),
@@ -155,7 +286,7 @@ impl Diffusion {
         }
         id.push('/');
         id.push_str(&self.digest);
-        if let Some(other) = &self.neighbor {
+        for other in &self.others {
             id.push('/');
             id.push_str(&other.digest);
         }
@@ -216,7 +347,11 @@ impl Diffusion {
         fine: Option<(&Landforms, f64)>,
         procedural: impl FnOnce() -> f64,
     ) -> f64 {
-        let Some(other) = &self.neighbor else {
+        if self.support.is_some() {
+            return self.mosaic_height(up, broad, radius, fine, procedural);
+        }
+        // Explicit joined-v1 recipes preserve the previous two-chart taper.
+        let Some(other) = self.others.first() else {
             return self.single_height(up, broad, radius, fine, procedural).1;
         };
         // Each chart tapers back to the same guide at -32 pixels. Ease
@@ -520,5 +655,50 @@ mod tests {
             let delta = sample(&field, edge + 1e-6) - sample(&field, edge - 1e-6);
             assert!(delta.abs() < 0.001, "{edge}: {delta}");
         }
+    }
+    #[test]
+    fn supports_cover_rotated_edges_and_corners() {
+        use std::collections::HashSet;
+        let n = 8;
+        let all: Vec<_> = (0..6 * n * n).map(|i| Support::new(n, i as u32)).collect();
+        let mut vertices = HashSet::new();
+        for f in 0..6 {
+            for x in 0..n {
+                for z in 0..n {
+                    for dx in [
+                        0., 0.01, 0.17, 0.374, 0.376, 0.5, 0.624, 0.626, 0.83, 0.99, 1.,
+                    ] {
+                        for dz in [
+                            0., 0.01, 0.17, 0.374, 0.376, 0.5, 0.624, 0.626, 0.83, 0.99, 1.,
+                        ] {
+                            let up = cube::direction(
+                                f,
+                                (x as f64 + dx) / n as f64,
+                                (z as f64 + dz) / n as f64,
+                            );
+                            let selected = approach::incident(f, x as i32, z as i32, dx, dz, n);
+                            let mut sum = 0.;
+                            for (i, support) in all.iter().enumerate() {
+                                let w = support.weight(up);
+                                if w > 0. {
+                                    assert!(
+                                        selected.contains(&i),
+                                        "{f} {x} {z} {dx} {dz} missing {i} weight {w}"
+                                    );
+                                    sum += w;
+                                }
+                            }
+                            assert!(sum >= 0.5, "incomplete: {f} {x} {z} {dx} {dz} {sum}");
+                            if selected.len() == 3 {
+                                let mut ids = selected;
+                                ids.sort();
+                                vertices.insert(ids);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert_eq!(vertices.len(), 8);
     }
 }

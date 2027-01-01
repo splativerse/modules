@@ -214,9 +214,14 @@ def check_approach(rows, control, caps=forms):
             result = render(rows, caps)
             offer = json.loads(result["files"]["planet.height"])
             if stage == "neighbor":
-                pair = sorted([local.stem, path.stem])
-                assert offer["terrain"].endswith("/joined-v1/" + "/".join(pair))
-                assert [bytes(d).hex() for d in offer["recipe"]["reliefModel"]["joined-v1"]] == pair
+                pair = sorted([(request["cells"]["local"], local.stem),
+                               (request["cells"]["neighbor"], path.stem)])
+                ids = ",".join(str(i) for i, _ in pair)
+                assert offer["terrain"].endswith("/mosaic-v1/" + ids + "/" + "/".join(d for _, d in pair))
+                weather = json.loads(result["files"]["planet.conditions"])["revision"]
+                assert len(weather) <= 512 and hashlib.sha256(offer["terrain"].encode()).hexdigest() in weather
+                members = offer["recipe"]["reliefModel"]["mosaic-v1"]
+                assert [(m["index"], bytes(m["digest"]).hex()) for m in members if m] == pair
             else:
                 assert offer["terrain"].endswith("/diffusion-v1/fine-v2/" + digest.hexdigest())
                 assert bytes(offer["recipe"]["reliefModel"]["prepared-v1"]) == digest.digest()

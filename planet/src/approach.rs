@@ -11,7 +11,7 @@ fn key(s: &str) -> String {
 
 // Planet Lab guide.js uses review.js windowFor on the saved site. The
 // tangent is the centre of an 8 by 6 window snapped to even page starts.
-fn guide_centres(radius_km: f64, face: usize, x: f64, z: f64) -> Vec<[f64; 3]> {
+pub(super) fn guide_centres(radius_km: f64, face: usize, x: f64, z: f64) -> Vec<[f64; 3]> {
     let level = (6. + (6371. / radius_km).log2()).floor().clamp(0., 13.);
     let n = 65536. / 2f64.powi(level as i32);
     // A centre exactly on a snap boundary can round either way in the
@@ -51,6 +51,35 @@ fn footprint(
     )
 }
 
+pub(super) fn resolution(radius_km: f64) -> usize {
+    (radius_km * PI / 96.).ceil() as usize
+}
+
+// Keep work bounded by the cells incident on a single vertex. A cube
+// corner has three. The nearest edge comes first for useful partial hits.
+pub(super) fn incident(face: usize, x: i32, z: i32, dx: f64, dz: f64, n: usize) -> Vec<usize> {
+    let (i, j) = (if dx < 0.5 { -1 } else { 1 }, if dz < 0.5 { -1 } else { 1 });
+    let (a, b) = (dx.min(1. - dx), dz.min(1. - dz));
+    let mut cells = vec![(x, z)];
+    let mut edges = [(x + i, z), (x, z + j)];
+    if b < a {
+        edges.swap(0, 1);
+    }
+    cells.push(edges[0]);
+    // Beyond the overlap of the second axis the other two weights
+    // are zero. Don't run two more predictions on an ordinary crossing.
+    if a.max(b) <= 0.375 {
+        cells.push(edges[1]);
+        cells.push((x + i, z + j));
+    }
+    cells
+        .into_iter()
+        .filter_map(|(u, v)| cube::neighbor(face, u, v, n))
+        .collect()
+}
+
+pub(super) const STAGES: [&str; 4] = ["local", "neighbor", "side", "diagonal"];
+
 impl Recipe {
     pub fn approach(&self, owner: u64, site: Option<[f64; 2]>) -> Value {
         let terrain = format!(
@@ -76,28 +105,24 @@ impl Recipe {
             let up = V::new(a.cos() * b.sin(), a.sin(), a.cos() * b.cos());
             // A 48 km cell fits inside the 92 km model field with room for
             // the window snap and both transition strips.
-            let n = (self.radius_km * PI / 96.).ceil() as usize;
+            let n = resolution(self.radius_km);
             let (face, u, v) = cube::locate(up);
             let cell = |t: f64| ((t * n as f64) as usize).min(n - 1) as i32;
             let (x, z) = (cell(u), cell(v));
-            let here = cube::neighbor(face, x, z, n).unwrap();
-            let (id, centre, up) = footprint(&terrain, self.radius_km, n, here);
-            request["localGuides"] = json!(up);
-            request["local"] = json!(id);
-            request["site"] = json!(centre);
-            // Cross the nearest edge through the same rotated cube topology
-            // as the survey pages. Limit speculation to one neighbour.
             let dx = u * n as f64 - x as f64;
             let dz = v * n as f64 - z as f64;
-            let (_, i, j) = [(dx, -1, 0), (1. - dx, 1, 0), (dz, 0, -1), (1. - dz, 0, 1)]
-                .into_iter()
-                .min_by(|a, b| a.0.total_cmp(&b.0))
-                .unwrap();
-            let next = cube::neighbor(face, x + i, z + j, n).unwrap();
-            let (id, site, up) = footprint(&terrain, self.radius_km, n, next);
-            request["neighborGuides"] = json!(up);
-            request["neighbor"] = json!(id);
-            request["nextSite"] = json!(site);
+            for (stage, index) in STAGES.into_iter().zip(incident(face, x, z, dx, dz, n)) {
+                let (id, site, guides) = footprint(&terrain, self.radius_km, n, index);
+                request[stage] = json!(id);
+                request["cells"][stage] = json!(index);
+                request[format!("{stage}Guides")] = json!(guides);
+                let site_key = match stage {
+                    "local" => "site",
+                    "neighbor" => "nextSite",
+                    _ => &format!("{stage}Site"),
+                };
+                request[site_key] = json!(site);
+            }
         }
         request
     }
@@ -120,18 +145,34 @@ impl Recipe {
             ))
         };
         if let Some(local) = read("local") {
-            if let Some(neighbor) = read("neighbor").filter(|&d| d != local) {
-                // Keep the exact same recipe when approaching from either side.
-                let mut pair = [local, neighbor];
-                pair.sort();
-                add(
-                    if local < neighbor {
-                        "joined"
-                    } else {
-                        "reversed"
-                    },
-                    ReliefModel::Joined(pair),
-                );
+            let mut cells = Vec::new();
+            for stage in STAGES {
+                let Some(index) = request["cells"][stage].as_u64() else {
+                    break;
+                };
+                if let Some(digest) = read(stage) {
+                    cells.push(SurveyCell {
+                        index: index as u32,
+                        digest,
+                    });
+                }
+            }
+            // Prefer every ready chart. If one is damaged, try the nearest
+            // pair before falling back to a single survey.
+            for count in [cells.len(), 2] {
+                if count < 2 || count > cells.len() {
+                    continue;
+                }
+                let mut members = [None; 4];
+                let mut sorted = cells[..count].to_vec();
+                sorted.sort_by_key(|c| c.index);
+                for (slot, cell) in members.iter_mut().zip(sorted) {
+                    *slot = Some(cell);
+                }
+                add("joined", ReliefModel::Mosaic(members));
+                if count == 2 {
+                    break;
+                }
             }
             add("local", ReliefModel::Prepared(local));
         }
@@ -268,9 +309,11 @@ mod tests {
                 }
             }
             let (a, b) = (recipe.prepared(&at(left)), recipe.prepared(&at(right)));
-            assert!(matches!(a[0].1.relief_model, Some(ReliefModel::Joined(_))));
+            assert!(matches!(a[0].1.relief_model, Some(ReliefModel::Mosaic(_))));
             assert_eq!(a[0].1, b[0].1);
-            assert_ne!(a[1].1, b[1].1);
+            let local_a = a.iter().find(|x| x.0 == "local").unwrap().1;
+            let local_b = b.iter().find(|x| x.0 == "local").unwrap().1;
+            assert_ne!(local_a, local_b);
             let center = (left + right).normalize();
             let along = center.cross(across).normalize();
             let sample = |p| {
@@ -289,8 +332,8 @@ mod tests {
                 }
                 result
             };
-            let first = sample(a[1].1);
-            let second = sample(b[1].1);
+            let first = sample(local_a);
+            let second = sample(local_b);
             let mut max_delta = 0f64;
             let mut changed = 0;
             for (x, y) in first.iter().zip(&second).skip(1).step_by(3) {
@@ -305,5 +348,75 @@ mod tests {
                 .fold(0f64, f64::max);
             eprintln!("{name}: original max delta {max_delta:.3} m, wet disagreements {changed}/401, replay exact, max joined 2 m step {step:.3} m");
         }
+    }
+    #[test]
+    #[ignore = "requires five warm 704/p2 surveys around the +X +Y +Z corner"]
+    fn cached_corner_replay() {
+        let owner = 10964399009835241353;
+        let recipe = Recipe::from_body(owner, 3902.524, 0.66).unwrap();
+        let n = resolution(recipe.radius_km);
+        let dir = |x: f64, z: f64| cube::direction(0, x / n as f64, z / n as f64);
+        let select = |up: V| {
+            let site = [up.y.asin().to_degrees(), up.x.atan2(up.z).to_degrees()];
+            recipe.prepared(&recipe.approach(owner, Some(site)))[0].1
+        };
+        let group = |p: Recipe| {
+            let Some(ReliefModel::Mosaic(cells)) = p.relief_model else {
+                panic!("missing warm fields")
+            };
+            cells.into_iter().flatten().collect::<Vec<_>>()
+        };
+        let corner = select(dir(0., 0.));
+        let edge = select(dir(0.5, 0.));
+        let four = select(dir(1., 0.));
+        assert_eq!([corner, edge, four].map(|p| group(p).len()), [3, 2, 4]);
+        // Independent reference holds both ends and the middle of this
+        // rotated edge resident at once, ignoring the approach selection.
+        let mut all = group(corner);
+        all.extend(group(four));
+        all.sort_by_key(|c| c.index);
+        all.dedup_by_key(|c| c.index);
+        assert_eq!(all.len(), 5);
+        let reference = Diffusion::mosaic(recipe.radius_km, &all).unwrap();
+        let mut covered = [[false; 9]; 129];
+        let base = Planet::generate(owner, Source::local(recipe).unwrap()).unwrap();
+        let mut checks = 0;
+        for p in [corner, edge, four, edge, corner] {
+            let field = Planet::generate(owner, Source::local(p).unwrap()).unwrap();
+            for i in 0..=128 {
+                for j in -4..=4 {
+                    let up = dir(i as f64 / 128., j as f64 / 128.);
+                    if select(up) != p {
+                        continue;
+                    }
+                    covered[i][(j + 4) as usize] = true;
+                    // Compare the centre, slopes and steepest descent over
+                    // a shared 90 m eight-neighbour stencil.
+                    let east = up.cross(V::Y).normalize();
+                    let north = east.cross(up);
+                    for width in [0., 15., 90.] {
+                        let mut expected = [0.; 9];
+                        let mut actual = [0.; 9];
+                        for k in 0..9 {
+                            let d = east * ((k % 3) as f64 - 1.) + north * ((k / 3) as f64 - 1.);
+                            let v = (up + d * (0.09 / recipe.radius_km)).normalize();
+                            let (g, _) = base.broad(v);
+                            expected[k] = reference.height(
+                                v,
+                                g.height_m,
+                                recipe.radius_km * 1000.,
+                                Some((&g.landforms, width)),
+                                || base.original(v, g.height_m),
+                            );
+                            actual[k] = field.observe(v.to_array(), width).unwrap().height_m;
+                        }
+                        assert_eq!(expected, actual, "at {i}/{j} footprint {width}");
+                        checks += 1;
+                    }
+                }
+            }
+        }
+        assert!(covered.iter().flatten().all(|v| *v));
+        eprintln!("{checks} matched nine-sample stencils");
     }
 }
