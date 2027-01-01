@@ -1,11 +1,15 @@
 //! Planet Lab plate terrain. Resolve the global survey once per physical
 //! terrain recipe, independently of the observer, atmosphere and page cache.
+mod approach;
 pub mod conditions;
 mod cube;
+mod diffusion;
 mod drainage;
+pub use diffusion::Diffusion;
+mod excavation;
 mod gorges;
 mod landforms;
-pub use landforms::Landforms;
+pub use landforms::{Landforms, SiteRelief};
 mod page;
 mod plates;
 pub use page::{Address, Page, SPAN};
@@ -79,6 +83,13 @@ pub struct Recipe {
 pub enum ReliefModel {
     #[serde(rename = "geologic-v1")]
     Geologic,
+    #[serde(rename = "diffusion-v1")]
+    Diffusion,
+    #[serde(rename = "prepared-v1")]
+    Prepared([u8; 32]),
+    /// Prescribed ancient abrasion axis in body coordinates, independent of the live wind.
+    #[serde(rename = "excavated-v1")]
+    Excavated([i16; 3]),
 }
 
 impl Recipe {
@@ -114,6 +125,7 @@ impl Recipe {
 pub struct Source {
     pub recipe: Recipe,
     pub relief: Option<Arc<Relief>>,
+    pub diffusion: Option<Arc<Diffusion>>,
 }
 impl Source {
     /// Resolve the relief asset selected by the host, never by scene contents.
@@ -130,7 +142,20 @@ impl Source {
                 .map_err(|_| Invalid("unreadable relief sample"))?;
             Some(Arc::new(Relief::decode(&bytes)?))
         };
-        Ok(Self { recipe, relief })
+        let diffusion = if recipe.relief_model == Some(ReliefModel::Diffusion) {
+            let path = std::env::var_os("SPLATIVERSE_PLANET_DIFFUSION")
+                .ok_or(Invalid("missing diffusion survey"))?;
+            Some(Arc::new(Diffusion::load(path)?))
+        } else if let Some(ReliefModel::Prepared(digest)) = recipe.relief_model {
+            Some(Arc::new(approach::prepared(digest)?))
+        } else {
+            None
+        };
+        Ok(Self {
+            recipe,
+            relief,
+            diffusion,
+        })
     }
 }
 pub struct Terrain {
@@ -140,6 +165,7 @@ pub struct Terrain {
     plates: plates::Plates,
     gorges: gorges::Gorges,
     detail: Option<relief::Detail>,
+    diffusion: Option<Arc<Diffusion>>,
     erosion: cube::Grid,
     exposure: cube::Grid,
     depression: cube::Grid,
@@ -165,6 +191,9 @@ impl Provider for Planet {
     type Output = Terrain;
     fn generate(owner: u64, source: Source) -> Result<Terrain, Invalid> {
         let p = source.recipe;
+        if p.relief_model == Some(ReliefModel::Excavated([0; 3])) {
+            return Err(Invalid("zero abrasion axis"));
+        }
         if p.relief_model.is_some() && p.detail_pct != 0 {
             return Err(Invalid("select either procedural or sampled relief"));
         }
@@ -190,6 +219,16 @@ impl Provider for Planet {
             Self::REVISION,
             p.terrain_id()
         );
+        if matches!(
+            p.relief_model,
+            Some(ReliefModel::Diffusion | ReliefModel::Prepared(_))
+        ) != source.diffusion.is_some()
+        {
+            return Err(Invalid("diffusion survey selection"));
+        }
+        if let Some(field) = &source.diffusion {
+            field.bind(p, &mut id)?;
+        }
         let detail = if p.detail_pct == 0 {
             None
         } else {
@@ -209,6 +248,7 @@ impl Provider for Planet {
             plates,
             gorges,
             detail,
+            diffusion: source.diffusion,
             erosion: drainage.erosion,
             exposure: drainage.exposure,
             depression: drainage.depression,
@@ -235,12 +275,23 @@ impl Terrain {
             return Err(Invalid("terrain direction or footprint"));
         }
         let (mut g, crust) = self.broad(up);
-        if let Some(detail) = &self.detail {
+        if let Some(field) = &self.diffusion {
+            // Explicit diffusion profiles remain the exact Planet Lab control.
+            let fine = matches!(self.recipe.relief_model, Some(ReliefModel::Prepared(_)))
+                .then_some((&g.landforms, footprint_m));
+            g.height_m = field.height(up, g.height_m, self.recipe.radius_km * 1000., fine, || {
+                self.original(up, g.height_m)
+            });
+        } else if let Some(detail) = &self.detail {
             g.height_m = detail.height(up, g.height_m, &crust, g.landforms.fill_m, footprint_m);
-        } else if self.recipe.relief_model == Some(ReliefModel::Geologic) && g.height_m > 0. {
+        } else if let Some(model) = self.recipe.relief_model.filter(|_| g.height_m > 0.) {
+            let metres = up * (self.recipe.radius_km * 1000.);
+            if let ReliefModel::Excavated(axis) = model {
+                g.excavate(&self.hills, metres, axis, footprint_m);
+            }
             g.height_m += g.landforms.displacement(
                 self.grit.as_ref().unwrap(),
-                up * (self.recipe.radius_km * 1000.),
+                metres,
                 g.height_m,
                 footprint_m,
             );
@@ -263,11 +314,17 @@ impl Terrain {
     pub fn ground(&self, direction: [f64; 3]) -> Result<f32, Invalid> {
         let h = self.observe(direction, 0.)?.height_m;
         let up = V::from_array(direction);
-        if h <= 0. {
+        if h <= 0. || self.diffusion.is_some() {
             return Ok(h as f32);
         }
+        if self.recipe.relief_model.is_none() {
+            return Ok(self.original(up, h).max(0.01) as f32);
+        }
+        Ok(h.max(0.01) as f32)
+    }
+    fn original(&self, up: V, h: f64) -> f64 {
         let mut height = h.max(0.01);
-        if let (None, Some(noise)) = (self.recipe.relief_model, &self.grit) {
+        if let Some(noise) = &self.grit {
             let mut wavelength = 24000.;
             let mut grit = 0.;
             while wavelength >= 3. {
@@ -277,7 +334,7 @@ impl Terrain {
             }
             height *= 1. + grit * (1. - self.recipe.detail_pct as f64 / 20.);
         }
-        Ok(height.max(0.01) as f32)
+        height
     }
     /// Air sees the broad ground before applying metre-scale relief.
     pub fn boundary(&self) -> impl Iterator<Item = (bool, f32)> + '_ {

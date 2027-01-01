@@ -1,0 +1,208 @@
+//! Address predictions by fixed body coordinates. A change of camera within
+//! a cell cannot change the conditioning guide or the seed.
+use super::*;
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::path::{Path, PathBuf};
+
+fn key(s: &str) -> String {
+    format!("{:x}", Sha256::digest(s.as_bytes()))
+}
+
+// Planet Lab guide.js uses review.js windowFor on the saved site. The
+// tangent is the centre of an 8 by 6 window snapped to even page starts.
+fn guide_centres(radius_km: f64, face: usize, x: f64, z: f64) -> Vec<[f64; 3]> {
+    let level = (6. + (6371. / radius_km).log2()).floor().clamp(0., 13.);
+    let n = 65536. / 2f64.powi(level as i32);
+    // A centre exactly on a snap boundary can round either way in the
+    // latitude/longitude round trip through JS. Accept only those windows.
+    let centres = |v: f64, half: f64| {
+        let t = (v * n - half + 1.) / 2.;
+        let snapped = |i: f64| ((2. * i).clamp(0., n - 2. * half) + half) / n;
+        let mut values = vec![snapped(t.floor())];
+        if (t - t.round()).abs() < 1e-9 {
+            values.push(snapped(t.floor() - 1.));
+            values.dedup();
+        }
+        values
+    };
+    let mut guides = vec![];
+    for u in centres(x, 4.) {
+        for v in centres(z, 3.) {
+            guides.push(cube::direction(face, u, v).to_array());
+        }
+    }
+    guides
+}
+
+fn footprint(
+    terrain: &str,
+    radius: f64,
+    n: usize,
+    index: usize,
+) -> (String, [f64; 2], Vec<[f64; 3]>) {
+    let (face, x, z) = (index / (n * n), index % n, index / n % n);
+    let centre = |v: usize| (v as f64 + 0.5) / n as f64;
+    let up = cube::direction(face, centre(x), centre(z));
+    (
+        key(&format!("{terrain}/{face}/{n}/{x}/{z}")),
+        [up.y.asin().to_degrees(), up.x.atan2(up.z).to_degrees()],
+        guide_centres(radius, face, centre(x), centre(z)),
+    )
+}
+
+impl Recipe {
+    pub fn approach(&self, owner: u64, site: Option<[f64; 2]>) -> Value {
+        let terrain = format!(
+            "{owner:016x}/{}/{}/{}",
+            Planet::NAME,
+            Planet::REVISION,
+            self.terrain_id()
+        );
+        let mut request = json!({"global":key(&terrain), "height":{
+            "owner":owner.to_string(),"revision":Planet::REVISION,"terrain":terrain,"recipe":self
+        }});
+        if let Some([latitude, longitude]) = site.filter(|[lat, lon]| {
+            (1.0..=100000.).contains(&self.radius_km) && lat.abs() <= 90. && lon.abs() <= 180.
+        }) {
+            let longitude = if latitude.abs() == 90. {
+                0.
+            } else if longitude == 180. {
+                -180.
+            } else {
+                longitude
+            };
+            let (a, b) = (latitude.to_radians(), longitude.to_radians());
+            let up = V::new(a.cos() * b.sin(), a.sin(), a.cos() * b.cos());
+            // A 48 km cell fits inside the 92 km model field with room for
+            // the window snap and both transition strips.
+            let n = (self.radius_km * PI / 96.).ceil() as usize;
+            let (face, u, v) = cube::locate(up);
+            let cell = |t: f64| ((t * n as f64) as usize).min(n - 1) as i32;
+            let (x, z) = (cell(u), cell(v));
+            let here = cube::neighbor(face, x, z, n).unwrap();
+            let (id, centre, up) = footprint(&terrain, self.radius_km, n, here);
+            request["localGuides"] = json!(up);
+            request["local"] = json!(id);
+            request["site"] = json!(centre);
+            // Cross the nearest edge through the same rotated cube topology
+            // as the survey pages. Limit speculation to one neighbour.
+            let dx = u * n as f64 - x as f64;
+            let dz = v * n as f64 - z as f64;
+            let (_, i, j) = [(dx, -1, 0), (1. - dx, 1, 0), (dz, 0, -1), (1. - dz, 0, 1)]
+                .into_iter()
+                .min_by(|a, b| a.0.total_cmp(&b.0))
+                .unwrap();
+            let next = cube::neighbor(face, x + i, z + j, n).unwrap();
+            let (id, site, up) = footprint(&terrain, self.radius_km, n, next);
+            request["neighborGuides"] = json!(up);
+            request["neighbor"] = json!(id);
+            request["nextSite"] = json!(site);
+        }
+        request
+    }
+
+    /// Return candidates, finest first. The caller verifies each binding
+    /// and can always retain the procedural survey if preparation failed.
+    pub fn prepared(self, request: &Value) -> Vec<(&'static str, Recipe)> {
+        let Some(cache) = std::env::var_os("SPLATIVERSE_TERRAIN_CACHE") else {
+            return vec![];
+        };
+        ["local", "global"]
+            .into_iter()
+            .filter_map(|stage| {
+                let name = request[stage].as_str()?;
+                let digest = read_index(Path::new(&cache), name)?;
+                Some((
+                    stage,
+                    Recipe {
+                        relief_model: Some(ReliefModel::Prepared(digest)),
+                        ..self
+                    },
+                ))
+            })
+            .collect()
+    }
+}
+
+fn read_index(cache: &Path, name: &str) -> Option<[u8; 32]> {
+    if name.len() != 64 || !name.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    use std::io::Read;
+    let mut bytes = Vec::new();
+    std::fs::File::open(cache.join(name))
+        .ok()?
+        .take(65)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    if bytes.len() != 64 || !bytes.iter().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let mut digest = [0; 32];
+    for (i, pair) in bytes.chunks_exact(2).enumerate() {
+        digest[i] = u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok()?;
+    }
+    Some(digest)
+}
+
+pub(super) fn prepared(digest: [u8; 32]) -> Result<Diffusion, Invalid> {
+    let dir =
+        std::env::var_os("SPLATIVERSE_TERRAIN_CACHE").ok_or(Invalid("missing survey cache"))?;
+    let name: String = digest.iter().map(|b| format!("{b:02x}")).collect();
+    // Hold the eviction barrier only across binding, never inference.
+    // The session lease outlives the short-lived Looks process.
+    let lease = std::env::var_os("SPLATIVERSE_TERRAIN_LEASE").map(PathBuf::from);
+    let _guard = if let Some(path) = &lease {
+        let file = std::fs::File::open(path.join("../../.eviction.lock"))
+            .map_err(|_| Invalid("terrain eviction barrier"))?;
+        file.lock_shared()
+            .map_err(|_| Invalid("terrain eviction barrier"))?;
+        Some(file)
+    } else {
+        None
+    };
+    let field = Diffusion::load(PathBuf::from(dir).join(format!("{name}.survey")))?;
+    if field.digest != name {
+        return Err(Invalid("prepared survey digest mismatch"));
+    }
+    if let Some(path) = lease {
+        std::fs::File::create(path.join(&name)).map_err(|_| Invalid("terrain lease"))?;
+    }
+    Ok(field)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn saved_guide_matches_planet_lab() {
+        let p = Recipe::from_body(17, 3902.524, 0.66).unwrap();
+        let a = p.approach(17, Some([30., -68.]));
+        let up: [f64; 3] = serde_json::from_value(a["localGuides"][0].clone()).unwrap();
+        assert_eq!(a["localGuides"].as_array().unwrap().len(), 2);
+        assert!(a["localGuides"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|up| !a["neighborGuides"].as_array().unwrap().contains(up)));
+        let expected = [-0.8023781613937412, 0.4995199105594467, 0.3266024266184835];
+        assert!(up.iter().zip(expected).all(|(x, y)| (x - y).abs() < 1e-12));
+    }
+
+    #[test]
+    fn fixed_cells_and_rotated_neighbors() {
+        let p = Recipe::from_body(17, 6371., 0.44).unwrap();
+        let at = |lat, lon| p.approach(17, Some([lat, lon]));
+        let a = at(20., 44.99999);
+        let b = at(20., 45.00001);
+        assert_eq!(a["neighbor"], b["local"]);
+        assert_eq!(a["local"], b["neighbor"]);
+        assert_eq!(a["nextSite"], b["site"]);
+        assert_eq!(a["neighborGuides"], b["localGuides"]);
+        assert_eq!(a["global"], p.approach(17, None)["global"]);
+        assert_ne!(a["global"], p.approach(18, None)["global"]);
+        assert_eq!(a["local"], at(20., 44.99998)["local"]);
+        assert_eq!(at(89., 179.99)["local"], at(89., 179.98)["local"]);
+    }
+}

@@ -13,6 +13,4 @@ sha2 = "0.10"
 glam = "0.30"
 splat-provider = { path = "../provider" }
 serde = { version = "1", features = ["derive"] }
-
-[dev-dependencies]
 serde_json = { version = "1", features = ["float_roundtrip"] }

@@ -40,6 +40,7 @@ fn compare_studies() {
         7,
         Source {
             recipe: p,
+            diffusion: None,
             relief: Some(Arc::new(Relief::decode(&read("coast.i16")).unwrap())),
         },
     )
@@ -166,6 +167,7 @@ fn compare_studies() {
         7,
         Source {
             recipe: p,
+            diffusion: None,
             relief: Some(Arc::new(Relief::decode(&read("coast.i16")).unwrap())),
         },
     )
@@ -199,6 +201,7 @@ fn reject_invalid_and_unavailable_inputs() {
             4,
             Source {
                 recipe,
+                diffusion: None,
                 relief: None
             }
         )
@@ -216,6 +219,7 @@ fn no_detail_seams_and_parent_samples() {
         12,
         Source {
             recipe,
+            diffusion: None,
             relief: None,
         },
     )
@@ -300,6 +304,7 @@ fn regional_relief_respects_the_survey() {
             detail_pct: 80,
             ..recipe
         },
+        diffusion: None,
         relief: None,
     };
     assert!(matches!(
@@ -371,4 +376,73 @@ fn regional_relief_respects_the_survey() {
         let k = i * 65536;
         assert_eq!(t.vertex(0, 0, k, 4194304), t.vertex(4, 64, i, 64));
     }
+}
+
+#[test]
+fn deposit_is_cut_only_where_supplied_and_preserves_the_regional_field() {
+    let owner = 5137668740606745166;
+    let base = Recipe::from_body(owner, 7366.724, 0.12).unwrap();
+    let cut = |axis| Recipe {
+        relief_model: Some(ReliefModel::Excavated(axis)),
+        ..base
+    };
+    let p = cut([168, 29, -458]);
+    assert_ne!(p.terrain_id(), cut([168, 29, 458]).terrain_id());
+    assert_eq!(
+        p,
+        serde_json::from_slice(&serde_json::to_vec(&p).unwrap()).unwrap()
+    );
+    assert!(Planet::generate(owner, Source::local(cut([0; 3])).unwrap()).is_err());
+    let terrain = Planet::generate(owner, Source::local(p).unwrap()).unwrap();
+    let mut evidence = [false; 3];
+    for i in 0..=600 {
+        let t = i as f64 / 600.;
+        let a = mix(-2.9878669, -3., t).to_radians();
+        let b = mix(69.980685, 70., t).to_radians();
+        let up = V::new(a.cos() * b.sin(), a.sin(), a.cos() * b.cos());
+        let broad = terrain.broad(up).0;
+        let g = terrain.observe(up.to_array(), 0.).unwrap();
+        assert_eq!(g.dry_materials().map(u16::from).iter().sum::<u16>(), 255);
+        assert_eq!(
+            terrain.observe(up.to_array(), 1000.).unwrap().height_m,
+            broad.height_m
+        );
+        let e = g.landforms.excavation.unwrap();
+        assert!(g.height_m > 0. && e.talus_m <= e.removed_m && e.removed_m <= 240.);
+        evidence[0] |= e.removed_m > 200.;
+        evidence[1] |= e.talus_m > 1.;
+        evidence[2] |= e.removed_m < 1. && e.exposure > 0.5;
+    }
+    assert!(evidence.into_iter().all(|e| e));
+}
+
+#[test]
+#[ignore = "run tests/diffusion.mjs on a generated Planet Lab survey"]
+fn compare_diffusion() {
+    let path = std::env::var_os("PLANET_DIFFUSION_REFERENCE").unwrap();
+    let file = std::fs::read(path).unwrap();
+    let doc: serde_json::Value = serde_json::from_slice(&file).unwrap();
+    let mut p: Recipe = serde_json::from_value(doc["recipe"].clone()).unwrap();
+    let owner = doc["owner"].as_str().unwrap().parse().unwrap();
+    let baseline = Planet::generate(owner, Source::local(p).unwrap()).unwrap();
+    p.relief_model = Some(ReliefModel::Diffusion);
+    let t = Planet::generate(owner, Source::local(p).unwrap()).unwrap();
+    assert_ne!(t.id(), baseline.id());
+    assert!(t.boundary().eq(baseline.boundary()));
+    let points = doc["points"].as_array().unwrap();
+    let mut worst = [0.0_f64; 2];
+    for (i, point) in points.iter().enumerate() {
+        let up = serde_json::from_value(point[0].clone()).unwrap();
+        let error = (f64::from(t.ground(up).unwrap()) - point[1].as_f64().unwrap()).abs();
+        let group = usize::from(i >= 6 * 17 * 17);
+        worst[group] = worst[group].max(error);
+    }
+    eprintln!(
+        "{} samples, max difference [globe, region] in m {worst:?}",
+        points.len()
+    );
+    for i in 0..=64 {
+        assert_eq!(t.vertex(0, 0, i * 65536, 4194304), t.vertex(4, 64, i, 64));
+    }
+    assert!(worst.into_iter().all(|m| m < 0.001));
 }

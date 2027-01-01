@@ -32,14 +32,24 @@ pub(crate) fn direction(face: usize, x: f64, z: f64) -> V {
     v / v.length()
 }
 
+// Unclamped tangent coordinates also cover the diffusion model's overlap.
+pub(crate) fn project(up: V, face: usize) -> Option<(f64, f64)> {
+    let [normal, east, south] = AXES[face];
+    let depth = axis(up, normal);
+    if depth <= 0. {
+        return None;
+    }
+    let along = |a| 0.5 + 2. * (axis(up, a) / depth).atan() / PI;
+    Some((along(east), along(south)))
+}
+
 pub(crate) fn locate(up: V) -> (usize, f64, f64) {
     let face = AXES
         .iter()
         .position(|a| axis(up, a[0]) == up.abs().max_element())
         .unwrap();
-    let [normal, east, south] = AXES[face];
-    let project = |a| sat(0.5 + 2. * (axis(up, a) / axis(up, normal)).atan() / PI);
-    (face, project(east), project(south))
+    let (x, z) = project(up, face).unwrap();
+    (face, sat(x), sat(z))
 }
 
 pub(crate) fn neighbor(face: usize, x: i32, z: i32, n: usize) -> Option<usize> {

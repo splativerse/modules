@@ -299,6 +299,57 @@ mod tests {
             spin: 1.,
         }
     }
+    #[test]
+    fn rain_shadow_uplift_at_windward_site() {
+        // Planet Lab Rain shadow, site 163. Swap the lab's X and Z axes.
+        let up = [0.9304257327391244, 0.361328125, -0.06123676951675108];
+        let climate = Climate {
+            jet: 1.7,
+            projection_pct: 0.,
+            ..reference_climate()
+        };
+        let run = |super_uplift_pct| {
+            let p = crate::Recipe {
+                land_seed: 35,
+                coverage: 42,
+                peak_km: 6.,
+                uplift_pct: 32,
+                super_uplift_pct,
+                basin_pct: 0,
+                margin_pct: 30,
+                gorge_pct: 50,
+                detail_pct: 0,
+                ..mixed()
+            };
+            let terrain = Planet::generate(7, Source::local(p).unwrap()).unwrap();
+            let observe = |tick| {
+                Conditions::generate(&terrain, climate, tick)
+                    .unwrap()
+                    .observe(163, up)
+                    .unwrap()
+                    .parcel
+            };
+            let a = observe(71);
+            let _ = observe(72);
+            assert_eq!(
+                serde_json::to_value(&a).unwrap(),
+                serde_json::to_value(observe(71)).unwrap()
+            );
+            a
+        };
+        let low = run(0);
+        let high = run(94);
+        eprintln!(
+            "windward lift {} -> {} km, {} -> {}",
+            low.lift_km, high.lift_km, low.kind, high.kind
+        );
+        assert_eq!(low.kind, "Clear air");
+        assert_eq!(high.kind, "Shallow layer");
+        assert_eq!(low.wind_ms, high.wind_ms);
+        assert_eq!(low.rh, high.rh);
+        assert!((low.lift_km - 0.92031).abs() < 0.0001);
+        assert!((high.lift_km - 1.02962).abs() < 0.0001);
+    }
     fn compare<const N: usize>(dir: &std::path::Path, name: &str, grid: &Grid<N>) {
         let bytes = std::fs::read(dir.join(format!("{name}.f32"))).unwrap();
         assert_eq!(grid.len(), COUNT);
@@ -323,6 +374,7 @@ mod tests {
             7,
             Source {
                 recipe: crate::Recipe::from_body(7, 5100., 0.61).unwrap(),
+                diffusion: None,
                 relief: None,
             },
         )
@@ -394,6 +446,7 @@ mod tests {
             7,
             Source {
                 recipe: mixed(),
+                diffusion: None,
                 relief: Some(std::sync::Arc::new(relief)),
             },
         )
