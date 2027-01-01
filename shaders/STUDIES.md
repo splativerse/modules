@@ -1,6 +1,8 @@
 # What reaches the graph and the viewer
 
-Audited against [Studies main at f75310d](https://github.com/splativerse/studies/tree/f75310d).
+The original [f75310d audit](https://github.com/splativerse/studies/tree/f75310d)
+was rechecked for catalogue membership, registration and standalone
+dispatch at [e282acb](https://github.com/splativerse/studies/tree/e282acb).
 There are 14 catalogue entries, 12 direct CLI commands and 11 optional
 compute providers in Modules. The providers share 18 compiled stages.
 The [SDK](../provider-dev/README.md) separately exercises 17 native
@@ -15,6 +17,19 @@ loads.** Its current inputs include scene resources, mesh prototypes,
 optical pieces, placements and material maps. Graph decisions remain
 with providers. Studies is a reference for testing individual capabilities.
 
+## M7.6 field work
+
+Start with Planet Lab's [Geologist tile data](https://github.com/splativerse/studies/blob/e282acb/planet/TILES.md).
+Carry the four material weights, settled height, moisture and occupied
+area through Lithos and Botanist to the living plant or deadwood.
+Compare the same lineage, development stage and finish at the sampler,
+worker and consumer. Keep recipe evaluation, baked PBR maps and hybrids
+available for comparison. See the [field acceptance case](https://github.com/splativerse/splativerse/blob/main/docs/reference/module-delivery.md#first-field-case).
+
+If a field discrepancy reproduces with a standalone input, return that
+case to Studies and verify its own tools before rebuilding this pack.
+Keep graph selectors, installation and consumer tests here.
+
 ## Coverage by catalogue entry
 
 The kernel column gives the packaged family. Each named family below
@@ -26,8 +41,8 @@ production path and the missing connection.
 | plantae | Growth, stands, reproductive organs, damage and life stages | plantae | [Plantae](../plantae/README.md) supplies foliage, prototypes, meadow, tallgrass and grass. [Looks](../bodies/looks/stream.cpp) supplies shared meshes and optical groups to Ray. The stand test checks growth and expansion counts. Fallen material and fruit still need their own placement decisions. |
 | botanist | Communities, climate gradients, ground competition | claims | [Botanist](../botanist/README.md) provides the lineage pool, cover, community, sward, trials, short understory grass and grass repeats. The [patch](../patch/README.md) resolves competing claims. The sampled detail forms lack a shrub proposal. |
 | lithos | Rock and ice formation, fractures, weathering, surface moments | surface | [Lithos](../lithos/README.md) supplies stone trials and a standalone river bed sample. Bodies supplies substrate and fragment surveys. Looks delivers mineral shapes. The river bed recipe and the full material library have no demonstrated live page handoff. |
-| atmos | Gas columns, cloud systems, precipitation and extinction | volume | [Weather](../bodies/modules/weather/README.md) provides column and ice observations. Ray has atmosphere and clouds. The parcel test below verifies extinction before lighting. Live cloud placement from Planet Lab remains open. |
-| planet | Coupled weather, currents, ice, jet bands, terrain and cloud parcels | planet | `planet.compute` exposes upper moisture transfer and advected veil only. Bodies has separate terrain and climate paths. The lower flow, deck selection, chemistry, time sampling and placement still need native inputs and graph ownership. |
+| atmos | Gas columns, cloud systems, precipitation and extinction | volume | [Weather](../bodies/modules/weather/README.md) provides column and ice observations. M7.5 delivered provider weather to Ray. The parcel test below verifies standalone extinction before lighting. Check consumption of the packaged kernel separately. |
+| planet | Coupled weather, currents, ice, jet bands, terrain and cloud parcels | planet | `planet.compute` exposes upper moisture transfer and advected veil only. M7.5 tested coupled native weather through Mixed coast. Trace geology into local material decisions next. |
 | geologist | Nested Planet Lab view, geology, strata, fractures, volcanoes and tile refinement | via planet UI | [Bodies](../bodies/modules/README.md) has landform, substrate, regolith, drainage and soil. Compare a common height and material field across a parent and child before using the study's tiles. No separate kernel. |
 | hydros | Swell, shelves, freezing and liquid properties | hydros | Bodies supplies liquid and bed observations. Existing water rendering does not establish agreement with the height, foam and ice buffer. Compare one shelf and one frozen boundary. |
 | sonus | Propagation, thunder, reflections and headphone cues | acoustics | The Martian wind fixture checks direct stereo at 24 kHz. The optional headphone echo feed, monitoring and live listener connection remain unverified. |
@@ -125,6 +140,6 @@ budget. These are local decisions. Page acceptance and visible pixels
 are separate measurements.
 
 1. Add a shrub trial under partial canopy and explicit litter and windfall decisions. Carry parent lineage, shade, substrate, footprint and clearing reasons through the graph. Verify the woodland, prairie and an authored clearing before tuning budgets.
-2. Give Planet Lab a bounded native lower-field query. Check the same parcel over dry land and mixed coast, then compare the existing cloud path with a worker-delivered volume under changing light.
+2. Retain the M7.5 Mixed coast weather checks. Compare the same parcel over dry land and mixed coast under changing light when evaluating a replacement kernel.
 3. Compare seeded geology, tile boundaries, mineral cover and wetness across levels. Preserve regional placement and separate material coverage from selectable objects.
 4. Test direct field and audio consumers independently. Require a named frame, units, a bounded cost and an observable result before promoting any capability to the default profile.

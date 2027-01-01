@@ -2,6 +2,7 @@
 import argparse
 from collections import Counter
 import hashlib
+from itertools import combinations
 import json
 from pathlib import Path
 import re
@@ -56,11 +57,43 @@ def check_catalogue(studies):
 
 def graph(sample, *selectors):
     data = json.loads(subprocess.check_output([sample, *('--with=' + s for s in selectors), '--schema']))
-    extensions = {e['name'] for e in data['extensions']}
-    caps = {p['provider']: {f['name']: f['fields'] for f in p['forms']}
-            for p in data['capabilities'] if p['provider'].endswith('.compute')}
-    assert caps.keys() <= extensions
+    # Compare before indexing. A dict would silently collapse a duplicate
+    # provider or stage, and a stale extension can outlive its forms.
+    offers = [p for p in data['capabilities'] if p['provider'].endswith('.compute')]
+    owners = [p['provider'] for p in offers]
+    check_names('compute providers', owners, set(owners))
+    check_names('compute extensions', [e['name'] for e in data['extensions']
+                                       if e['name'].endswith('.compute')], set(owners))
+    caps = {}
+    for offer in offers:
+        fields = {f['name']: f['fields'] for f in offer['forms']}
+        check_names(offer['provider'] + ' forms', [f['name'] for f in offer['forms']], fields.keys())
+        caps[offer['provider']] = fields
     return caps
+
+
+def verify_selection(sample, caps):
+    def select(*names):
+        selected = graph(sample, *('shader-' + name.removesuffix('.compute') for name in names))
+        if selected != {name: caps[name] for name in names}:
+            raise ValueError(f'Unexpected compute registration for {names}: {sorted(selected)}')
+
+    select()
+    for name in caps:
+        select(name)
+    # Shared binaries must retain separate owners in either selection order.
+    for first, second in combinations(caps, 2):
+        select(first, second)
+        select(second, first)
+    for selectors, reason in [
+        (('shader-unknown',), b'Unknown shader provider'),
+        (('shader-lithos', 'shader-unknown'), b'Unknown shader provider'),
+        (('shader-atmos', 'shader-atmos'), b'duplicate sample profile'),
+        (('shaders', 'shader-atmos'), b'Select shaders or individual shader providers'),
+    ]:
+        bad = subprocess.run([sample, *('--with=' + s for s in selectors), '--schema'], capture_output=True)
+        if not bad.returncode or bad.stdout or reason not in bad.stderr:
+            raise ValueError(f'Expected rejection without a partial schema for {selectors}')
 
 
 def dispatch(studies, directory, entry):
@@ -150,6 +183,13 @@ def verify_stages(directory, index, caps, studies=None):
         name = entry['owner']
         if entry['kernel'] != kernels[name] or not entry['stages']:
             raise ValueError(f"{name}: expected compiled stages for {kernels[name]}")
+        stages = [s['name'] for s in entry['stages']]
+        expected_stages = set(stages)
+        if studies:
+            parent = studies / 'plantae' if name == 'plantae' else studies
+            expected_stages = ({p.stem for p in (parent / 'vulkan').glob('*.comp')}
+                               if name == 'plantae' else {entry['kernel']})
+        check_names(name + ' stages', stages, expected_stages)
         forms = {'compute': [index['format'], entry['kernel'], entry['output']]}
         for stage in entry['stages']:
             filename = stage['name'] + '.comp.spv'
@@ -163,10 +203,6 @@ def verify_stages(directory, index, caps, studies=None):
             changed = sorted(k for k in forms.keys() | actual.keys() if forms.get(k) != actual.get(k))
             raise ValueError(f"{name}: sampler and pack differ on {changed}. Rebuild sample and looks together.")
         if studies:
-            parent = studies / 'plantae' if name == 'plantae' else studies
-            stages = ({p.stem for p in (parent / 'vulkan').glob('*.comp')}
-                      if name == 'plantae' else {entry['kernel']})
-            check_names(name + ' stages', [s['name'] for s in entry['stages']], stages)
             for stage in entry['stages']:
                 path = parent / 'vulkan/build' / (stage['name'] + '.comp.spv')
                 if hashlib.sha256(path.read_bytes()).hexdigest() != stage['sha256']:
@@ -192,14 +228,8 @@ def main():
         subprocess.run([args.pack, 'export', directory], check=True)
         index = read(directory / 'index.json')
         all_caps = graph(args.sample, 'shaders')
-        assert not graph(args.sample)
         verify_stages(directory, index, all_caps, reference)
-        if 'planet.compute' in all_caps:
-            assert graph(args.sample, 'shader-planet') == {'planet.compute': all_caps['planet.compute']}
-        subset = graph(args.sample, 'shader-plantae', 'shader-atmos')
-        assert subset == {k: all_caps[k] for k in ('plantae.compute', 'atmos.compute')}
-        bad = subprocess.run([args.sample, '--with=shader-unknown', '--schema'], capture_output=True)
-        assert bad.returncode and b'Unknown shader provider' in bad.stderr
+        verify_selection(args.sample, all_caps)
         for entry in index['providers']:
             name = entry['owner']
             result = dispatch(args.dispatch, directory, entry) if args.dispatch else None

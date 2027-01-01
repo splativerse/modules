@@ -14,6 +14,7 @@ bin=$out/bodies/bin
 "$bin/sample" --with=shader-plantae --with=shader-botanist --schema
 "$bin/sample" --with=shader-planet --schema
 SPLATIVERSE_INSTALLATIONS="$PWD/$out/graphs.json" ../splativerse/splat module verify --all --profile shaders/profile.json
+SPLATIVERSE_INSTALLATIONS="$PWD/$out/graphs.json" ../splativerse/splat module capabilities plantae.compute --profile "$PWD/shaders/profile.json"
 python3 shaders/check.py "$bin/sample" "$bin/splat-shaders"
 ```
 
@@ -42,7 +43,14 @@ python3 shaders/check.py "$bin/sample" "$bin/splat-shaders" --studies ../studies
 python3 shaders/check.py "$bin/sample" "$bin/splat-shaders" --dispatch ../studies
 ```
 
-Both modes check the landing page, CLI and Vulkan module names, fixture
+The registration check compares each owner alone and every pair in both
+orders against the full pack. It checks the default selection, duplicate
+entries, unknown selectors and conflicts between individual and bulk
+selection. Invalid requests must fail before emitting a schema.
+The named CLI query shows declared forms. A compute offer alone has no
+observation fixture.
+
+Both reference modes check the landing page, CLI and Vulkan module names, fixture
 owners and kernels, graph forms and stage digests before any dispatch.
 Compile both sides with the same `glslc`. A null `dispatch` means the
 check only inspected registration and assets. A measured result describes
