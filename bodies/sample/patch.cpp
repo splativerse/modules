@@ -53,7 +53,11 @@ Observation evaluate(Sample& s, Entry& host, const std::string& op, bool useSton
         // The dry shore model rejects wet neighbours. Surface wetness is
         // independent of soil and is available even in a build without Life.
         request["moisture"] = read(wet).number;
-        if (geology) request["materials"] = dryMaterials(read("planet.surface"));
+        if (geology) {
+            const auto& surface = read("planet.surface");
+            request["materials"] = dryMaterials(surface);
+            request["bank"] = siteRelief(surface).value("bank");
+        }
     } else if (op=="community") {
         const auto& state=s.graph.get(host,"biosphere");
         if (!state.is() || (state.text!="established" && state.text!="sterile"))
@@ -109,6 +113,10 @@ Observation evaluate(Sample& s, Entry& host, const std::string& op, bool useSton
     return answer;
 }
 } // namespace
+
+QJsonObject siteRelief(const graph::Value& surface) {
+    return detail(surface)["siteRelief"].toObject();
+}
 
 QJsonArray dryMaterials(const graph::Value& surface) {
     const auto weights=detail(surface)["dryMaterials"].toArray();
@@ -212,6 +220,9 @@ void Selection::install(graph::Module& module, graph::Providers& providers, QJso
         const auto recipe = profile["recipe"].toObject();
         const bool fromBody = profile["forcing"] == "body";
         const bool survey = fromBody && !profile.contains("recipe");
+        const auto relief = profile.value("reliefModel");
+        if (!relief.isUndefined() && (!survey || relief.isNull()))
+            throw std::invalid_argument("reliefModel requires a body survey");
         if ((!raw.isEmpty() && body.empty()) || (!survey && recipe.isEmpty()))
             throw std::invalid_argument("SPLATIVERSE_PLANET_PROFILE needs a body and recipe or body forcing");
         std::vector<R> terrainNeeds{{R::Property,"planet","radius","earth"}};
@@ -223,7 +234,7 @@ void Selection::install(graph::Module& module, graph::Providers& providers, QJso
             graph.registerCapabilities("planet.surface",{{"cube-heights",{"1","metres","65x65"}},
                 {"dry-materials",{"1","volcanic","basement","sediment","ice","unorm8"}}});
         });
-        providers.add({"planet.surface","m",stars::Planet,[body,recipe,survey,pinned](Sample& sample,Entry& host) {
+        providers.add({"planet.surface","m",stars::Planet,[body,recipe,survey,pinned,relief,approach=this->approach](Sample& sample,Entry& host) {
             if (!body.empty() && body!=host.id) return Observation::absent(Status::Inapplicable,"Outside selected terrain body");
             const auto& radius=sample.graph.get(host,"radius");
             if (!radius.is()) return Observation::absent(Status::Unknown,radius.none);
@@ -239,12 +250,18 @@ void Selection::install(graph::Module& module, graph::Providers& providers, QJso
                 if (!(sea.number>0 && sea.number<1))
                     return Observation::absent(Status::Unsupported,"Plate survey requires a partial sea");
                 request={{"radius_km",metres/1000.},{"sea",sea.number}};
+                if (!relief.isUndefined()) request.insert("relief_model",relief);
+                if (!approach.isEmpty()) request.insert("approach",approach);
                 reads.append("ground");
                 reads.append("sea");
-            // Planet::from_body and the worker grid share a whole-metre datum.
-            } else if (std::abs((pinned.isEmpty() ? metres : std::round(metres))-
-                                recipe["radiusKm"].toDouble()*1000.)>0.01)
-                return Observation::absent(Status::Unsupported,"Planet radius differs from the selected recipe");
+            } else {
+                // Replaying a prepared recipe in the inspector must use the
+                // same whole-metre datum as Planet::from_body and the worker.
+                const bool prepared=recipe["reliefModel"].toObject().contains("prepared-v1");
+                const double datum=prepared || !pinned.isEmpty() ? std::round(metres) : metres;
+                if (std::abs(datum-recipe["radiusKm"].toDouble()*1000.)>0.01)
+                    return Observation::absent(Status::Unsupported,"Planet radius differs from the selected recipe");
+            }
             const auto site = frames::radialSite(sample,host);
             if (!site.value.is()) return site;
             const auto& ll = site.value.list;

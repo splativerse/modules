@@ -34,6 +34,7 @@ struct Plot {
     seed: String,
     stone: Option<[f64; 2]>,
     materials: Option<[u8; 4]>,
+    bank: Option<f64>,
     plants: Option<[f64; 2]>,
     canopy: Option<f64>,
     forest: Option<usize>,
@@ -97,7 +98,8 @@ impl Plot {
         };
         if let Some([mineral_share, wet_share]) = self.stone {
             use lithos::provider::Site;
-            let mineral_share = lithos::provider::rock_share(mineral_share, self.materials)?;
+            let mineral_share =
+                lithos::provider::fragment_share(mineral_share, self.materials, self.bank)?;
             for f in FragmentTrials::generate(
                 seed,
                 Site {
@@ -271,10 +273,12 @@ impl Window {
         if rows.iter().any(|r| r.kind == "stone") {
             generators.insert(FragmentTrials::NAME, FragmentTrials::REVISION);
         }
-        if rows.iter().any(|r| r.extra.source.is_some()) {
+        if !self.forests.is_empty() {
             use botanist::understory::ForestFloor;
-            use plantae::provider::Shedding;
             generators.insert(ForestFloor::NAME, ForestFloor::REVISION);
+        }
+        if rows.iter().any(|r| r.extra.source.is_some()) {
+            use plantae::provider::Shedding;
             generators.insert(Shedding::NAME, Shedding::REVISION);
         }
         if rows
@@ -318,8 +322,8 @@ impl Window {
                 if r.reason == "admitted" {
                     let mut placement = json!({"id":r.id,"owner":owner,"uv":uv,
                                           "kind":r.kind,"height_m":r.height});
-                    if let Some(source) = &r.extra.source {
-                        placement["variant"] = json!(source.variant);
+                    if let Some(variant) = r.extra.variant {
+                        placement["variant"] = json!(variant);
                     }
                     placements.push(placement);
                 }
@@ -375,6 +379,55 @@ mod tests {
     use super::*;
 
     #[test]
+    fn treeless_wash_draws_the_same_shrubs_as_inspection() {
+        let plots: Vec<_> = (0..64)
+            .map(|n| {
+                json!({
+                    "owner":[4,500+n%8,500+n/8], "axes":[3,1,-2], "seed":n.to_string(),
+                    "canopy":0., "forest":0
+                })
+            })
+            .collect();
+        let mut request = json!({
+            "plots":plots,"side":1000,"sphere":1000.,"centre":[0.,0.,1000.],"radius":25.,
+            "layers":{"infill":false,"exclusions":[]},
+            "forests":[{"crowns":[],"moisture":0.2,"density":0.7,"shelter":1.}]
+        });
+        let evaluate = |q: &Value| {
+            serde_json::from_value::<Window>(q.clone())
+                .unwrap()
+                .evaluate()
+                .unwrap()
+        };
+        let survey = evaluate(&request);
+        assert!(survey["generators"].get("plantae.shedding").is_none());
+        let decisions = survey["decisions"].as_array().unwrap();
+        assert_eq!(decisions.len(), 64);
+        assert!(decisions.iter().all(|r| r["kind"] == "shrub"
+            && r["wash_shelter"] == 1.
+            && r.get("sheltered_by").is_none()
+            && r.get("parent_id").is_none()));
+        request["draw"] = json!([4, 500, 500, 508, 508]);
+        let draw = evaluate(&request);
+        let placements = draw["placements"].as_array().unwrap();
+        assert!(!placements.is_empty());
+        assert_eq!(placements.len(), survey["value"].as_u64().unwrap() as usize);
+        for r in placements {
+            let d = decisions.iter().find(|d| d["id"] == r["id"]).unwrap();
+            assert_eq!(d["admitted"], true);
+            for k in ["variant", "height_m", "owner", "uv"] {
+                assert_eq!(d[k], r[k]);
+            }
+        }
+        request["layers"]["exclusions"] =
+            json!([{"id":"clear","body_m":[0.,0.,1000.],"radius_m":30.}]);
+        assert_eq!(evaluate(&request)["value"], 0);
+        request["layers"]["exclusions"] = json!([]);
+        request["forests"][0]["density"] = json!(0.);
+        assert_eq!(evaluate(&request)["value"], 0);
+    }
+
+    #[test]
     fn only_admitted_deposits_reserve_ground() {
         let candidate = |kind: &'static str, x: f64, radius| Candidate {
             id: kind.into(),
@@ -423,6 +476,7 @@ mod tests {
                 forest: None,
                 stone: Some([0.8, 0.0]),
                 materials: None,
+                bank: None,
             };
             plot.append(&mut rows, 8388608, 6371000., false).unwrap();
         }

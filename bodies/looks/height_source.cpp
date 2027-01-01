@@ -8,11 +8,14 @@
 namespace looks {
 // Bind the same provider the inspector uses. Only the immutable recipe and
 // its identity cross into the scene, never an executable path or a camera.
-Survey heightSource(const QJsonArray& bodies, const QJsonObject& kept, const QJsonObject& body, double seconds, const QJsonArray& anchor) {
+Survey heightSource(const QJsonArray& bodies, const QJsonObject& kept, const QJsonObject& body, double seconds, const QJsonArray& anchor, bool targeted) {
     auto module = frames::world();
     graph::Providers providers;
     patch::Selection selection;
     selection.names.emplace("planet");
+    if (!qEnvironmentVariableIsEmpty("SPLATIVERSE_TERRAIN_SESSION") &&
+        qEnvironmentVariableIsEmpty("SPLATIVERSE_PLANET_PROFILE"))
+        selection.approach.insert("site",targeted ? QJsonValue(anchor) : QJsonValue(QJsonValue::Null));
     QJsonObject shoreline;
     selection.install(module,providers,shoreline);
     // Preserve stated and kept inputs. Replay generated draws at the

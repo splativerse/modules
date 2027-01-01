@@ -15,10 +15,21 @@ pub struct Query {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Approach {
+    site: Option<[f64; 2]>,
+}
+
+#[derive(Deserialize)]
 #[serde(untagged, deny_unknown_fields)]
 pub enum Survey {
     Explicit(Recipe),
-    Body { radius_km: f64, sea: f64 },
+    Body {
+        radius_km: f64,
+        sea: f64,
+        relief_model: Option<planet::ReliefModel>,
+        approach: Option<Approach>,
+    },
 }
 
 // Retain at most one survey in the worker. The relief asset is immutable
@@ -37,18 +48,84 @@ fn resolve(owner: u64, recipe: Recipe) -> Result<Arc<Terrain>, Invalid> {
 }
 
 pub fn sample(owner: u64, q: Query) -> Result<Value, Invalid> {
-    let recipe = match q.recipe {
+    let mut arrival = None;
+    let mut recipe = match q.recipe {
         Survey::Explicit(recipe) => recipe,
-        Survey::Body { radius_km, sea } => Recipe::from_body(owner, radius_km, sea)?,
+        Survey::Body {
+            radius_km,
+            sea,
+            relief_model,
+            approach,
+        } => {
+            let mut body = Recipe::from_body(owner, radius_km, sea)?;
+            if relief_model.is_some() {
+                body.relief_model = relief_model;
+            } else if let (Some(target), Some(dir)) =
+                (approach, std::env::var_os("SPLATIVERSE_TERRAIN_SESSION"))
+            {
+                arrival = Some((
+                    body.approach(owner, target.site),
+                    std::path::PathBuf::from(dir),
+                ));
+            }
+            body
+        }
     };
-    let terrain = resolve(owner, recipe)?;
+    // Select once at scene construction. A replay of the returned recipe
+    // always resolves its exact digest, even after a finer field arrives.
+    let prepared = arrival.as_ref().and_then(|(request, _)| {
+        recipe
+            .prepared(request)
+            .into_iter()
+            .find_map(|(stage, candidate)| {
+                let guides: Vec<[f64; 3]> = if stage == "local" {
+                    serde_json::from_value(request["localGuides"].clone()).ok()?
+                } else {
+                    vec![]
+                };
+                let t = resolve(owner, candidate).ok()?;
+                t.matches_footprint(&guides)
+                    .then_some((stage, candidate, t))
+            })
+    });
+    let (selected, terrain) = if let Some((stage, candidate, t)) = prepared {
+        recipe = candidate;
+        (stage, t)
+    } else {
+        ("procedural", resolve(owner, recipe)?)
+    };
+    if let Some((mut request, root)) = arrival {
+        // A new visit can retry a failed job. Keep this token out of graph
+        // identity, the cache keys and the immutable scene recipe.
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let visit = format!("{}-{stamp}", std::process::id());
+        request["requestId"] = json!(visit);
+        request["selected"] = json!(selected);
+        if selected != "procedural" {
+            request["selectedDigest"] = json!(terrain.id().rsplit('/').next());
+        }
+        let tmp = root.join(format!("request-{visit}"));
+        if let Err(error) = std::fs::write(&tmp, request.to_string())
+            .and_then(|_| std::fs::rename(&tmp, root.join("request.json")))
+        {
+            let _ = std::fs::remove_file(tmp);
+            eprintln!("Cannot queue terrain prediction: {error}");
+        }
+    }
     let observation = terrain.observe(q.up, q.footprint_m)?;
-    Ok(
-        json!({"value":observation.height_m,"terrain":terrain.id(),"owner":owner.to_string(),
+    let mut answer = json!({"value":observation.height_m,"terrain":terrain.id(),"owner":owner.to_string(),
  "revision":Planet::REVISION,"recipe":recipe,"observation":observation,
  "dryMaterials":observation.dry_materials(),
- "wet":observation.height_m<=0.,"footprintM":q.footprint_m,"up":q.up}),
-    )
+ "wet":observation.height_m<=0.,"footprintM":q.footprint_m,"up":q.up});
+    if q.footprint_m <= 2. {
+        if let Some(shape) = terrain.site_relief(q.up)? {
+            answer["siteRelief"] = json!(shape);
+        }
+    }
+    Ok(answer)
 }
 
 use planet::conditions::{BodyClimate, Climate, Conditions, Reservoir};

@@ -9,6 +9,10 @@ use splat_provider::seed::keyed;
 pub(super) struct Cell {
     crowns: Vec<Crown>,
     moisture: f64,
+    #[serde(default)]
+    shelter: f64,
+    #[serde(default)]
+    density: f64,
 }
 
 #[derive(Deserialize)]
@@ -28,12 +32,10 @@ pub(super) struct Source {
     distance: f64,
     shade: f64,
     cohort: Cohort,
-    pub variant: u8,
 }
 
 impl Source {
     pub fn describe(&self, out: &mut Value, kind: &str) {
-        out["variant"] = json!(self.variant);
         out["source_distance_m"] = json!(self.distance);
         if matches!(kind, "shrub" | "fern") {
             out["shade"] = json!(self.shade);
@@ -49,6 +51,14 @@ impl Source {
 }
 
 impl Cell {
+    pub fn trials(&self) -> usize {
+        if self.crowns.is_empty() {
+            1
+        } else {
+            ForestFloor::CLAIMS.len()
+        }
+    }
+
     pub fn append(
         &self,
         window: &Window,
@@ -61,40 +71,85 @@ impl Cell {
             canopy,
             moisture: self.moisture,
         };
+        let wash = site.wash_probability(self.shelter, self.density)?;
+        if self.crowns.is_empty() && self.shelter == 0. {
+            return Err(Invalid("empty crown survey"));
+        }
         for p in ForestFloor::generate(seed, site)? {
+            if self.crowns.is_empty() && p.claim != Claim::Shrub {
+                continue;
+            }
             let point = plot.point(window.side, window.sphere, p.uv);
-            let (d2, tree) = self
+            let nearest = self
                 .crowns
                 .iter()
                 .map(|tree| (squared(point, tree.body_m), tree))
                 .min_by(|(a, x), (b, y)| a.total_cmp(b).then_with(|| x.id.cmp(&y.id)))
-                .ok_or(Invalid("empty crown survey"))?;
-            let distance = d2.sqrt();
-            let cohort = Shedding::generate(keyed(1, tree.id.as_bytes()), tree.foliage)?;
+                .map(|(d2, t)| (d2.sqrt(), t));
+            let mut source = if let Some((distance, tree)) = nearest {
+                Some(Box::new(Source {
+                    id: tree.id.clone(),
+                    lineage: tree.lineage.clone(),
+                    foliage: tree.foliage,
+                    distance,
+                    shade: 0.,
+                    cohort: Shedding::generate(keyed(1, tree.id.as_bytes()), tree.foliage)?,
+                }))
+            } else {
+                None
+            };
             let GroundForm {
                 kind,
                 radius,
                 height,
                 variant,
             } = match p.claim {
-                Claim::Shrub => GroundForm::shrub(p.id),
+                Claim::Shrub => GroundForm::sheltered_shrub(p.id, self.shelter, canopy),
                 Claim::Fern => GroundForm::fern(p.id),
                 Claim::Stick => GroundForm::stick(p.id),
-                Claim::Litter => GroundForm::litter(p.id, cohort),
+                Claim::Litter => GroundForm::litter(
+                    p.id,
+                    source.as_ref().ok_or(Invalid("litter parent"))?.cohort,
+                ),
             };
-            let (probability, shade, reason) = p.resolve(
-                distance,
-                tree.radius_m,
-                tree.height_m,
-                radius,
-                cohort.damage,
-            );
+            let (mut probability, mut reason) = (0., "beyond_crown");
+            if let (Some((distance, tree)), Some(parent)) = (nearest, source.as_mut()) {
+                (probability, parent.shade, reason) = p.resolve(
+                    distance,
+                    tree.radius_m,
+                    tree.height_m,
+                    radius,
+                    parent.cohort.damage,
+                );
+            }
+            // One trial and one stable ID even where both niches overlap.
+            // Shelter never overrides physical trunk contact.
+            if p.claim == Claim::Shrub
+                && reason != "trunk_contact"
+                && (source.is_none()
+                    || wash > 0. && (reason == "beyond_crown" || wash > probability))
+            {
+                probability = wash;
+                reason = if p.draw < wash {
+                    "admitted"
+                } else {
+                    "wash_draw"
+                };
+                source = None;
+            }
             // Recruits keep their identity when the shelter changes. A
             // detached organ belongs to its source even after it lands.
             let id = if matches!(p.claim, Claim::Shrub | Claim::Fern) {
                 p.id
             } else {
-                keyed(p.id, tree.id.as_bytes())
+                keyed(
+                    p.id,
+                    source
+                        .as_ref()
+                        .ok_or(Invalid("deposit parent"))?
+                        .id
+                        .as_bytes(),
+                )
             };
             let [face, x, z] = plot.owner;
             rows.push(Candidate {
@@ -111,15 +166,9 @@ impl Cell {
                 blocker: None,
                 extra: layers::Evidence {
                     canopy,
-                    source: Some(Box::new(Source {
-                        id: tree.id.clone(),
-                        lineage: tree.lineage.clone(),
-                        foliage: tree.foliage,
-                        distance,
-                        shade,
-                        cohort,
-                        variant,
-                    })),
+                    variant: Some(variant),
+                    shelter: self.shelter,
+                    source,
                     ..Default::default()
                 },
             });

@@ -206,3 +206,39 @@ impl Trial {
         (probability, shade, reason)
     }
 }
+
+impl ForestSite {
+    /// A dry wash can shelter the same woody recruit as a tree. Use the
+    /// existing community response to light, rooting and the liquid season.
+    /// Relief can concentrate sparse brush, never create viability.
+    pub fn wash_probability(self, shelter: f64, density: f64) -> Result<f64, Invalid> {
+        let canopy = fraction("canopy", self.canopy)?;
+        let available = (canopy + fraction("density", density)?).min(1.);
+        let moisture = fraction("moisture", self.moisture)?;
+        Ok(0.72
+            * fraction("shelter", shelter)?
+            * available
+            * (moisture / 0.17).min(1.)
+            * (1. - 0.85 * canopy))
+    }
+}
+
+#[test]
+fn wash_requires_viable_ground() {
+    let open = ForestSite {
+        moisture: 0.15,
+        canopy: 0.,
+    };
+    assert!(open.wash_probability(1., 0.8).unwrap() > 0.4);
+    assert_eq!(open.wash_probability(0., 1.).unwrap(), 0.);
+    assert_eq!(open.wash_probability(1., 0.).unwrap(), 0.);
+    assert_eq!(
+        ForestSite {
+            moisture: 0.,
+            ..open
+        }
+        .wash_probability(1., 1.)
+        .unwrap(),
+        0.
+    );
+}

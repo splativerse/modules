@@ -21,6 +21,8 @@ pub(super) struct Layers {
 
 #[derive(Default)]
 pub(super) struct Evidence {
+    pub variant: Option<u8>,
+    pub shelter: f64,
     pub source: Option<Box<forest::Source>>,
     pub crown: f64,
     pub canopy: f64,
@@ -66,7 +68,10 @@ impl Layers {
                 .map_or(0, |[_, density]| botanist::trial_count(density));
             let n = stones
                 + roots * (1 + usize::from(self.infill))
-                + usize::from(plot.forest.is_some()) * understory::ForestFloor::CLAIMS.len();
+                + plot
+                    .forest
+                    .and_then(|i| window.forests.get(i))
+                    .map_or(0, forest::Cell::trials);
             work.skipped += n;
             if let Some([face, left, top, right, bottom]) = window.draw {
                 let ([f, x, z], _) = window.chart(plot.owner, [0.5; 2]);
@@ -131,7 +136,7 @@ impl Layers {
                 .append(window, plot, rows)?;
         }
         for c in &mut rows[start..] {
-            if c.kind != "stone" && c.extra.source.is_none() {
+            if c.kind != "stone" && c.extra.variant.is_none() {
                 c.extra.open_probability = c.probability;
                 c.extra.canopy =
                     splat_provider::fraction("canopy", plot.canopy.ok_or(Invalid("canopy"))?)?;
@@ -161,8 +166,13 @@ impl Layers {
         }
         if c.kind == "stone" {
             v["burial_m"] = json!(2. * c.radius - c.height);
-        } else if let Some(source) = &c.extra.source {
-            source.describe(v, c.kind);
+        } else if let Some(variant) = c.extra.variant {
+            v["variant"] = json!(variant);
+            if let Some(source) = &c.extra.source {
+                source.describe(v, c.kind);
+            } else {
+                v["wash_shelter"] = json!(c.extra.shelter);
+            }
             v["canopy"] = json!(c.extra.canopy);
         } else {
             v["open_probability"] = json!(c.extra.open_probability);

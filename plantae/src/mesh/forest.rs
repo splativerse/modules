@@ -56,30 +56,49 @@ pub fn shrub(seed: u64, fruit: bool) -> GroupedMesh {
     let mut rng = Stream((seed ^ (seed >> 32)) as u32);
     for i in 0..9 {
         let a = i as f64 * 2.4 + rng.draw() * 0.5;
-        let h = 0.25 + 0.26 * rng.draw();
-        let reach = 0.07 + 0.25 * rng.draw();
-        stem(&mut o, [0.; 3], a, reach, h, 0.009);
-        for j in 0..8 {
-            let t = 0.28 + 0.10 * j as f64;
+        // Carry the same 24 leaves per stem on lateral shoots. A tall
+        // recruit gains woody structure without enlarging every leaf.
+        let h = 0.52 + 0.34 * rng.draw();
+        let reach = 0.11 + 0.34 * rng.draw();
+        stem(&mut o, [0.; 3], a, reach, h, 0.012);
+        for j in 0..6 {
+            let t = 0.35 + 0.13 * j as f64;
             let p = offset([0.; 3], a, t * reach, t * h, 0.);
-            let dir = a + if j % 2 == 0 { 1.1 } else { -1.1 };
-            o.material(if j >= 6 { "tip" } else { "leaf" });
-            for k in [-1., 0., 1.] {
+            let dir = a + 2.4 * j as f64 + 0.45 * rng.draw();
+            let length = 0.075 + 0.11 * rng.draw();
+            let rise = 0.04 + 0.085 * rng.draw();
+            o.material("bark");
+            o.grid(1, 3, |v, u| {
+                let (s, c) = (TAU * u).sin_cos();
+                let r = 0.004 * (1. - 0.65 * v);
+                offset(p, dir, length * v, rise * v + s * r, c * r)
+            });
+            o.material(if j >= 4 { "tip" } else { "leaf" });
+            for k in 0..4 {
+                let v = 0.34 + 0.22 * k as f64;
+                let q = offset(p, dir, length * v, rise * v, 0.);
+                let side = if k % 2 == 0 { -1. } else { 1. };
                 leaf(
                     &mut o,
-                    p,
-                    dir + 0.73 * k,
-                    0.075 + 0.06 * rng.draw(),
-                    0.025,
-                    0.036 * rng.draw(),
+                    q,
+                    dir + side * (1.5 - v),
+                    0.047 + 0.045 * rng.draw(),
+                    0.014 + 0.01 * rng.draw(),
+                    0.065 * rng.draw() - 0.022,
                 );
             }
-            if fruit && j == 6 {
+            if fruit && j == 4 {
                 o.material("berry");
                 for k in 0..3 {
-                    let q = offset(p, dir + k as f64 * 2.1, 0.014, 0.012, 0.);
-                    o.dome(q, 0.011, 0.012, 6);
-                    o.dome(q, 0.011, -0.012, 6);
+                    let q = offset(
+                        p,
+                        dir,
+                        length * 0.8,
+                        rise * 0.8 - 0.006,
+                        (k as f64 - 1.) * 0.016,
+                    );
+                    o.dome(q, 0.009, 0.010, 6);
+                    o.dome(q, 0.009, -0.010, 6);
                 }
             }
         }

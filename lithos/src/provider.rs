@@ -47,3 +47,27 @@ impl Provider for FragmentTrials {
         ))
     }
 }
+
+/// Loose fragments remain bounded by mineral area and exposed substrate.
+/// On surveyed, gently settled ground fewer remain exposed than on banks.
+pub fn fragment_share(
+    mineral: f64,
+    materials: Option<[u8; 4]>,
+    bank: Option<f64>,
+) -> Result<f64, Invalid> {
+    let share = rock_share(mineral, materials)?;
+    let Some(bank) = bank else { return Ok(share) };
+    Ok(share * (0.65 + 0.35 * fraction("bank", bank)?))
+}
+
+#[test]
+fn banks_preserve_the_mineral_bound() {
+    let fraction = |bank| fragment_share(0.75, Some([85, 85, 85, 0]), bank);
+    assert!(fraction(Some(0.)).unwrap() < fraction(Some(0.6)).unwrap());
+    assert_eq!(fraction(Some(1.)), fraction(None));
+    assert_eq!(
+        fragment_share(0.8, Some([0, 0, 255, 0]), Some(1.)).unwrap(),
+        0.
+    );
+    assert!(fraction(Some(2.)).is_err());
+}

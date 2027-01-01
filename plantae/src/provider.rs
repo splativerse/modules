@@ -118,6 +118,16 @@ impl GroundForm {
             variant: (mixed(seed ^ 1) & 1) as u8,
         }
     }
+    /// The same founder can reach into the tall stratum in a sheltered
+    /// opening. Keep its berry variant and a bounded stem contact.
+    pub fn sheltered_shrub(seed: u64, shelter: f64, canopy: f64) -> Self {
+        let mut form = Self::shrub(seed);
+        let opening = shelter.clamp(0., 1.) * (1. - canopy.clamp(0., 1.));
+        form.height += opening * (0.38 + form.height);
+        form.radius += opening * 0.025;
+        form
+    }
+
     pub fn fern(seed: u64) -> Self {
         use splat_provider::seed::{mixed, unit};
         Self {

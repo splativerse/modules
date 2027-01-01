@@ -362,7 +362,8 @@ int main(int argc, char** argv) {
     QHash<QString,QJsonObject> catalogue;
     for (const auto v : bodies) catalogue.insert(v.toObject()["id"].toString(),v.toObject());
     const auto profile = qgetenv("SPLATIVERSE_PLANET_PROFILE");
-    const auto host = QJsonDocument::fromJson(profile).object()["body"].toString();
+    const auto selection = QJsonDocument::fromJson(profile).object();
+    const auto host = selection["body"].toString();
     if (!profile.isEmpty() && host.isEmpty()) return fail("Planet profile needs a body");
     const auto asked = options.positionalArguments();
     for (const auto& id : asked.isEmpty() ? all : asked) {
@@ -388,7 +389,9 @@ int main(int argc, char** argv) {
 #ifdef BODIES_HAS_HEIGHT_SOURCE
         // The live stream must use the same terrain as the renderer.
         // Keep explicit control profiles independent of placement.
-        automatic = local && profile.isEmpty() && !qEnvironmentVariableIsEmpty("SPLATIVERSE_HEIGHT_PROVIDER")
+        const bool bodyRelief = selected && selection["forcing"] == "body"
+            && selection.contains("reliefModel") && !selection.contains("recipe");
+        automatic = local && (profile.isEmpty() || bodyRelief) && !qEnvironmentVariableIsEmpty("SPLATIVERSE_HEIGHT_PROVIDER")
             && body["kind"] == "planet" && body["ground"].toObject()["value"] == "yes";
 #ifdef BODIES_HAS_PLACEMENT
         if (automatic && !surveyStream) {
@@ -411,7 +414,7 @@ int main(int argc, char** argv) {
 #ifdef BODIES_HAS_HEIGHT_SOURCE
             try {
                 const auto anchor=QJsonArray{wish.at ? wish.at->latitude : 0.,wish.at ? wish.at->longitude : 0.};
-                const auto survey = looks::heightSource(bodies,kept,body,epoch.value_or(0),anchor);
+                const auto survey = looks::heightSource(bodies,kept,body,epoch.value_or(0),anchor,bool(wish.at));
                 if (!survey.unavailable.isEmpty()) {
                     if (selected) return fail(survey.unavailable);
                     out["weatherFallback"] = survey.unavailable;

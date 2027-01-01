@@ -52,6 +52,7 @@ enum Request {
         mineral: f64,
         moisture: f64,
         materials: Option<[u8; 4]>,
+        bank: Option<f64>,
     },
     Plantae {
         moisture: f64,
@@ -190,8 +191,9 @@ fn evaluate(seed: u64, request: Request) -> Value {
             mineral,
             moisture,
             materials,
+            bank,
         } => {
-            let Ok(share) = lithos::provider::rock_share(mineral, materials) else {
+            let Ok(share) = lithos::provider::fragment_share(mineral, materials, bank) else {
                 return Value::Null;
             };
             let mut result = decisions(json!(lithos::scatter(seed, share, moisture)));

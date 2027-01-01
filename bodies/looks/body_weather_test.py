@@ -14,7 +14,7 @@ system, looks, sample, scenes = sys.argv[1:5]
 placement = sys.argv[5:] == ["1"]
 forms = "planet bare ice ground landforms sea height-source-v1 height-source-radius-v1 weather-grid-v2 weather-sea-ice-v1\nsun toward"
 env = os.environ.copy()
-for key in ("SPLATIVERSE_REGION_WORKER", "SPLATIVERSE_PLANET_RELIEF", "SPLATIVERSE_HEIGHT_PROVIDER",
+for key in ("SPLATIVERSE_TERRAIN_SESSION", "SPLATIVERSE_TERRAIN_CACHE", "SPLATIVERSE_REGION_WORKER", "SPLATIVERSE_PLANET_RELIEF", "SPLATIVERSE_HEIGHT_PROVIDER",
             "SPLATIVERSE_SURFACE_PROFILE"):
     env.pop(key, None)
 
@@ -144,6 +144,16 @@ def check_placement(seed, radius, grid):
     scaled = render(rows, caps.replace("planet ", "planet height-source-detail-v1 "))
     assert scaled["files"]["planet.conditions"].encode() == grid
     check_seam(scaled["files"], radius)
+    if seed == 704:
+        check_approach(rows, scaled, caps.replace("planet ", "planet height-source-detail-v1 "))
+    axis = {"excavated-v1": [168, 29, -458]}
+    env["SPLATIVERSE_PLANET_PROFILE"] = json.dumps(dict(body="p2", forcing="body", reliefModel=axis))
+    cut = render(rows, caps.replace("planet ", "planet height-source-detail-v1 "))
+    del env["SPLATIVERSE_PLANET_PROFILE"]
+    height = json.loads(cut["files"]["planet.height"])
+    assert height["recipe"]["reliefModel"] == axis
+    assert height["terrain"] != json.loads(scaled["files"]["planet.height"])["terrain"]
+    assert height == json.loads(cut["files"]["surface.json"])["groundSurvey"]
     del env["SPLATIVERSE_SURFACE_PROFILE"]
     placed = render(rows, caps)
     del env["SPLATIVERSE_REGION_WORKER"]
@@ -176,6 +186,65 @@ def check_placement(seed, radius, grid):
     assert first == repeat and "records" in first
     assert coarse["surveyLevel"] == 2 and "records" in coarse
     assert all("terrain snapshot" in reply["error"] for reply in (absent, scaled, stale))
+
+
+def check_approach(rows, control, caps=forms):
+    # Use small synthetic surveys so the normal test needs no external weights.
+    with tempfile.TemporaryDirectory() as folder:
+        cache = Path(folder)
+        env.update(SPLATIVERSE_TERRAIN_CACHE=folder, SPLATIVERSE_TERRAIN_SESSION=folder)
+        assert render(rows, caps) == control
+        request = json.loads((cache / "request.json").read_text())
+        assert request["height"] == json.loads(control["files"]["planet.height"])
+        assert len({request[k] for k in ("global", "local", "neighbor")}) == 3
+
+        def publish(stage):
+            height = request["height"]
+            x, y, z = request["localGuides"][0]
+            a, b = math.asin(y), math.atan2(x, z)
+            sa, ca, sb, cb = math.sin(a), math.cos(a), math.sin(b), math.cos(b)
+            axes = [[cb,0,-sb], [-sa*sb,ca,-sa*cb], [ca*sb,sa,ca*cb]] if stage == "local" else None
+            meta = dict(version=1, terrainId=height["terrain"].split("/", 3)[3].removesuffix("/geologic-v1"),
+                        seed=height["recipe"]["landSeed"], axes=axes, modelSha256="a"*64, shelfPct=20 if axes else 0)
+            data = json.dumps(meta).encode() + b"\n" + bytes(4*(12*128**2 + (2*1024**2 if axes else 0)))
+            digest = hashlib.sha256(data)
+            path = cache / (digest.hexdigest() + ".survey")
+            path.write_bytes(data + digest.digest())
+            (cache / request[stage]).write_text(digest.hexdigest())
+            result = render(rows, caps)
+            offer = json.loads(result["files"]["planet.height"])
+            assert offer["terrain"].endswith("/diffusion-v1/fine-v2/" + digest.hexdigest())
+            assert bytes(offer["recipe"]["reliefModel"]["prepared-v1"]) == digest.digest()
+            assert "planet.conditions" in result["files"]
+            replay = dict(env, SPLATIVERSE_PLANET_PROFILE=json.dumps(dict(body="p2", recipe=offer["recipe"])))
+            inspected = json.loads(subprocess.check_output(
+                [sample, "--with=planet", "p2", "0", "0", "1", "0", ".5", "p2"], input=rows, env=replay))
+            surface = inspected["targets"][0]["planet.surface"]["patch"]
+            assert surface["terrain"] == offer["terrain"] and surface["owner"] == offer["owner"]
+            if placement:
+                assert json.loads(result["files"]["surface.json"])["groundSurvey"] == offer
+            return path, result
+
+        globe, coarse = publish("global")
+        local, detailed = publish("local")
+        assert render(rows, caps) == detailed
+        def selection():
+            return json.loads((cache / "request.json").read_text())
+
+        assert request["selected"] == "procedural"
+        assert selection()["requestId"] != request["requestId"]
+        assert selection()["selected"] == "local" and selection()["selectedDigest"] == local.stem
+        (cache / request["local"]).write_text(globe.stem)
+        assert render(rows, caps) == coarse and selection()["selected"] == "global"
+        (cache / request["global"]).write_text(local.stem)
+        assert render(rows, caps) == control and selection()["selected"] == "procedural"
+        (cache / request["local"]).write_text(local.stem)
+        (cache / request["global"]).write_text(globe.stem)
+        local.write_bytes(b"truncated")
+        assert render(rows, caps) == coarse
+        globe.write_bytes(b"truncated")
+        assert render(rows, caps) == control
+        del env["SPLATIVERSE_TERRAIN_SESSION"], env["SPLATIVERSE_TERRAIN_CACHE"]
 
 
 seeds = set()
@@ -257,6 +326,8 @@ for seed in (704, 17305):
         check_placement(seed, radius, grid)
     else:
         assert automatic == doc
+        if seed == 704:
+            check_approach(rows, automatic)
         missing = render(rows, forms.replace("weather-grid-v2", ""))
         assert "weatherFallback" in missing and "weatherSource" not in missing
         assert "planet.conditions" not in missing["files"]

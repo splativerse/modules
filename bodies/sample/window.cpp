@@ -1,6 +1,7 @@
 #include "patch.h"
 #include "cube_grid.h"
 #include "frames.h"
+#include "../system/physics.h"
 #ifdef BODIES_HAS_COMMUNITY
 #include "community.h"
 #include "population_key.h"
@@ -51,11 +52,20 @@ QJsonObject habitat(Sample& outer, Entry& host, const Providers& rules, Address 
         inputs["wet"]=true;
         return inputs;
     }
+    if (rules.find("planet.surface") && (stones || sources)) {
+        const auto& surface = read("planet.surface");
+        const auto relief = siteRelief(surface);
+        if (stones) {
+            inputs["materials"] = dryMaterials(surface);
+            inputs["bank"] = relief.value("bank");
+        }
+        if (sources && relief["shelter"].toDouble()>0 && read("ray.terrain.wet-share").number==0.)
+            inputs["shelter"] = relief["shelter"];
+    }
     if (stones) {
         const auto& area = read("bodies.shore-fragment-area").list;
         const double share = std::clamp((area.at(0)+area.at(1)+area.at(2))/(.25*std::numbers::pi),0.,1.);
         inputs["stone"] = QJsonArray{share, read("ray.terrain.wet-share").number};
-        if (rules.find("planet.surface")) inputs["materials"] = dryMaterials(read("planet.surface"));
     }
     if (plants) {
         if (layers) {
@@ -96,7 +106,14 @@ QJsonObject habitat(Sample& outer, Entry& host, const Providers& rules, Address 
 Observation window(Sample& s, Entry& host, const Providers& rules, QJsonObject& shoreline,
                    bool stones, bool plants, bool layers, bool infill, const WindowGrid* grid) {
     const auto* draw=grid && grid->bounds[3]>grid->bounds[1] ? &grid->bounds : nullptr;
-    const double sphere=grid ? grid->radiusM : surface::terrainRadiusM;
+    double sphere=grid ? grid->radiusM : surface::terrainRadiusM;
+    // A standalone graph inspection has no worker grid. Recover the same
+    // whole-metre radius as the body-generated terrain and placement chart.
+    if (!grid && rules.find("planet.surface")) {
+        const auto& radius=s.graph.get(host,"radius");
+        if (!radius.is()) return Observation::absent(Status::Unknown,radius.none);
+        sphere=std::round(radius.number*stars::physics::earthRadius);
+    }
     // Keep habitat addresses fixed. Only the number of proposal plots per
     // cell varies. Cap it at twice the original resolution on large bodies.
     const int subdivisions=std::clamp(int(std::round(plotsPerCell*sphere/surface::terrainRadiusM)),1,32);
@@ -171,10 +188,18 @@ Observation window(Sample& s, Entry& host, const Providers& rules, QJsonObject& 
                 it->second = habitat(s,host,rules,cell,stones,plants,layers,sphere,draw!=nullptr,resolution,sources);
                 surveys.append(QJsonObject{{"cell",QJsonArray{face,cell[1],cell[2]}},{"inputs",it->second}});
                 const auto crowns=it->second.take("crowns").toArray();
-                if (!crowns.empty()) {
+                const auto stand=it->second["community"].toObject();
+                const bool wash=it->second.contains("shelter") &&
+                    (it->second.contains("plants") || it->second.value("canopy").toDouble()>0.);
+                if (!crowns.empty() || wash) {
                     it->second["forest"]=forests.size();
-                    const auto site=it->second["community"].toObject()["inputs"].toObject();
-                    forests.append(QJsonObject{{"crowns",crowns},{"moisture",site["moisture"]}});
+                    const auto site=stand["inputs"].toObject();
+                    QJsonObject cellSite{{"crowns",crowns},{"moisture",site["moisture"]}};
+                    if (wash) {
+                        cellSite["shelter"]=it->second["shelter"];
+                        cellSite["density"]=stand["cover"].toObject()["density"];
+                    }
+                    forests.append(cellSite);
                 }
             }
             auto plot = it->second;

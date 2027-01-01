@@ -126,7 +126,13 @@ fn model(kind: &str, variant: u64, (obj, mtl): (String, String)) -> Value {
         .filter_map(vertex)
         .map(|p| p[1])
         .fold(0., f64::max);
-    let height = if kind == "stone" { 0.1 } else { top };
+    // One shrub prototype serves both forest and open wash recruits.
+    // The instance stream can enlarge its measured height at most twice.
+    let height = match kind {
+        "stone" => 0.1,
+        "shrub" => 0.9,
+        _ => top,
+    };
     let mut mesh = String::new();
     for line in obj.lines() {
         if let Some(p) = vertex(line) {

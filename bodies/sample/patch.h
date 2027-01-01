@@ -18,6 +18,7 @@ struct WindowGrid {
     std::string revision = "1";
 };
 struct Selection {
+    QJsonObject approach;
     std::set<std::string> names;
     bool accept(std::string_view);
     void install(graph::Module&, graph::Providers&, QJsonObject& shoreline,
@@ -27,6 +28,7 @@ struct Selection {
 void registerFinish(graph::Module&, graph::Providers&, QJsonObject profile);
 QJsonObject finishProfile();
 QJsonObject invoke(std::uint64_t, const QJsonObject&);
+QJsonObject siteRelief(const graph::Value&);
 QJsonArray dryMaterials(const graph::Value&);
 graph::Observation window(graph::Sample&, graph::Entry&, const graph::Providers&, QJsonObject& shoreline,
                           bool stones, bool plants, bool layers, bool infill, const WindowGrid* grid);
