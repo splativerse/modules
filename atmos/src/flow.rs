@@ -19,6 +19,48 @@ pub struct Climate {
     pub bands: f64,
     pub spin: f64,
 }
+/// Resolved properties of an atmosphere over a liquid-water surface.
+/// Convert catalogue units at the domain boundary, once per snapshot.
+#[derive(Clone, Copy, Debug, serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct BodyClimate {
+    pub gravity: f64,
+    pub pressure_bar: f64,
+    pub warmth_k: f64,
+    pub day_hours: f64,
+    pub tilt_deg: f64,
+}
+
+impl BodyClimate {
+    pub fn resolve(self, owner: u64, radius_km: f64) -> Option<Climate> {
+        if !(self.day_hours > 0. && self.day_hours.is_finite())
+            || !(0.0..=180.).contains(&self.tilt_deg)
+        {
+            return None;
+        }
+        // A bounded circulation approximation. Faster rotation at the
+        // equator narrows the bands. Retrograde worlds reverse the jets.
+        let speed = (24. / self.day_hours * (radius_km / 6371.)).sqrt();
+        let bands = speed.clamp(0.25, 4.);
+        let direction = if self.tilt_deg > 90. { -1. } else { 1. };
+        let seed = (owner as u32).rotate_left(17) ^ (owner >> 32) as u32;
+        Some(Climate {
+            seed,
+            gravity: self.gravity,
+            pressure_hpa: self.pressure_bar * 1000.,
+            temperature_c: self.warmth_k - 273.15,
+            // Use the Bodies water parcel humidity assumption before
+            // local weather, evaporation and wet fetch are applied.
+            humidity: 80.,
+            eddies: (14. * bands).round() as u32,
+            projection_pct: 7.,
+            jet: direction * speed.clamp(0.25, 2.),
+            bands,
+            spin: direction * speed.clamp(0.25, 2.),
+        })
+    }
+}
+
 const PRIME: i64 = 16;
 const OVERLAP: i64 = 8;
 const PERIOD: i64 = PRIME + OVERLAP;

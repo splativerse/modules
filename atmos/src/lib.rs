@@ -4,7 +4,7 @@ use weather_grid::*;
 mod column;
 pub use column::{cloud, Column, Veil, LOWER, UPPER};
 mod flow;
-pub use flow::Climate;
+pub use flow::{BodyClimate, Climate};
 mod projection;
 fn sat(x: f64) -> f64 {
     x.clamp(0., 1.)

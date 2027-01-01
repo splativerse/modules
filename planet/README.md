@@ -93,14 +93,51 @@ applies the Studies 1 cm minimum on dry ground. Compare point probes with
 `probes.json` from the reference generator. Use `reference.json` for raw
 plate observations and the original footprint filters.
 
-The current Looks binding supports partial water coasts at the nominal
-Earth radius. It excludes placement tied to the legacy plate survey.
+The Looks binding supports partial water coasts. An explicit radius
+requires layered weather and Ray's `height-source-radius-v1`. The survey
+excludes placement tied to the legacy plate survey.
 Without a forcing profile Ray supplies the local weather and waves. The hash in
 `whereami` identifies the loaded snapshot. With `RAY_LOG_LAND=1`,
 `terrain.heightPages` reports resident grids beneath the observer,
 their selection state and their surface hashes after inundation.
 
 ## Planet-driven weather
+
+### Generated bodies
+
+To select the physical inputs of a generated body directly, set
+
+```sh
+export SPLATIVERSE_PLANET_PROFILE='{"body":"p2","forcing":"body"}'
+unset SPLATIVERSE_PLANET_RELIEF
+system 704 --with climate | sample --with=planet p2 0 0 1 0 0 p2
+```
+
+Repeat with seed 17305. Use the same installation for both commands.
+Inspect `planet.conditions.patch.bodyClimate`, `forcing`, `reads` and
+`revision`. The host supplies the target ID. Planet derives independent
+terrain seeds from its graph identity, rounds the radius to metres and
+sea coverage to a whole percent and generates plates without a learned
+relief file. The host can still specify a matching recipe. Ray accepts
+radii of 100,000 to 20,000,000 m. A missing capability or mismatched
+snapshot fails the binding.
+
+The coupled model currently applies to settled liquid water coasts
+with air. Atmos converts pressure from bar to hPa and warmth from K to
+°C. Gravity must be 1–30 m/s², pressure 300–2,000 hPa and temperature
+−5 to 38 °C. Humidity starts at an assumed 80 percent. The square root
+of equatorial speed relative to Earth sets bounded band and vortex
+scales. Tilt above 90° reverses jet and spin signs. These are model
+assumptions. The epoch starts at tick zero and each step is three hours.
+No separate reference fixture supplies winds or geography.
+
+The inspector distinguishes unsupported dry surfaces, frozen seas and
+other condensates from inapplicable gas envelopes and lost atmospheres.
+Missing observations retain their reason. Run the `looks-body-weather`
+CTest to compare both generated worlds, seek forward 1,000,001 ticks
+and return, and exercise the unavailable cases.
+
+### Explicit control
 
 Add this example `forcing` field to the selected body's profile. These
 values reproduce Mixed coast side B in the regression comparison.

@@ -633,7 +633,8 @@ looks::Scene looks::scene(const QJsonArray& bodies, const QString& id, const QSt
     const auto atmosphere = value(body, "air").toString();
     const bool airless = atmosphere == "lost" || atmosphere == "frozen";
     QStringList gasNotes;
-    const auto gas = atmosphere == "can stay" && wish.gas ? wish.gas(body, gasNotes) : QString{};
+    // A clear-gas binding forbids the provider's layered cloud grid.
+    const auto gas = wish.weatherRevision.isEmpty() && atmosphere == "can stay" && wish.gas ? wish.gas(body, gasNotes) : QString{};
     const auto column = gas.isEmpty() && atmosphere == "can stay" && wish.airColumn ? wish.airColumn(body) : std::nullopt;
     const auto cloud = value(body, "cloud");
     const bool clear = wish.zeroCover && (!cloud.isDouble() || cloud.toDouble() == 0.);
@@ -712,12 +713,16 @@ looks::Scene looks::scene(const QJsonArray& bodies, const QString& id, const QSt
                            {"radiusExplicit", true}, {"referenceRadiusM", planetRadius}};
         }
     }
+    if (supplied && wish.surveyRadiusM) {
+        radius = wish.surveyRadiusM;
+        planetRadius = *radius;
+    }
     // The legacy terrestrial palette is a preview. A liquid phase alone
     // establishes neither a water cycle nor suitability for vegetation.
     const bool waterCycle = value(body, "water") == "may be liquid" &&
         (!body.contains("sea-of") || value(body, "sea-of") == "water");
     const bool coastalPlants = !continuous && ground == Ground::Sea && waterCycle && !excludePlants;
-    const auto plates = surface::plateSea(seaFraction(body), continuous);
+    const auto plates = supplied ? surface::PlateSea{wish.surveySeaPercent} : surface::plateSea(seaFraction(body), continuous);
     const int percent = plates.percent;
     // Ray's full-sea tangent frame is at the equator on the prime meridian.
     const Share ocean{{0, 0, planetRadius}, 0, 0, 1.2}; // 3 m including eye height
@@ -740,7 +745,7 @@ looks::Scene looks::scene(const QJsonArray& bodies, const QString& id, const QSt
         if (!waterCycle || ground != Ground::Sea || continuous || !text.contains("(landforms plates)"))
             return {{}, {}, {}, {}, {}, "Signed terrain needs a partial liquid water coast."};
         text.replace("(landforms plates)", "(height-source \"planet.height\" \"" + wish.heightRevision + "\")");
-        terrainInfo = {{"heightSource",wish.heightRevision},{"radiusExplicit",false},{"referenceRadiusM",planetRadius}};
+        terrainInfo = {{"heightSource",wish.heightRevision},{"radiusExplicit",radius.has_value()},{"referenceRadiusM",planetRadius}};
     }
     const QString surface = wet && !continuous ? "coast" : "surface";
     // The orbits tab says over which latitude the sun stands. The hour is chosen: a
@@ -916,7 +921,7 @@ looks::Scene looks::scene(const QJsonArray& bodies, const QString& id, const QSt
         const auto why = atmosphere == "frozen" ? "The atmosphere of " + id + " has frozen out." : id + " has no air.";
         said << why + (wish.air ? " The sky is black by day." : " The sky and the clouds are a stand-in.");
     } else {
-        if (atmosphere == "can stay" && !wish.gas && body.contains("gas-scatter"))
+        if (wish.weatherRevision.isEmpty() && atmosphere == "can stay" && !wish.gas && body.contains("gas-scatter"))
             said << "The renderer lacks gas, zero cloud cover or directed sunlight. Using the legacy sky.";
         said << gasNotes;
         if (column) {

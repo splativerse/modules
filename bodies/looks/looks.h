@@ -39,8 +39,10 @@ struct Map {
     QJsonObject metadata;
     Map(QString path, QString why = {}) : file(path), reason(why) {}
 };
-QJsonObject heightSource(const QJsonArray& bodies, const QJsonObject& body, double seconds, const QJsonArray& anchor, QJsonObject& grid);
+QJsonObject heightSource(const QJsonArray& bodies, const QJsonObject& kept, const QJsonObject& body, double seconds, const QJsonArray& anchor, QJsonObject& grid);
 struct Wish {
+    int surveyRadiusM = 0;
+    int surveySeaPercent = 0;
     QString weatherRevision;
     QString heightRevision; // SHA-256 of the signed height provider snapshot
     bool names = false; // quick, and good only to know which places there are

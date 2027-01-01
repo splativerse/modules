@@ -1,6 +1,6 @@
 //! Compose independent water and atmosphere fields against the signed survey.
 use super::Terrain;
-pub use atmos::{Climate, LOWER, UPPER};
+pub use atmos::{BodyClimate, Climate, LOWER, UPPER};
 use sha2::{Digest, Sha256};
 use splat_provider::Invalid;
 pub use weather_grid::SECONDS as TICK_SECONDS;

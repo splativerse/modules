@@ -1,6 +1,7 @@
 // looks as a program: reads bodies as `system` prints them, and says for each one
 // that was asked about what Ray needs to show it. One JSON object on a line.
 #include "looks.h"
+#include "../modules/surface/plates.h"
 #include "sheet.h"
 #include "debris.h"
 #include "fragments.h"
@@ -209,7 +210,10 @@ int main(int argc, char** argv) {
     bool beltView = false;
     looks::Layers layers;
     auto fragments = looks::Fragments::Unsupported;
-    bool stream = false, signedHeights = false, weatherGrid = false;
+    bool stream = false, signedHeights = false;
+#ifdef BODIES_HAS_HEIGHT_SOURCE
+    bool scaledHeights = false, weatherGrid = false;
+#endif
     looks::StreamFeatures features;
 #ifdef BODIES_HAS_PLACEMENT
     auto scatter = looks::Scatter::Unsupported;
@@ -226,7 +230,10 @@ int main(int argc, char** argv) {
             fragments = looks::registerFragments(module);
             stream = module.supports("ray","planet",{"scatter-v1","scatter-layered","scatter-prototypes","scatter-stream"})
                 && !qEnvironmentVariableIsEmpty("SPLATIVERSE_REGION_WORKER");
+#ifdef BODIES_HAS_HEIGHT_SOURCE
             weatherGrid = module.supports("ray","planet",{"weather-grid-v2"});
+            scaledHeights = module.supports("ray","planet",{"height-source-radius-v1"});
+#endif
             signedHeights = module.supports("ray","planet",{"height-source-v1"});
             features.finish = stream && module.supports("ray","planet",{"ground-finish-v1"});
             features.solid = stream && module.supports("ray","planet",{"scatter-solid-stream"});
@@ -355,6 +362,7 @@ int main(int argc, char** argv) {
                 return looks::layers(bodies, kept, body, radiusM, epoch, layers, wish.maps, record, notices);
             };
         }
+        wish.surveyRadiusM = wish.surveySeaPercent = 0;
         wish.heightRevision.clear();
         wish.weatherRevision.clear();
         QJsonObject files;
@@ -364,7 +372,17 @@ int main(int argc, char** argv) {
             try {
                 QJsonObject grid;
                 const auto anchor=QJsonArray{wish.at ? wish.at->latitude : 0.,wish.at ? wish.at->longitude : 0.};
-                const auto offer = looks::heightSource(bodies,body,epoch.value_or(0),anchor,grid);
+                const auto offer = looks::heightSource(bodies,kept,body,epoch.value_or(0),anchor,grid);
+                const auto recipe = offer["recipe"].toObject();
+                const double metres = recipe["radiusKm"].toDouble() * 1000.;
+                wish.surveySeaPercent = recipe["coverage"].toInt();
+                if (metres != surface::terrainRadiusM) {
+                    if (!scaledHeights || grid.isEmpty())
+                        return fail("Scaled planet survey requires Ray height-source-radius-v1 and layered weather");
+                    if (!(metres >= 100000 && metres <= 20000000 && std::abs(metres - std::round(metres)) <= 1e-6))
+                        return fail("Planet survey needs a radius in whole metres between 100000 and 20000000");
+                    wish.surveyRadiusM = int(std::round(metres));
+                }
                 if (!grid.isEmpty()) {
                     if (!weatherGrid) return fail("Planet weather requires Ray weather-grid-v2");
                     const auto bytes=QJsonDocument(grid).toJson(QJsonDocument::Compact);

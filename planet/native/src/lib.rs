@@ -16,7 +16,8 @@ struct Offer {
 fn resolve(data: &[u8], radius: f64, sea: f64) -> Option<Terrain> {
     let offer: Offer = serde_json::from_slice(data).ok()?;
     if offer.revision != Planet::REVISION
-        || offer.recipe.radius_km * 1000. != radius
+        || !radius.is_finite()
+        || (offer.recipe.radius_km * 1000. - radius).abs() > 1e-6
         || f64::from(offer.recipe.coverage) / 100. != sea
     {
         return None;

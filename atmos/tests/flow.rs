@@ -65,3 +65,41 @@ fn compare_flow() {
         assert!(max < 1e-5);
     }
 }
+
+#[test]
+fn rotation_changes_weather_without_reseeding() {
+    let body = atmos::BodyClimate {
+        gravity: 7.1,
+        pressure_bar: 0.91,
+        warmth_k: 290.15,
+        day_hours: 24.,
+        tilt_deg: 12.,
+    };
+    let climate = body.resolve(311, 4200.).unwrap();
+    let fast = atmos::BodyClimate {
+        day_hours: 12.,
+        ..body
+    }
+    .resolve(311, 4200.)
+    .unwrap();
+    let reverse = atmos::BodyClimate {
+        tilt_deg: 168.,
+        ..body
+    }
+    .resolve(311, 4200.)
+    .unwrap();
+    assert_eq!(fast.seed, climate.seed);
+    assert_eq!(reverse.seed, climate.seed);
+    assert!(fast.bands > climate.bands && fast.eddies > climate.eddies);
+    assert_eq!(reverse.jet, -climate.jet);
+    assert_eq!(reverse.spin, -climate.spin);
+    let flow = |c: Climate| c.generate(4_200_000., 64).unwrap().air;
+    assert_ne!(flow(fast), flow(climate));
+    assert_ne!(flow(reverse), flow(climate));
+    assert!(atmos::BodyClimate {
+        day_hours: 0.,
+        ..body
+    }
+    .resolve(311, 4200.)
+    .is_none());
+}

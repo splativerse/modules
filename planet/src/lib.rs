@@ -70,6 +70,35 @@ pub struct Recipe {
     pub detail_pct: u8,
 }
 
+impl Recipe {
+    /// A survey generated from the owner alone. The graph supplies the
+    /// radius and water inventory. Keep this seed stream free of air,
+    /// clock, view and any optional relief assets.
+    pub fn from_body(owner: u64, radius_km: f64, sea: f64) -> Result<Self, Invalid> {
+        // The scene datum and the native height binding use whole metres.
+        let radius_km = (radius_km * 1000.).round() / 1000.;
+        let coverage = (100. * sea).round();
+        if !(1.0..=99.).contains(&coverage) {
+            return Err(Invalid("plate survey requires a partial sea"));
+        }
+        let mut rng = Random((owner as u32) ^ ((owner >> 32) as u32).rotate_left(13));
+        let mut seed = || (rng.next() * 4294967296.) as u32;
+        Ok(Self {
+            land_seed: seed(),
+            feature_seed: seed(),
+            radius_km,
+            peak_km: (radius_km * 0.0007).clamp(0.5, 7.),
+            coverage: coverage as u8,
+            uplift_pct: (20. + 30. * rng.next()) as u8,
+            super_uplift_pct: (25. + 35. * rng.next()) as u8,
+            basin_pct: (20. + 50. * rng.next()) as u8,
+            margin_pct: (30. + 40. * rng.next()) as u8,
+            gorge_pct: (30. + 45. * rng.next()) as u8,
+            detail_pct: 0,
+        })
+    }
+}
+
 pub struct Source {
     pub recipe: Recipe,
     pub relief: Option<Arc<Relief>>,

@@ -7,14 +7,17 @@
 namespace looks {
 // Bind the same provider the inspector uses. Only the immutable recipe and
 // its identity cross into the scene, never an executable path or a camera.
-QJsonObject heightSource(const QJsonArray& bodies, const QJsonObject& body, double seconds, const QJsonArray& anchor, QJsonObject& grid) {
+QJsonObject heightSource(const QJsonArray& bodies, const QJsonObject& kept, const QJsonObject& body, double seconds, const QJsonArray& anchor, QJsonObject& grid) {
     auto module = frames::world();
     graph::Providers providers;
     patch::Selection selection;
     selection.names.emplace("planet");
     QJsonObject shoreline;
     selection.install(module,providers,shoreline);
-    auto source = graph::keeping(module,"height snapshot");
+    // Preserve stated and kept inputs. Replay generated draws at the
+    // inspector's full precision instead of freezing the printed values.
+    std::string source;
+    if (!kept.isEmpty()) source=QJsonDocument(kept).toJson(QJsonDocument::Compact).toStdString()+"\n";
     for (auto value : bodies) {
         auto row = value.toObject();
         row.remove("neighborhood");
@@ -31,9 +34,13 @@ QJsonObject heightSource(const QJsonArray& bodies, const QJsonObject& body, doub
     QJsonObject record;
     patch::describe(record,"planet.surface",hit.value);
     const auto offer = record["patch"].toObject();
-    if (offer["recipe"].toObject()["coverage"].toInt(-1)/100. != seaFraction(body).value_or(-1))
+    const auto profile=QJsonDocument::fromJson(qgetenv("SPLATIVERSE_PLANET_PROFILE")).object();
+    const bool generated=profile["forcing"]=="body";
+    const auto recipe=offer["recipe"].toObject();
+    const double share=generated ? std::round(100*seaFraction(body).value_or(-1))/100. : seaFraction(body).value_or(-1);
+    if (recipe["coverage"].toInt(-1)/100. != share)
         throw std::invalid_argument("planet.surface sea coverage differs from host");
-    if (QJsonDocument::fromJson(qgetenv("SPLATIVERSE_PLANET_PROFILE")).object().contains("forcing")) {
+    if (profile.contains("forcing")) {
         const auto conditions = sample.inspect(id,"planet.conditions");
         if (!conditions.value.is() || !conditions.value.whole)
             throw std::invalid_argument("planet.conditions unavailable: "+conditions.value.none);

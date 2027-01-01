@@ -1,4 +1,4 @@
-//! The host selects one explicit body and recipe. Only local operator
+//! The host selects a body and may supply a survey recipe. Only local operator
 //! configuration supplies paths. World descriptions cannot open files.
 use planet::{Planet, Recipe, Source, Terrain};
 use serde::Deserialize;
@@ -9,9 +9,16 @@ use std::sync::{Arc, Mutex};
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Query {
-    pub recipe: Recipe,
+    pub recipe: Survey,
     pub up: [f64; 3],
     pub footprint_m: f64,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+pub enum Survey {
+    Explicit(Recipe),
+    Body { radius_km: f64, sea: f64 },
 }
 
 // Retain at most one survey in the worker. The relief asset is immutable
@@ -30,16 +37,20 @@ fn resolve(owner: u64, recipe: Recipe) -> Result<Arc<Terrain>, Invalid> {
 }
 
 pub fn sample(owner: u64, q: Query) -> Result<Value, Invalid> {
-    let terrain = resolve(owner, q.recipe)?;
+    let recipe = match q.recipe {
+        Survey::Explicit(recipe) => recipe,
+        Survey::Body { radius_km, sea } => Recipe::from_body(owner, radius_km, sea)?,
+    };
+    let terrain = resolve(owner, recipe)?;
     let observation = terrain.observe(q.up, q.footprint_m)?;
     Ok(
         json!({"value":observation.height_m,"terrain":terrain.id(),"owner":owner.to_string(),
- "revision":Planet::REVISION,"recipe":q.recipe,"observation":observation,
+ "revision":Planet::REVISION,"recipe":recipe,"observation":observation,
  "wet":observation.height_m<=0.,"footprintM":q.footprint_m,"up":q.up}),
     )
 }
 
-use planet::conditions::{Climate, Conditions};
+use planet::conditions::{BodyClimate, Climate, Conditions};
 
 #[derive(Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
@@ -56,8 +67,15 @@ pub struct FieldQuery {
     recipe: Recipe,
     up: [f64; 3],
     seconds: f64,
-    forcing: Forcing,
+    forcing: ClimateSource,
     anchor: Option<[f64; 2]>,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+enum ClimateSource {
+    Explicit(Forcing),
+    Body { body: BodyClimate },
 }
 
 // One absolute snapshot per worker, independent of camera and mesh residency.
@@ -76,7 +94,19 @@ fn field(terrain: &Terrain, climate: Climate, tick: u32) -> Result<Arc<Condition
 }
 
 pub fn conditions(owner: u64, q: FieldQuery) -> Result<Value, Invalid> {
-    let f = q.forcing;
+    let (f, body) = match q.forcing {
+        ClimateSource::Explicit(f) => (f, None),
+        ClimateSource::Body { body } => (
+            Forcing {
+                climate: body
+                    .resolve(owner, q.recipe.radius_km)
+                    .ok_or(Invalid("invalid body rotation"))?,
+                epoch_tick: 0,
+                probe_id: 0,
+            },
+            Some(body),
+        ),
+    };
     let tick = f.epoch_tick as f64 + (q.seconds / planet::conditions::TICK_SECONDS).floor();
     if !(0.0..=u32::MAX as f64).contains(&tick) {
         return Err(Invalid("weather tick outside uint32 range"));
@@ -89,6 +119,9 @@ pub fn conditions(owner: u64, q: FieldQuery) -> Result<Value, Invalid> {
     let probe = c.observe(f.probe_id, q.up)?;
     let mut result = json!({"value":probe.parcel.tau,"observation":probe,"tick":tick,
         "seed":f.climate.seed,"forcing":f,"terrain":terrain.id(),"revision":c.revision,"up":q.up});
+    if let Some(body) = body {
+        result["bodyClimate"] = json!(body);
+    }
     if let Some(anchor) = q.anchor {
         result["grid"] = json!({"version":2,"condensates":[planet::conditions::LOWER,planet::conditions::UPPER],"revision":c.revision,"tick":tick,"heightPerSqrtEnergy":c.height_per_sqrt_energy(),"swellLengthM":Conditions::WAVELENGTH_M,"surfaceWind":Conditions::SURFACE_WIND,
             "anchor":anchor,"detail":c.detail(anchor)?,"rows":c.rows()});

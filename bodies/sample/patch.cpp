@@ -196,16 +196,37 @@ void Selection::install(graph::Module& module, graph::Providers& providers, QJso
         const auto profile = QJsonDocument::fromJson(qgetenv("SPLATIVERSE_PLANET_PROFILE")).object();
         const auto body = profile["body"].toString().toStdString();
         const auto recipe = profile["recipe"].toObject();
-        if (body.empty() || recipe.isEmpty())
-            throw std::invalid_argument("SPLATIVERSE_PLANET_PROFILE needs a body and recipe");
-        module.extend("planet.terrain",{{R::Property,"planet","radius","earth"}},[](auto& graph){
+        const bool fromBody = profile["forcing"] == "body";
+        const bool survey = fromBody && !profile.contains("recipe");
+        if (body.empty() || (!survey && recipe.isEmpty()))
+            throw std::invalid_argument("SPLATIVERSE_PLANET_PROFILE needs a body and recipe or body forcing");
+        std::vector<R> terrainNeeds{{R::Property,"planet","radius","earth"}};
+        if (survey) {
+            terrainNeeds.push_back({R::Property,"planet","ground"});
+            terrainNeeds.push_back({R::Property,"planet","sea"});
+        }
+        module.extend("planet.terrain",terrainNeeds,[](auto& graph){
             graph.registerCapabilities("planet.surface",{{"cube-heights",{"1","metres","65x65"}}});
         });
-        providers.add({"planet.surface","m",stars::Planet,[body,recipe](Sample& sample,Entry& host) {
+        providers.add({"planet.surface","m",stars::Planet,[body,recipe,survey](Sample& sample,Entry& host) {
             if (body!=host.id) return Observation::absent(Status::Inapplicable,"Outside selected terrain body");
             const auto& radius=sample.graph.get(host,"radius");
             if (!radius.is()) return Observation::absent(Status::Unknown,radius.none);
-            if (std::abs(radius.number*stars::physics::earthRadius-recipe["radiusKm"].toDouble()*1000.)>0.01)
+            const double metres=radius.number*stars::physics::earthRadius;
+            auto request=recipe;
+            QJsonArray reads{"radius"};
+            if (survey) {
+                const auto& ground=sample.graph.get(host,"ground");
+                if (!ground.is()) return Observation::absent(Status::Unknown,ground.none);
+                if (ground.text!="yes") return Observation::absent(Status::Inapplicable,"No solid surface");
+                const auto& sea=sample.graph.get(host,"sea");
+                if (!sea.is()) return Observation::absent(Status::Unknown,sea.none);
+                if (!(sea.number>0 && sea.number<1))
+                    return Observation::absent(Status::Unsupported,"Plate survey requires a partial sea");
+                request={{"radius_km",metres/1000.},{"sea",sea.number}};
+                reads.append("ground");
+                reads.append("sea");
+            } else if (std::abs(metres-recipe["radiusKm"].toDouble()*1000.)>0.01)
                 return Observation::absent(Status::Unsupported,"Planet radius differs from the selected recipe");
             const auto site = frames::radialSite(sample,host);
             if (!site.value.is()) return site;
@@ -213,31 +234,90 @@ void Selection::install(graph::Module& module, graph::Providers& providers, QJso
             const double rad=std::numbers::pi/180, lat=ll[0]*rad, lon=ll[1]*rad;
             const double r=std::abs(ll[0])==90 ? 0 : std::cos(lat);
             const QJsonArray up{r*std::sin(lon),std::sin(lat),r*std::cos(lon)};
-            auto result=invoke(host.seed,{{"op","planet"},{"recipe",recipe},{"up",up},
-                                          {"footprint_m",2*sample.point.radius}});
+            QJsonObject result;
+            try {
+                result=invoke(host.seed,{{"op","planet"},{"recipe",request},{"up",up},
+                                         {"footprint_m",2*sample.point.radius}});
+            } catch (const std::invalid_argument& e) {
+                if (!survey) throw;
+                return Observation::absent(Status::Unsupported,e.what());
+            }
             Observation answer(result.take("value").toDouble());
             result["body"]=QString::fromStdString(host.id);
-            result["reads"]=QJsonArray{"radius"};
+            result["reads"]=reads;
             answer.value.whole=std::make_shared<const QJsonObject>(result);
             answer.validity="Body-fixed plate elevation relative to liquid datum. Footprint diameter filters fine relief.";
             return answer;
         },true,true,"1","Planet Lab plate terrain on the selected body"});
         if (profile.contains("forcing")) {
             const auto forcing=profile["forcing"].toObject();
-            if (forcing.isEmpty())
-                throw std::invalid_argument("Expected planet forcing parameters");
-            module.extend("planet.weather",{},[](auto& graph){
+            if (!fromBody && forcing.isEmpty())
+                throw std::invalid_argument("Expected planet forcing parameters or body");
+            std::vector<R> needs{{R::Capability,"planet.surface","cube-heights",{},{"1","metres","65x65"}}};
+            if (fromBody) {
+                for (auto key : {"ground","air","sea","sea-of","sea-phase","settled"})
+                    needs.push_back({R::Property,"planet",key});
+                needs.insert(needs.end(), {{R::Property,"planet","gravity","m/s2"},
+                    {R::Property,"planet","climate-pressure","bar"},{R::Property,"planet","warmth","K"},
+                    {R::Property,"planet","day","hour"},{R::Property,"planet","tilt","degree"}});
+            }
+            module.extend("planet.weather",needs,[](auto& graph){
                 graph.registerCapabilities("planet.conditions",{{"weather-grid",{"2","body","128x65"}}});
             });
-            providers.add({"planet.conditions","1",stars::Planet,[recipe,forcing](Sample& sample,Entry& host) {
+            providers.add({"planet.conditions","1",stars::Planet,[body,fromBody,forcing,recipe](Sample& sample,Entry& host) {
+                if (body!=host.id) return Observation::absent(Status::Inapplicable,"Outside selected weather body");
+                auto source=forcing;
+                QJsonArray reads{"planet.surface"};
+                if (fromBody) {
+                    const auto read=[&](const char* key) -> const Value& {
+                        reads.append(key);
+                        return sample.graph.get(host,key);
+                    };
+                    const auto& ground=read("ground");
+                    if (!ground.is()) return Observation::absent(Status::Unknown,ground.none);
+                    if (ground.text!="yes") return Observation::absent(Status::Inapplicable,"Envelope has no solid surface");
+                    const auto& air=read("air");
+                    if (!air.is()) return Observation::absent(Status::Unknown,air.none);
+                    if (air.text=="lost" || air.text=="frozen")
+                        return Observation::absent(Status::Inapplicable,"No active atmosphere");
+                    if (air.text!="can stay") return Observation::absent(Status::Unsupported,"Unrecognized atmosphere");
+                    const auto& sea=read("sea");
+                    if (sea.is() && sea.number==0) return Observation::absent(Status::Unsupported,"Dry surface has no liquid supply");
+                    const auto& medium=read("sea-of");
+                    if (!medium.is()) return Observation::absent(Status::Unknown,medium.none);
+                    if (medium.text!="water") return Observation::absent(Status::Unsupported,"Unsupported condensate: "+medium.text);
+                    if (!sea.is()) return Observation::absent(Status::Unknown,sea.none);
+                    if (!recipe.isEmpty() && std::round(100*sea.number)!=recipe["coverage"].toInt(-1))
+                        return Observation::absent(Status::Unsupported,"Sea coverage differs from the selected recipe");
+                    const auto& phase=read("sea-phase");
+                    if (!phase.is()) return Observation::absent(Status::Unknown,phase.none);
+                    if (phase.text!="liquid") return Observation::absent(Status::Unsupported,"Sea is not liquid: "+phase.text);
+                    const auto& settled=read("settled");
+                    if (!settled.is()) return Observation::absent(Status::Unknown,settled.none);
+                    if (settled.text!="yes") return Observation::absent(Status::Unknown,"Unsettled climate");
+                    QJsonObject inputs;
+                    for (const auto& [key,field] : {std::pair{"gravity","gravity"},{"climate-pressure","pressureBar"},
+                             {"warmth","warmthK"},{"day","dayHours"},{"tilt","tiltDeg"}}) {
+                        const auto& v=read(key);
+                        if (!v.is()) return Observation::absent(Status::Unknown,v.none);
+                        inputs[field]=v.number;
+                    }
+                    source={{"body",inputs}};
+                }
                 const auto& surface=sample.inspect(host.id,"planet.surface");
                 if (!surface.value.is()) return surface;
-                const auto up=detail(surface.value)["up"];
-                auto result=invoke(host.seed,{{"op","conditions"},{"forcing",forcing},{"recipe",recipe},{"up",up},
-                                               {"seconds",sample.point.seconds}});
+                const auto survey=detail(surface.value);
+                QJsonObject result;
+                try {
+                    result=invoke(host.seed,{{"op","conditions"},{"forcing",source},{"recipe",survey["recipe"]},
+                                             {"up",survey["up"]},{"seconds",sample.point.seconds}});
+                } catch (const std::invalid_argument& e) {
+                    if (!fromBody) throw;
+                    return Observation::absent(Status::Unsupported,e.what());
+                }
                 Observation answer(result.take("value").toDouble());
                 result["body"]=QString::fromStdString(host.id);
-                result["reads"]=QJsonArray{"planet.surface"};
+                result["reads"]=reads;
                 answer.value.whole=std::make_shared<const QJsonObject>(result);
                 answer.validity="Parcel optical depth, point sample on the selected terrain.";
                 return answer;
