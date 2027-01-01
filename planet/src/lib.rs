@@ -7,7 +7,8 @@ mod diffusion;
 mod drainage;
 pub use diffusion::Diffusion;
 pub use drainage::{
-    BankPoint, Channel, Current, RunoffMap, Section, Span as BankSpan, Watershed, WatershedMap,
+    BankField, BankPoint, Banks, BedStrip, Channel, Current, RunoffMap, Section, Span as BankSpan,
+    Watershed, WatershedMap,
 };
 mod excavation;
 mod gorges;

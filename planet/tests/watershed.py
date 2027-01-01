@@ -1,5 +1,7 @@
 """Replay the 704/p2 land corner using a warm Planet cache and ordinary Splat."""
 import argparse
+import ctypes as ct
+from unittest.mock import patch
 import json
 import math
 import os
@@ -14,6 +16,37 @@ import time
 modules = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(modules / "planet/tools"))
 import cache_store
+
+
+def check_height(env, offer, section):
+    """Read the graph export through the same signed-height ABI as Ray."""
+    lib = ct.CDLL(env["SPLATIVERSE_HEIGHT_PROVIDER"])
+    lib.splat_height_open_v1.argtypes = [ct.c_char_p, ct.c_size_t, ct.c_double, ct.c_double]
+    lib.splat_height_open_v1.restype = ct.c_void_p
+    lib.splat_height_close_v1.argtypes = [ct.c_void_p]
+    lib.splat_height_close_v1.restype = None
+    lib.splat_height_sample_v1.argtypes = [ct.c_void_p, ct.POINTER(ct.c_double), ct.c_size_t, ct.POINTER(ct.c_float)]
+    def load(data):
+        raw = json.dumps(data, separators=(",", ":")).encode()
+        recipe = data["recipe"]
+        return lib.splat_height_open_v1(raw, len(raw), 1000 * recipe["radiusKm"], recipe["coverage"]/100)
+    with patch.dict(os.environ, env):
+        handle = load(offer)
+        assert handle, offer["terrain"]
+        try:
+            points = section["points"]
+            up = (ct.c_double*(3*len(points)))(*(v for p in points for v in p["up"]))
+            values = (ct.c_float*len(points))()
+            assert lib.splat_height_sample_v1(handle, up, len(points), values) == 1
+            delta = max(abs(p["groundM"]-z) for p, z in zip(points, values))
+            print("Signed height max bank error (m)", delta)
+            assert delta < .001
+        finally:
+            lib.splat_height_close_v1(handle)
+        changed = dict(offer, banks=dict(offer["banks"]))
+        strip = changed["banks"]["strips"][0]
+        changed["banks"]["strips"] = [dict(strip, widthM=strip["widthM"]+1)]
+        assert not load(changed)
 
 
 def replay(args, root):
@@ -259,6 +292,18 @@ def replay(args, root):
         assert inlet["levelM"] == outlet["levelM"] == a["levelM"][-1] - 3.
         assert inlet["points"][16] == outlet["points"][16]
         print("Joined bank level (m)", inlet["levelM"])
+        export = dict(bank, cell=37250, export=True)
+        wet = sample(0, 0, cells, up=start, widths=pair, bank=export)["flow"]["bank"]
+        scene = subprocess.check_output(
+            [args.bin / "looks", "p2", "--scenes", modules / "bodies/looks/scenes",
+             "--at=34.58801576,-133.59411282", "--ray-forms", forms], input=world, env=env, timeout=30)
+        source = json.loads(scene)["files"]["planet.height"]
+        assert json.loads(source) == wet["heightSource"]
+        assert len(json.loads(source)["banks"]["strips"]) == 2
+        print("Looks height source bytes", len(source.encode()))
+        bare = sample(0, 0, cells, dict(expected["forcing"], clear=True), start, pair, export)["flow"]["bank"]
+        assert wet["heightSource"] == bare["heightSource"]
+        check_height(env, wet["heightSource"], wet["section"])
         print("Largest child peak RSS (KiB)", resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss)
         # Corrupt only a nonresident tributary. The map must refuse
         # the request even though the local surface itself is valid.

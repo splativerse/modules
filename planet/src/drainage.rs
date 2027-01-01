@@ -2,6 +2,8 @@
 use super::*;
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
+mod strip;
+pub use strip::{BankField, Banks, BedStrip};
 mod banks;
 pub use banks::{BankPoint, Section, Span};
 mod channel;

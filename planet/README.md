@@ -236,6 +236,33 @@ A dry event leaves the same ground in place. This test leaves
 `planet.surface` unchanged. It does not prove containment between
 probes or update the regional budget for a changed channel shape.
 
+### Export the bed to the height provider
+
+For the two-link test use the explicit recipe, fixed watershed and
+weather profile with the following properties.
+
+```json
+{
+  "channelWidthsM": {"37250": 5, "37443": 9},
+  "bankSection": {"cell": 37250, "station": 170, "cutM": 3, "export": true}
+}
+```
+
+The cell selects the cross section to inspect. The export includes
+both beds. `planet.runoff` returns `bank.heightSource`, which Looks
+passes to Ray as `planet.height` for the selected body. The signed
+height provider evaluates the same cuts on demand. Strips overlap
+by maximum removal and leave the coast sign unchanged. Each compiled
+revision binds the base terrain, directions, width and incision. The
+loader rejects modified geometry with a stale revision. The height
+source retains its 65536 byte limit.
+
+This explicit profile checks dry geometry. The regional surface used
+by the graph and the atmosphere stays unchanged. Live placement is
+disabled for explicit recipes. No moving water is included in the
+height resource. The graph export is refused if the active survey
+does not reproduce the centre and shoulder heights at the stations.
+
 The [crossing test](#keep-a-catchment-fixed-during-travel) checks
 the water budget, traces a tributary across a rotated edge into
 a closed lake and repeats with clear weather. For synthetic spill,

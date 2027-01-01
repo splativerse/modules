@@ -11,9 +11,14 @@ struct Offer {
     owner: String,
     recipe: Recipe,
     terrain: String,
+    banks: Option<planet::Banks>,
 }
 
-fn resolve(data: &[u8], radius: f64, sea: f64) -> Option<Terrain> {
+struct Surface {
+    terrain: Terrain,
+    banks: Option<planet::BankField>,
+}
+fn resolve(data: &[u8], radius: f64, sea: f64) -> Option<Surface> {
     let offer: Offer = serde_json::from_slice(data).ok()?;
     if offer.revision != Planet::REVISION
         || !radius.is_finite()
@@ -24,7 +29,9 @@ fn resolve(data: &[u8], radius: f64, sea: f64) -> Option<Terrain> {
     }
     let terrain =
         Planet::generate(offer.owner.parse().ok()?, Source::local(offer.recipe).ok()?).ok()?;
-    (terrain.id() == offer.terrain).then_some(terrain)
+    let banks = offer.banks.map(|b| b.compile(&terrain)).transpose().ok()?;
+    let revision = banks.as_ref().map_or(terrain.id(), |b| b.revision.as_str());
+    (revision == offer.terrain).then_some(Surface { terrain, banks })
 }
 
 /// # Safety
@@ -59,12 +66,13 @@ pub unsafe extern "C" fn splat_height_sample_v1(
         return 0;
     }
     catch_unwind(|| {
-        let terrain = unsafe { &*handle.cast::<Terrain>() };
+        let surface = unsafe { &*handle.cast::<Surface>() };
         let inputs = unsafe { slice::from_raw_parts(up, count) };
         for (i, &p) in inputs.iter().enumerate() {
-            let Ok(h) = terrain.ground(p) else {
+            let Ok(h) = surface.terrain.ground(p) else {
                 return 0;
             };
+            let h = surface.banks.as_ref().map_or(h, |b| b.height(p, h));
             if !h.is_finite() {
                 return 0;
             }
@@ -80,7 +88,7 @@ pub unsafe extern "C" fn splat_height_sample_v1(
 #[no_mangle]
 pub unsafe extern "C" fn splat_height_close_v1(handle: *mut c_void) {
     if !handle.is_null() {
-        drop(unsafe { Box::from_raw(handle.cast::<Terrain>()) });
+        drop(unsafe { Box::from_raw(handle.cast::<Surface>()) });
     }
 }
 

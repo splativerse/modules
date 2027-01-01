@@ -275,6 +275,9 @@ fn field(
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct BankRequest {
+    cell: Option<u32>,
+    #[serde(default)]
+    export: bool,
     station: usize,
     #[serde(rename = "cutM")]
     cut_m: f64,
@@ -337,9 +340,11 @@ fn attach_water(
     let flow = &slot.as_ref().unwrap().1;
     let mut record = flow.inspect(up)?;
     if let Some(request) = event.section {
-        let cell = record["reach"]["cell"]
-            .as_u64()
-            .ok_or(Invalid("missing reach"))? as u32;
+        let cell = request.cell.unwrap_or(
+            record["reach"]["cell"]
+                .as_u64()
+                .ok_or(Invalid("missing reach"))? as u32,
+        );
         let sections = terrain.bank_sections(flow, charts, cell, request.cut_m)?;
         let section = sections
             .get(request.station)
@@ -361,6 +366,40 @@ fn attach_water(
             "revision": revision, "section": section, "stations": sections.len(),
             "contained": sections.iter().filter(|s|s.contained).count(),
         });
+        if request.export {
+            let mut strips = Vec::new();
+            for &link in widths.keys() {
+                let more;
+                let rows = if link == cell {
+                    &sections
+                } else {
+                    more = terrain.bank_sections(flow, charts, link, request.cut_m)?;
+                    &more
+                };
+                // The active signed surface may cover fewer surveys than
+                // the catchment. Never attach a bed to different relief.
+                for row in rows {
+                    for k in [4, 16, 28] {
+                        let point = &row.points[k];
+                        if terrain.ground(point.up)? != point.original_m {
+                            return Err(Invalid("active survey differs along channel"));
+                        }
+                    }
+                }
+                strips.push(planet::BedStrip::from_sections(rows, request.cut_m)?);
+            }
+            let banks = planet::Banks {
+                base: terrain.id().to_string(),
+                strips,
+            };
+            let field = banks.compile(terrain)?;
+            let offer = json!({"terrain":field.revision,"banks":banks,"owner":answer["owner"],
+                "revision":answer["revision"],"recipe":answer["recipe"]});
+            if offer.to_string().len() > 65536 {
+                return Err(Invalid("bank offer too large"));
+            }
+            record["bank"]["heightSource"] = offer;
+        }
     }
     record["revision"] = json!(id);
     record["weather"] = json!(weather.revision);

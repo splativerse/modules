@@ -40,7 +40,7 @@ pub struct Span {
     pub min_bank_m: f64,
 }
 
-fn floor(h: f32, cut: f64) -> f64 {
+pub(super) fn floor(h: f32, cut: f64) -> f64 {
     let z = h as f64;
     if z > 0. {
         (z - cut).max(0.01).min(z)

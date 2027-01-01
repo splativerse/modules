@@ -67,6 +67,22 @@ Survey heightSource(const QJsonArray& bodies, const QJsonObject& kept, const QJs
         if (field["terrain"]!=offer["terrain"] || grid.isEmpty() || field["revision"]!=grid["revision"])
             throw std::invalid_argument("planet.conditions and surface snapshot disagree");
     }
+    // A requested bank study is a distinct signed ground resource.
+    // Weather stays on the regional terrain, independent of this local cut.
+    if (!preview && profile["bankSection"].toObject()["export"].toBool()) {
+        if (!profile.contains("recipe") || !profile["bankSection"].toObject().contains("cell"))
+            return {{}, {}, "Bank export requires an explicit terrain recipe and channel cell"};
+        const auto event=sample.inspect(id,"planet.runoff");
+        if (!event.value.is() || !event.value.whole)
+            return {{}, {}, "planet.runoff unavailable: " + QString::fromStdString(event.value.none)};
+        QJsonObject water;
+        patch::describe(water,"planet.runoff",event.value);
+        const auto source=water["patch"].toObject()["bank"].toObject()["heightSource"].toObject();
+        if (source["banks"].toObject()["base"]!=offer["terrain"] ||
+            source["recipe"]!=offer["recipe"] || source["owner"]!=offer["owner"])
+            return {{}, {}, "Bank export and terrain survey disagree"};
+        return {source,grid,{}};
+    }
     return {{{"owner",offer["owner"]},{"revision",offer["revision"]},
             {"terrain",offer["terrain"]},{"recipe",offer["recipe"]}},grid,{}};
 }
