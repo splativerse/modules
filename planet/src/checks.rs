@@ -289,6 +289,22 @@ fn regional_relief_respects_the_survey() {
         Planet::generate(owner, conflict),
         Err(Invalid("select either procedural or sampled relief"))
     ));
+    // A fixed filled basin on 704/p2. A change to the classifier must
+    // not silently move this check to some other, still smooth site.
+    let lat = 81.7147776_f64.to_radians();
+    let lon = 168.1599456_f64.to_radians();
+    for east_m in (-2048..=2048).step_by(16) {
+        let angle = lon + f64::from(east_m) / (recipe.radius_km * 1000. * lat.cos());
+        let up = V::new(lat.cos() * angle.sin(), lat.sin(), lat.cos() * angle.cos());
+        let base = t.broad(up).0;
+        assert!(base.height_m > 0.);
+        assert_eq!(base.landforms.smooth_floor, 1.);
+        for footprint in [0., 2., 16., 128., 480., 1000.] {
+            let g = t.observe(up.to_array(), footprint).unwrap();
+            assert_eq!(g.height_m, base.height_m);
+        }
+        assert_eq!(t.ground(up.to_array()).unwrap(), base.height_m as f32);
+    }
     let mut counts = [0; 4];
     let mut energy = [0.; 4];
     for i in 0..16384 {
