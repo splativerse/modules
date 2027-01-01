@@ -48,6 +48,9 @@ struct Region {
     bool inspectCanopy = false;
     std::span<const frames::GroundDisk> reservations{};
     const Community* community = nullptr;
+    // Current placement uses the body generation. Archived scenes used
+    // the terrain file digest, which changes as neighbours arrive.
+    bool bodyPopulation = false;
     bool surveyCover = false; // retain optical ground fraction alongside coarse roots
 };
 struct CellAddress {

@@ -135,7 +135,7 @@ struct Habitat {
 #endif
     std::unique_ptr<graph::Graph> world;
     graph::Entry* host = nullptr;
-    bool ownerHalo, rootContact, basalContact;
+    bool ownerHalo, rootContact, basalContact, bodyPopulation;
     std::string reality, revision;
     double seconds;
     botanist::Pool pool;
@@ -187,7 +187,10 @@ struct Habitat {
             module=frames::world(std::move(module));
         auto source = graph::fromLines(module,lines.toStdString());
         reality = std::to_string(source.seed);
-        revision = input["heightSource"].toString("1").toStdString(); // independent of the weather tick
+        revision = input["heightSource"].toString("1").toStdString();
+        bodyPopulation=input.contains("populationRevision");
+        if (bodyPopulation && input["populationRevision"]!=1)
+            throw std::invalid_argument("Unknown population revision");
         world = std::make_unique<graph::Graph>(module,source.seed,std::move(source.statements),source.kept);
         world->parts.insert("climate");
         world->parts.insert("biosphere");
@@ -209,7 +212,7 @@ struct Habitat {
         }
         community=ground.community(pool);
         if (input.contains("detailModels"))
-            ground.models(input["detailModels"].toObject(),input.value("standRevision").toInt(),revision);
+            ground.models(input["detailModels"].toObject(),input.value("standRevision").toInt(),bodyPopulation ? "1" : revision);
 #endif
         if (input.contains("plateFragments")) minerals = std::make_unique<MineralRegions>(input,finish);
     }
@@ -277,6 +280,7 @@ QJsonObject resolve(Habitat& h, const Shapes& shapes, const QJsonObject& request
     land::Region region{home[0].toInt(-1), home[1].toInt(-1), home[2].toInt(-1),scalar(request["radiusM"]),{}};
     region.reservations = h.reservations;
     region.rootContact = h.rootContact;
+    region.bodyPopulation = h.bodyPopulation;
     region.inspectCanopy = request["inspectCanopy"].toBool();
     region.placementRevision = shapes.placementRevision;
     region.ownerHalo = h.ownerHalo;
@@ -600,6 +604,9 @@ void attachStream(const QJsonArray& catalogue,const QJsonObject& body,double sec
         input["heightSource"]=height;
         input["referenceRadiusM"]=scene.terrain["referenceRadiusM"];
         input["terrainRevision"]=height;
+        // A survey is a dependency of placement, never its random seed.
+        // Keep archived streams on their original digest-based identity.
+        input["populationRevision"]=1;
 #ifdef BODIES_HAS_PATCH
         if (report["heightSource"].toObject().contains("banks")) {
             const auto weather=QJsonDocument::fromJson(files["planet.conditions"].toString().toUtf8()).object();

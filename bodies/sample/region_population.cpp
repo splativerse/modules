@@ -283,7 +283,7 @@ RegionPopulation resolveRegion(graph::Graph& world, graph::Entry& host, const Re
         region.x >= faceRegions || region.z >= faceRegions || !(scale > 0 && scale*width*faceRegions/2 <= 1e9))
         throw std::invalid_argument("Invalid level-zero region or unsupported body radius");
 
-    const auto key = populationKey(host,reality,revision);
+    const auto key = populationKey(host,reality,region.bodyPopulation ? "1" : revision);
     Field field;
     field.pitchM = pitch*scale;
     // A borrowed root must see the same footprint on both sides of a

@@ -92,6 +92,11 @@ struct MineralRegions::State {
           plates(input["plateFragments"].toInt()==1), surveyed(input.contains("dryGrade")),
           relief(input.contains("reliefStencil") && (plates || surveyed)),
           profile(relief && input.contains("blockProfile")) {
+        if (input.contains("populationRevision")) {
+            if (input["populationRevision"]!=1 || !input.contains("heightSource"))
+                throw std::runtime_error("Unknown mineral population revision");
+            revision="1";
+        }
         if (profile && input["blockProfile"]!=1) throw std::runtime_error("Unsupported block profile");
         if (relief && input["reliefStencil"]!=1) throw std::runtime_error("Unsupported relief stencil");
         if (surveyed && (input["dryGrade"]!=1 || frozen || plates))

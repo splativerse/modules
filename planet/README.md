@@ -305,6 +305,23 @@ a closed lake and repeats with clear weather. For synthetic spill,
 freeze, thaw and ocean-free controls, run
 `cargo test --release -p planet -p hydros runoff`.
 
+### Check placement across survey changes
+
+Survey streams with `populationRevision: 1` use the body generation
+for plant and mineral candidate IDs. The height digest still gates every
+page request. Placement can change when the inputs (for example grade,
+moisture or exposed material) change. Archived manifests without this
+field retain their original digest-based seeds.
+
+From the workspace use the same installation, bin and cache arguments as
+the watershed replay with `modules/planet/tests/consumers.py`. Warm the
+fir, wash and sterile coast pairs first. The test reads the height ABI,
+holds grade fixed at 0.03, and compares a joined survey with a private
+copy of its local field and a fresh joined worker. It checks Atmos,
+drainage and runoff identity via `splat graph`, compares the dry material
+weights at a common footprint, compares complete placement records,
+and expects no placements on the submerged sterile control.
+
 ## Prepare terrain during an approach
 
 On Linux, select the Planet height provider and run the application with
