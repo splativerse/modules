@@ -36,6 +36,12 @@ class Predictions(unittest.TestCase):
                         "localGuides": [[0, 0, 1]], "neighborGuides": [[1, 0, 0]],
                         "height": {"terrain": "7/planet/1/coast/geologic-v1",
                                    "recipe": {"landSeed": 123}}}
+        for key in ("SPLATIVERSE_TERRAIN_GPU", "SPLATIVERSE_TERRAIN_RAM_MIB",
+                    "SPLATIVERSE_TERRAIN_VRAM_MIB"):
+            os.environ.pop(key, None)
+        space = patch.object(producer, "available_mib", return_value=16384)
+        space.start()
+        self.addCleanup(space.stop)
         self.jobs = []
         self.visit("first")
 
@@ -149,6 +155,82 @@ class Predictions(unittest.TestCase):
             producer.store.trim(root, manual=True)
         api(root, "reset")
         self.assertEqual(producer.store.limits(root), (8192*mib, 20480*mib, 80))
+
+    def test_ram_policy_pauses_cold_work_and_leaves_hits_alone(self):
+        api = producer.store.command
+        root = self.folder.parent
+        api(root, "set", "ram", "1GiB")
+        self.serve()
+        self.assertEqual(self.jobs, [])
+        self.assertEqual(self.status()["state"], "deferred")
+        self.assertIn("cache.ram", self.status()["error"])
+        api(root, "set", "ram", "6GiB")
+        self.serve()
+        self.assertEqual(self.jobs, ["global", "local", "neighbor"])
+        api(root, "set", "ram", "1MiB", "vram", "1MiB")
+        self.serve()
+        self.assertEqual(self.jobs, [])
+        self.assertEqual(self.status()["state"], "ready")
+
+    def test_pressure_defers_neighbour_then_rechecks_policy(self):
+        root = self.folder.parent
+        api = producer.store.command
+        def adjust(tick):
+            if tick == 4:
+                self.assertEqual(self.jobs, ["global", "local"])
+                self.assertEqual(self.status()["stage"], "neighbor")
+                self.assertEqual(self.status()["state"], "deferred")
+                available.return_value = 8192
+                api(root, "set", "ram", "7GiB")
+        with patch.object(producer, "available_mib", return_value=5120) as available:
+            self.serve(8, step=adjust)
+        self.assertEqual(self.jobs, ["global", "local", "neighbor"])
+        self.assertEqual(self.status()["state"], "ready")
+
+    def test_device_pressure_does_not_publish(self):
+        with patch.dict(os.environ, SPLATIVERSE_TERRAIN_GPU="gpu", SPLATIVERSE_TERRAIN_VRAM_MIB="1024"):
+            self.serve()
+            self.assertEqual(self.jobs, ["global"])
+            self.assertIn("cache.vram", self.status()["error"])
+            self.assertEqual(self.status()["state"], "deferred")
+        def stopped(*args):
+            raise producer.MemoryPressure("Insufficient VRAM")
+        self.serve(generate=stopped)
+        self.assertEqual(self.status()["state"], "deferred")
+        self.assertFalse((self.folder / self.request["local"]).exists())
+        self.assertEqual(self.status()["results"]["global"]["origin"], "cached")
+
+    def test_device_budget(self):
+        import gpu_budget
+        from unittest.mock import Mock
+        cuda = Mock()
+        mib = producer.store.MIB
+        cuda.mem_get_info.return_value = (5120*mib, 8192*mib)
+        with self.assertRaises(SystemExit) as stopped:
+            gpu_budget.configure(cuda, 4608, 2048, 4096)
+        self.assertEqual(stopped.exception.code, 75)
+        cuda.set_per_process_memory_fraction.assert_not_called()
+        gpu_budget.configure(cuda, 4608, 512, 4096)
+        cuda.set_per_process_memory_fraction.assert_called_once_with(4608/8192, 0)
+        gpu_budget.configure(cuda, 8192, 1024, 4096)
+        cuda.set_per_process_memory_fraction.assert_called_with(0.5, 0)
+
+    def test_running_job_over_budget_leaves_no_survey(self):
+        # Exercise the process group cleanup and exit-code handling with a
+        # real Node child. No model or GPU is needed.
+        script = self.folder / "runner.mjs"
+        with patch.object(producer, "GENERATOR", script):
+            for code, peak, reason in [
+                ("setInterval(() => {}, 1000)", 8192 * 1024, "cache.ram"),
+                ("process.exit(75)", 0, "VRAM"),
+            ]:
+                script.write_text(code)
+                with patch.object(producer, "resident_kib", return_value=peak):
+                    with self.assertRaisesRegex(producer.MemoryPressure, reason):
+                        producer.produce(self.folder, self.folder, self.folder,
+                                         self.request, "global", lambda _: False)
+                self.assertFalse((self.folder / self.request["global"]).exists())
+                self.assertFalse(any(p.is_dir() for p in self.folder.iterdir()))
 
     def test_reconsider_deferred_visit_on_budget_change(self):
         root = self.folder.parent

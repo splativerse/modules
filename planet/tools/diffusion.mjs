@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, writeFileSync, rmSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 import { endianness } from 'node:os'
 
@@ -59,7 +59,7 @@ export async function pack(root, modelSha256, cube, site, shelfPct, output) {
 
 async function main() {
   const { values: a } = parseArgs({ options: Object.fromEntries(
-    ['studies', 'height', 'model', 'python', 'site', 'cache', 'out', 'shelf', 'device', 'scratch'].map(k => [k, { type: 'string' }])) })
+    ['studies', 'height', 'model', 'python', 'site', 'cache', 'out', 'shelf', 'device', 'scratch', 'gpu-budget', 'gpu-reserve'].map(k => [k, { type: 'string' }])) })
   const shelf = Number(a.shelf ?? 20)
   if (!a.studies || !a.height || !a.cache || !a.out || !Number.isInteger(shelf) || shelf < 0 || shelf > 100)
     throw Error('Use --studies ROOT --height planet.height --cache DIR --out NEW_FILE [--site LAT,LON] [--shelf 0..100] [--model GGUF] [--python EXE] [--device cpu|cuda]')
@@ -93,6 +93,9 @@ async function main() {
   const dir = mkdtempSync(join(a.scratch ?? a.cache, 'request-'))
   try {
     await prepare(dir)
+  } catch (error) {
+    if (error.status !== 75) throw error
+    process.exitCode = 75
   } finally {
     // Only this request's private staging files. Cached fields are siblings.
     rmSync(dir, { recursive: true, force: true })
@@ -128,7 +131,13 @@ async function main() {
         if (existsSync(cached)) console.warn('Repairing invalid raw terrain prediction', cached)
         const raw = join(dir, key + '.tmp')
         const backend = device === 'cpu' ? [] : local ? ['full', device] : [device]
-        run(python, generator, model, guide, raw, ...backend)
+        if (device === 'cuda' && a['gpu-budget']) {
+          // The allocating process sees the selected GPU even behind a
+          // launcher that changes visibility. Keep policy out of raw keys.
+          const guard = fileURLToPath(new URL('gpu_budget.py', import.meta.url))
+          execFileSync(python, [guard, a['gpu-budget'], a['gpu-reserve'] ?? '512',
+            script(root, generator), model, guide, raw, ...backend], { env, stdio: 'inherit' })
+        } else run(python, generator, model, guide, raw, ...backend)
         if (!local) run(process.execPath, 'check-cube.js', guide, raw)
         const bytes = readFileSync(raw)
         if (bytes.length !== size) throw Error('Incomplete prediction')

@@ -21,8 +21,10 @@ SETTINGS = {
     'limit': ('SPLATIVERSE_TERRAIN_CACHE_MIB', 8192, 1),
     'reserve': ('SPLATIVERSE_TERRAIN_FREE_MIB', 20480, 0),
     'target': ('SPLATIVERSE_TERRAIN_LOW_PERCENT', 80, 1),
+    'ram': ('SPLATIVERSE_TERRAIN_RAM_MIB', 6144, 1),
+    'vram': ('SPLATIVERSE_TERRAIN_VRAM_MIB', 4608, 1),
 }
-USAGE = 'Use cache config, cache get KEY, cache set limit 8GiB reserve 20GiB target 80, or cache unset KEY.'
+USAGE = 'Use cache config, cache get KEY, cache set limit 8GiB reserve 20GiB target 80 ram 6GiB vram 4608MiB, or cache unset KEY.'
 
 
 def checked(key, value):
@@ -72,8 +74,13 @@ def effective(saved):
 
 
 def limits(root):
+    return budgets(root)[0]
+
+
+def budgets(root):
     values, _ = effective(read_settings(root / '.limits.json'))
-    return values['limit'] * MIB, values['reserve'] * MIB, values['target']
+    disk = values['limit'] * MIB, values['reserve'] * MIB, values['target']
+    return disk, values['ram'], values['vram']
 
 
 def configure(root, action, args):
@@ -108,7 +115,8 @@ def configure(root, action, args):
         parts.append(f'{key} {value}{unit} ({source})')
     summary = 'Terrain cache ' + ', '.join(parts) + '.'
     details = dict(quotaBytes=values['limit'] * MIB, reserveBytes=values['reserve'] * MIB,
-                   lowPercent=values['target'], sources=sources, saved=saved)
+                   lowPercent=values['target'], ramBytes=values['ram'] * MIB,
+                   vramBytes=values['vram'] * MIB, sources=sources, saved=saved)
     if args and len(args) <= 2:
         key = args[0]
         unit = '%' if key == 'target' else 'MiB'

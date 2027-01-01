@@ -103,10 +103,56 @@ def resident_kib(pid):
         return 0
 
 
+class MemoryPressure(RuntimeError):
+    """Current policy cannot admit or finish a cold job."""
+
+
+def available_mib():
+    # Linux reports reclaimable file pages in MemAvailable. Also respect
+    # any tighter memory.max on the process's cgroup v2 hierarchy.
+    available = None
+    try:
+        for line in Path('/proc/meminfo').read_text().splitlines():
+            if line.startswith('MemAvailable:'):
+                available = int(line.split()[1]) // 1024
+        root = Path('/sys/fs/cgroup')
+        for entry in Path('/proc/self/cgroup').read_text().splitlines():
+            if not entry.startswith('0::/'):
+                continue
+            path = root / entry[4:]
+            if '..' in path.parts:
+                path = root
+            while path.is_relative_to(root):
+                bound = path / 'memory.max'
+                if bound.is_file() and (limit := bound.read_text().strip()) != 'max':
+                    space = (int(limit) - int((path / 'memory.current').read_text())) // store.MIB
+                    available = space if available is None else min(available, space)
+                path = path.parent
+    except (OSError, ValueError, IndexError):
+        pass
+    return available
+
+
+def admit(stage, ram, vram):
+    # Sampled peaks include Node and the child runner. Keep more room
+    # for unrequested neighbours than for the requested destination.
+    need = 2304 if stage == 'global' else 4096
+    gpu_need = 768 if stage == 'global' else 4096
+    if ram < need:
+        raise MemoryPressure(f'{stage} needs {need} MiB RAM, cache.ram is {ram} MiB')
+    if os.environ.get('SPLATIVERSE_TERRAIN_GPU') and vram < gpu_need:
+        raise MemoryPressure(f'{stage} needs {gpu_need} MiB VRAM, cache.vram is {vram} MiB')
+    available = available_mib()
+    margin = 2048 if stage in SPECULATIVE else 512
+    if available is not None and available < need + margin:
+        raise MemoryPressure(f'{stage} needs {need + margin} MiB available RAM, found {available} MiB')
+
+
 def produce(root, session, cache, request, stage, stopped):
     key = request[stage]
     height = request['height']
     start = time.monotonic()
+    _, ram, vram = store.budgets(cache.parent)
     with tempfile.TemporaryDirectory(dir=cache) as tmp:
         survey = Path(tmp) / 'next.survey'
         source = Path(tmp) / 'planet.height'
@@ -114,7 +160,8 @@ def produce(root, session, cache, request, stage, stopped):
         args = ['node', str(GENERATOR), '--studies', str(root), '--height', str(source),
                 '--cache', str(cache / 'fields'), '--out', str(survey), '--scratch', tmp]
         if gpu := os.environ.get('SPLATIVERSE_TERRAIN_GPU'):
-            args.extend(['--device', 'cuda', '--python', gpu])
+            args.extend(['--device', 'cuda', '--python', gpu, '--gpu-budget', str(vram),
+                         '--gpu-reserve', '2048' if stage in SPECULATIVE else '512'])
         if stage != 'global':
             site = request[{'local': 'site', 'neighbor': 'nextSite'}.get(stage, stage + 'Site')]
             args.append('--site=' + ','.join(map(str, site)))
@@ -124,12 +171,16 @@ def produce(root, session, cache, request, stage, stopped):
             try:
                 while proc.poll() is None:
                     peak = max(peak, resident_kib(proc.pid))
+                    if peak > ram * 1024:
+                        raise MemoryPressure(f'Producer exceeded cache.ram ({ram} MiB)')
                     if stopped(0.25):
                         return
                     current = latest(session)
                     if current and not wanted(current, request, stage):
                         print('Superseded', key, flush=True)
                         return
+                if proc.returncode == 75:
+                    raise MemoryPressure('Insufficient free VRAM or Torch allocation budget')
                 if proc.returncode:
                     raise RuntimeError(f'generator exited {proc.returncode}')
                 digest = publish(cache, request, stage, survey)
@@ -176,7 +227,7 @@ def serve(root, session, cache, stopped):
                 if not request:
                     continue
                 if request == last:
-                    if deferred is None or deferred == store.limits(root_dir):
+                    if deferred is None or deferred == store.budgets(root_dir):
                         continue
                     # Restart the visit through all stages, including later polls.
                     active = last = None
@@ -212,9 +263,10 @@ def serve(root, session, cache, stopped):
                         # and temporary guides before starting Node or Torch.
                         reserve = (12 if stage == 'global' else 32) * store.MIB
                         keep = {v['digest'] for v in results.values()}
-                        policy = store.limits(root_dir)
+                        policy = store.budgets(root_dir)
+                        admit(stage, *policy[1:])
                         ok, _ = store.trim(root_dir, reserve, protect=keep, speculative=stage in SPECULATIVE,
-                                           policy=policy)
+                                           policy=policy[0])
                         if not ok:
                             deferred = policy
                             report(session, request, 'deferred', results, stage=stage,
@@ -251,6 +303,11 @@ def serve(root, session, cache, stopped):
                 else:
                     report(session, request, 'ready', results)
                     last = request
+            except MemoryPressure as error:
+                last, deferred = request, policy
+                print('Terrain memory deferred', error, flush=True)
+                report(session, request, 'deferred', results, stage=stage,
+                       error=f'{error}. Keeping the selected terrain.')
             except (OSError, ValueError, RuntimeError, KeyError, TypeError, IndexError) as error:
                 print('Terrain preparation failed', error, flush=True)
                 deferred = None

@@ -343,10 +343,13 @@ impl Diffusion {
                 return Err(Invalid("diffusion tangent frame"));
             }
         }
-        let mut planes: Vec<_> = data[end + 1..]
-            .chunks_exact(4)
-            .map(|v| f32::from_le_bytes(v.try_into().unwrap()))
-            .collect();
+        let extra = if header.axes.is_some() { LOCAL } else { 0 };
+        let mut planes = Vec::with_capacity(count + extra);
+        planes.extend(
+            data[end + 1..]
+                .chunks_exact(4)
+                .map(|v| f32::from_le_bytes(v.try_into().unwrap())),
+        );
         if !planes.iter().all(|v| v.is_finite() && v.abs() <= 1e6)
             || (header.axes.is_some()
                 && !planes[CUBE + LOCAL..]
@@ -357,11 +360,18 @@ impl Diffusion {
         }
         if header.axes.is_some() {
             // Keep-coast target from the same fixed 65-tap tent as Planet Lab.
-            let raw = &planes[CUBE..CUBE + LOCAL];
-            let base = blur(&blur(&blur(&blur(raw))));
-            let residual: Vec<_> = raw.iter().zip(base).map(|(a, b)| a - b).collect();
-            planes.reserve_exact(LOCAL);
-            planes.extend(residual);
+            // Alternate between the final residual plane and one scratch plane.
+            planes.resize(count + LOCAL, 0.);
+            let (source, residual) = planes.split_at_mut(count);
+            let raw = &source[CUBE..CUBE + LOCAL];
+            let mut scratch = vec![0.; LOCAL];
+            blur(raw, &mut scratch);
+            blur(&scratch, residual);
+            blur(residual, &mut scratch);
+            blur(&scratch, residual);
+            for (v, &h) in residual.iter_mut().zip(raw) {
+                *v = h - *v;
+            }
         }
         Ok(Self {
             support: None,
@@ -584,8 +594,7 @@ fn cubic(f: impl Fn(usize) -> f64, t: f64) -> f64 {
     b + 0.5 * t * (c - a + t * (2. * a - 5. * b + 4. * c - d + t * (3. * (b - c) + d - a)))
 }
 
-fn blur(src: &[f32]) -> Vec<f32> {
-    let mut out = vec![0.; LOCAL];
+fn blur(src: &[f32], out: &mut [f32]) {
     for y in 0..1024 {
         let at = |x: i32| src[y * 1024 + x.clamp(0, 1023) as usize] as f64;
         let mut sum: f64 = (-32..=32).map(at).sum();
@@ -594,7 +603,6 @@ fn blur(src: &[f32]) -> Vec<f32> {
             sum += at(x as i32 + 33) - at(x as i32 - 32);
         }
     }
-    out
 }
 
 #[cfg(test)]

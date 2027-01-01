@@ -220,11 +220,11 @@ Splat and the background worker share one budget per cache root across
 all bodies, CPU and GPU runs and previous generator versions.
 `cache config` reports current values and sources. Use `get cache.limit`,
 `set cache.limit 16GiB` and `unset cache.limit` for one property.
-The same verbs work with `cache.reserve` and `cache.target`. From a shell,
+They also work with `cache.reserve`, `cache.target`, `cache.ram` and `cache.vram`. From a shell,
 try `./splat cache get limit --json`. For a group of changes, try
 `cache set limit 16GiB reserve 24GiB target 75` or change one pair at
 a time. Whole sizes default to MiB. `cache reset limit` clears one
-setting and `cache reset` clears all three. Use `./splat cache config
+setting and `cache reset` clears all saved limits. Use `./splat cache config
 --json` from a shell for effective byte counts and saved MiB values.
 
 Each update atomically replaces `.limits.json` at the cache root.
@@ -238,6 +238,31 @@ values in the process where they are set.
 | `SPLATIVERSE_TERRAIN_CACHE_MIB` | 8192 | Maximum managed storage in MiB |
 | `SPLATIVERSE_TERRAIN_FREE_MIB` | 20480 | Reserve free filesystem space in MiB |
 | `SPLATIVERSE_TERRAIN_LOW_PERCENT` | 80 | Cleanup target as a percentage of the maximum, 1–99 |
+| `SPLATIVERSE_TERRAIN_RAM_MIB` | 6144 | Sampled generation process tree RSS threshold in MiB |
+| `SPLATIVERSE_TERRAIN_VRAM_MIB` | 4608 | Torch allocator ceiling for one prediction in MiB |
+
+The producer checks immutable cache hits before applying memory limits.
+For a missing survey, the initial admission estimates in MiB are
+
+| Work | Host | Device for GPU mode |
+| --- | ---: | ---: |
+| Global guide | 2304 | 768 |
+| Local survey or neighbour | 4096 | 4096 |
+
+These estimates include headroom over measured Q8 peaks on the test
+machine. The worker also leaves 512 MiB of available space on each
+resource for requested work, or 2048 MiB for speculative work. It
+uses Linux MemAvailable and readable cgroup v2 limits for RAM. The
+inference process checks its own visible GPU before loading the model.
+Torch caps its caching allocator. Driver and other process allocations
+remain outside that cap. The worker samples the summed RSS of Node
+and its children every 250 ms and cancels the process group on excess.
+Shared pages may be counted twice and shorter peaks can escape sampling.
+
+A refusal leaves the selected survey intact. Check `tool terrain-status`.
+A new visit or a change to the effective budgets retries deferred work.
+An ordinary generator error needs a new visit. These settings do not
+control Ray's own tile retention or scene allocations.
 
 Run `cache status`, `cache verify` or `cache prune` in a session. The
 shell equivalents start with `./splat cache` and also accept `--json`.
