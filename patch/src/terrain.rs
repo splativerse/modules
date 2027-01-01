@@ -50,12 +50,14 @@ pub fn sample(owner: u64, q: Query) -> Result<Value, Invalid> {
     )
 }
 
-use planet::conditions::{BodyClimate, Climate, Conditions};
+use planet::conditions::{BodyClimate, Climate, Conditions, Reservoir};
 
 #[derive(Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct Forcing {
     climate: Climate,
+    #[serde(default)]
+    reservoir: Reservoir,
     epoch_tick: u32,
     #[serde(default)]
     probe_id: u32,
@@ -80,16 +82,23 @@ enum ClimateSource {
 
 // One absolute snapshot per worker, independent of camera and mesh residency.
 // Tick progression is external. Rebuilding after a seek does not need history.
-static FIELD: Mutex<Option<(String, Climate, Arc<Conditions>)>> = Mutex::new(None);
-fn field(terrain: &Terrain, climate: Climate, tick: u32) -> Result<Arc<Conditions>, Invalid> {
+static FIELD: Mutex<Option<(String, Climate, Reservoir, Arc<Conditions>)>> = Mutex::new(None);
+fn field(
+    terrain: &Terrain,
+    climate: Climate,
+    reservoir: Reservoir,
+    tick: u32,
+) -> Result<Arc<Conditions>, Invalid> {
     let mut slot = FIELD.lock().map_err(|_| Invalid("weather cache"))?;
-    if let Some((id, config, c)) = slot.as_ref() {
-        if id == terrain.id() && *config == climate && c.tick() == tick {
+    if let Some((id, config, model, c)) = slot.as_ref() {
+        if id == terrain.id() && *config == climate && *model == reservoir && c.tick() == tick {
             return Ok(c.clone());
         }
     }
-    let c = Arc::new(Conditions::generate(terrain, climate, tick)?);
-    *slot = Some((terrain.id().into(), climate, c.clone()));
+    let c = Arc::new(Conditions::with_reservoir(
+        terrain, climate, tick, reservoir,
+    )?);
+    *slot = Some((terrain.id().into(), climate, reservoir, c.clone()));
     Ok(c)
 }
 
@@ -101,6 +110,7 @@ pub fn conditions(owner: u64, q: FieldQuery) -> Result<Value, Invalid> {
                 climate: body
                     .resolve(owner, q.recipe.radius_km)
                     .ok_or(Invalid("invalid body rotation"))?,
+                reservoir: Reservoir::AirTemperature,
                 epoch_tick: 0,
                 probe_id: 0,
             },
@@ -113,7 +123,7 @@ pub fn conditions(owner: u64, q: FieldQuery) -> Result<Value, Invalid> {
     }
     let tick = tick as u32;
     let terrain = resolve(owner, q.recipe)?;
-    let c = field(&terrain, f.climate, tick)?;
+    let c = field(&terrain, f.climate, f.reservoir, tick)?;
     // Stable observer probe slot. Direction is deliberately independent of
     // the seed, as for Planet Lab's parcelAt(id, direction).
     let probe = c.observe(f.probe_id, q.up)?;
@@ -125,6 +135,9 @@ pub fn conditions(owner: u64, q: FieldQuery) -> Result<Value, Invalid> {
     if let Some(anchor) = q.anchor {
         result["grid"] = json!({"version":2,"condensates":[planet::conditions::LOWER,planet::conditions::UPPER],"revision":c.revision,"tick":tick,"heightPerSqrtEnergy":c.height_per_sqrt_energy(),"swellLengthM":Conditions::WAVELENGTH_M,"surfaceWind":Conditions::SURFACE_WIND,
             "anchor":anchor,"detail":c.detail(anchor)?,"rows":c.rows()});
+        if f.reservoir == Reservoir::AirTemperature {
+            result["grid"]["seaIce"] = json!(c.sea_ice());
+        }
     }
     Ok(result)
 }

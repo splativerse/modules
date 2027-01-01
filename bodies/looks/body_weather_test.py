@@ -7,7 +7,7 @@ import subprocess
 import sys
 
 system, looks, sample, scenes = sys.argv[1:]
-forms = "planet bare ice ground landforms sea height-source-v1 height-source-radius-v1 weather-grid-v2\nsun toward"
+forms = "planet bare ice ground landforms sea height-source-v1 height-source-radius-v1 weather-grid-v2 weather-sea-ice-v1\nsun toward"
 env = os.environ.copy()
 for key in ("SPLATIVERSE_REGION_WORKER", "SPLATIVERSE_PLANET_RELIEF"):
     env.pop(key, None)
@@ -50,6 +50,17 @@ for seed in (704, 17305):
     grid = doc["files"]["planet.conditions"].encode()
     assert json.loads(grid)["revision"] == doc["weatherSource"] == field["revision"]
     assert hashlib.sha256(grid).hexdigest() in doc["scene"]
+    assert field["forcing"]["reservoir"] == "airTemperature"
+    packet = json.loads(grid)
+    ice = packet["seaIce"]
+    assert len(ice) == 128 * 65
+    wet = [row[15] for row in packet["rows"]]
+    assert all(0 <= f <= w for f, w in zip(ice, wet, strict=True))
+    assert any(w and f == 0 for f,w in zip(ice,wet))
+    if seed == 704:
+        assert any(f == 1 for f in ice) and any(0 < f < 1 for f in ice)
+        assert all(not any(row[7:15]) for f,row in zip(ice,packet["rows"]) if f == 1)
+    print(seed, "ice / wet sites", sum(ice), sum(wet))
     climate = field["forcing"]["climate"]
     seeds.add(climate["seed"])
     assert math.isclose(climate["temperatureC"], host["warmth"]["value"] - 273.15)
@@ -60,6 +71,7 @@ for seed in (704, 17305):
     future = query(rows, tick=1000001)["patch"]
     assert future["tick"] == 1000001 and future["revision"] != field["revision"]
     assert future["terrain"] == field["terrain"] and query(rows)["patch"] == field
+    render(rows, forms.replace("weather-sea-ice-v1", ""), b"weather-sea-ice-v1")
     render(rows, forms.replace("height-source-radius-v1", ""), b"height-source-radius-v1")
     assert query(rows, recipe=dict(recipe, coverage=50))["status"] == "unsupported"
 assert len(seeds) == 2

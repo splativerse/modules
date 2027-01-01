@@ -23,6 +23,14 @@ fn cold_seek_and_inputs() {
     assert_ne!(a.air, b.air);
     assert_eq!(a.air, c.air);
     assert_eq!(a.history, c.history);
+    assert_eq!(a.daily_c, c.daily_c);
+    assert_ne!(a.daily_c, b.daily_c);
+    let start = at(0);
+    let next = at(1);
+    for (i, t) in start.daily_c.iter().enumerate() {
+        assert_eq!(*t, start.air[i][3]);
+        assert!((next.daily_c[i] - 0.5 * (*t + next.air[i][3])).abs() < 1e-5);
+    }
     let seeded = Climate {
         seed: 312,
         ..climate

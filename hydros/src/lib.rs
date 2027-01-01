@@ -1,14 +1,32 @@
 //! Wind-driven surface transport and the eight-direction swell model.
-//! Water reservoirs with prescribed thermal bands, no seasonal deposits.
+//! Water reservoirs driven by air temperature or prescribed control bands.
 use std::f64::consts::PI;
 use weather_grid::*;
 
+// Estimate the fraction of the cell frozen around the fresh water
+// freezing point. The two-degree band models unresolved variation.
+// Warm and cold water use the same transfer measurements as the control.
+fn reservoir(temp_c: f32) -> [f32; 4] {
+    let t = ((1. - temp_c) / 2.).clamp(0., 1.);
+    let ice = t * t * (3. - 2. * t);
+    let k = 273.15 + temp_c.max(0.);
+    let blend = ((k - COLD[3]) / (WARM[3] - COLD[3])).clamp(0., 1.);
+    let transfer = |i: usize| (1. - ice) * (COLD[i] + blend * (WARM[i] - COLD[i]));
+    [ice, transfer(1), transfer(2), k]
+}
+
+const WARM: [f32; 4] = [0., 0.21873434, 0.75800323, 300.06055];
+const COLD: [f32; 4] = [0., 0.039809965, 0.36309007, 280.33664];
+
 // wet fraction, ice, height km, evaporation kg/m², supply, humid fetch,
 // orographic rise km, liquid K, current xyz m/s.
-pub fn surface(boundary: impl Iterator<Item = (bool, f32)>, wind: &Wind, dry: bool) -> Grid<11> {
-    // Hydros reservoir inputs (ice fraction, evaporation, supply, temperature).
-    const WARM: [f32; 4] = [0., 0.21873434, 0.75800323, 300.06055];
-    const COLD: [f32; 4] = [0., 0.039809965, 0.36309007, 280.33664];
+pub fn surface(
+    boundary: impl Iterator<Item = (bool, f32)>,
+    wind: &Wind,
+    dry: bool,
+    thermal: bool,
+) -> Grid<11> {
+    // Prescribed Planet Lab reference reservoir.
     const ICE: [f32; 4] = [0.99201363, 0.00913872, 0.00092420215, 273.15];
     let mut ground: Grid<11> = boundary
         .enumerate()
@@ -18,7 +36,9 @@ pub fn surface(boundary: impl Iterator<Item = (bool, f32)>, wind: &Wind, dry: bo
             if wet && !dry {
                 let lat = point(i).y.abs();
                 g[0] = 1.;
-                [g[1], g[3], g[4], g[7]] = if lat > 0.84 {
+                [g[1], g[3], g[4], g[7]] = if thermal {
+                    reservoir(wind.daily_c[i])
+                } else if lat > 0.84 {
                     ICE
                 } else if lat > 0.48 {
                     COLD
@@ -45,7 +65,12 @@ pub fn surface(boundary: impl Iterator<Item = (bool, f32)>, wind: &Wind, dry: bo
                     break;
                 }
                 for k in [3, 4, 7] {
-                    g[k] = (0.3 * source[i][k] as f64 + 0.7 * s[k] / s[0]) as f32;
+                    let open = if thermal && k != 7 {
+                        1. - g[1] as f64
+                    } else {
+                        1.
+                    };
+                    g[k] = (0.3 * source[i][k] as f64 + 0.7 * open * s[k] / s[0]) as f32;
                 }
                 g[8..].copy_from_slice(&(current * (t / 8.)).as_vec3().to_array());
             }

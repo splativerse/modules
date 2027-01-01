@@ -208,6 +208,9 @@ impl Flow {
         }
         frames
     }
+    fn temperature(&self, p: V, heat: f64) -> f64 {
+        (self.config.temperature_c + heat * 7. - 16. * p.y * p.y).clamp(-5., 38.)
+    }
     fn diagnose(&self, raw: &Grid<5>, speed: f64) -> Grid<9> {
         self.points
             .iter()
@@ -231,8 +234,7 @@ impl Flow {
                 let front = (gradient.sqrt() * 1.35).min(1.) * (-12. * heat * heat).exp();
                 let convergence = (-div * 8.).clamp(-1., 1.);
                 let shear = (0.35 + 4.1 * front + V::new(x, y, z).length() * 35.).min(8.);
-                let temp =
-                    (self.config.temperature_c + heat * 7. - 16. * p.y * p.y).clamp(-5., 38.);
+                let temp = self.temperature(p, heat);
                 let rh = (self.config.humidity
                     * (0.85 + 0.25 * moisture + 0.14 * front + 0.055 * convergence))
                     .clamp(0., 100.);
@@ -295,6 +297,36 @@ impl Climate {
         let frames = flow.snapshots(t);
         let speed = radius_m / SECONDS;
         let air = flow.diagnose(frames.last()?, speed);
+        // Six-hour snapshots plus the requested instant, which may be
+        // between them. Integrate the actual time spans, including the
+        // partial first interval. No state from the last seek is needed.
+        let mut daily_c = vec![0.; COUNT];
+        let mut previous = frames.len() - 1;
+        let mut span = 0;
+        for j in (0..previous).rev() {
+            if frames[j].is_empty() {
+                continue;
+            }
+            let dt = (previous - j).min(8 - span);
+            let f = dt as f64 / (previous - j) as f64;
+            for (i, sum) in daily_c.iter_mut().enumerate() {
+                let now = flow.temperature(flow.points[i], frames[previous][i][3] as f64);
+                let then = flow.temperature(flow.points[i], frames[j][i][3] as f64);
+                *sum += (dt as f64 * (now + 0.5 * f * (then - now))) as f32;
+            }
+            span += dt;
+            if span == 8 {
+                break;
+            }
+            previous = j;
+        }
+        for (i, sum) in daily_c.iter_mut().enumerate() {
+            *sum = if span == 0 {
+                air[i][3]
+            } else {
+                *sum / span as f32
+            };
+        }
         let mix = |a: &Grid<5>, b: &Grid<5>, f: f64| -> Grid<3> {
             a.iter()
                 .zip(b)
@@ -328,6 +360,7 @@ impl Climate {
         Some(Wind {
             air,
             daily,
+            daily_c,
             history,
             storms,
             tick,

@@ -212,7 +212,7 @@ int main(int argc, char** argv) {
     auto fragments = looks::Fragments::Unsupported;
     bool stream = false, signedHeights = false;
 #ifdef BODIES_HAS_HEIGHT_SOURCE
-    bool scaledHeights = false, weatherGrid = false;
+    bool scaledHeights = false, weatherGrid = false, regionalIce = false;
 #endif
     looks::StreamFeatures features;
 #ifdef BODIES_HAS_PLACEMENT
@@ -232,6 +232,7 @@ int main(int argc, char** argv) {
                 && !qEnvironmentVariableIsEmpty("SPLATIVERSE_REGION_WORKER");
 #ifdef BODIES_HAS_HEIGHT_SOURCE
             weatherGrid = module.supports("ray","planet",{"weather-grid-v2"});
+            regionalIce = module.supports("ray","planet",{"weather-sea-ice-v1"});
             scaledHeights = module.supports("ray","planet",{"height-source-radius-v1"});
 #endif
             signedHeights = module.supports("ray","planet",{"height-source-v1"});
@@ -385,6 +386,8 @@ int main(int argc, char** argv) {
                 }
                 if (!grid.isEmpty()) {
                     if (!weatherGrid) return fail("Planet weather requires Ray weather-grid-v2");
+                    if (grid.contains("seaIce") && !regionalIce)
+                        return fail("Planet reservoir requires Ray weather-sea-ice-v1");
                     const auto bytes=QJsonDocument(grid).toJson(QJsonDocument::Compact);
                     wish.weatherRevision=QString::fromLatin1(QCryptographicHash::hash(bytes,QCryptographicHash::Sha256).toHex());
                     files["planet.conditions"]=QString::fromUtf8(bytes);

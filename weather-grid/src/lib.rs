@@ -36,6 +36,8 @@ pub fn sample<const N: usize>(grid: &[[f32; N]], p: V) -> [f64; N] {
 pub struct Wind {
     pub air: Grid<9>,
     pub daily: Grid<3>,
+    /// Mean near-surface air temperature over the available last 24 h.
+    pub daily_c: Vec<f32>,
     pub history: [Grid<3>; 8],
     pub storms: Vec<[f64; 6]>,
     pub tick: u32,

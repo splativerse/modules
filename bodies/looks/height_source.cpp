@@ -50,6 +50,8 @@ QJsonObject heightSource(const QJsonArray& bodies, const QJsonObject& kept, cons
         grid=patch::invoke(offer["owner"].toString().toULongLong(),
                            {{"op","conditions"},{"forcing",field["forcing"]},{"recipe",offer["recipe"]},{"up",offer["up"]},
                             {"seconds",seconds},{"anchor",anchor}})["grid"].toObject();
+        if (grid.contains("seaIce"))
+            grid["iceReflectance"]=QJsonArray{iceReflectance[0],iceReflectance[1],iceReflectance[2]};
         if (field["terrain"]!=offer["terrain"] || grid.isEmpty() || field["revision"]!=grid["revision"])
             throw std::invalid_argument("planet.conditions and surface snapshot disagree");
     }

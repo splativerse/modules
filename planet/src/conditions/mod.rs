@@ -28,6 +28,9 @@ pub struct Parcel {
 #[derive(serde::Serialize, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct Water {
+    pub ice_fraction: f64,
+    pub supply: f64,
+    pub temperature_k: f64,
     pub current_ms: [f64; 3],
     pub wind_sea_jm2: f64,
     pub swell_jm2: f64,
@@ -38,6 +41,15 @@ pub struct Water {
 pub struct Observation {
     pub water: Option<Water>,
     pub parcel: Parcel,
+}
+
+/// Boundary condition for the water reservoir.
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Reservoir {
+    #[default]
+    Prescribed,
+    AirTemperature,
 }
 
 /// One self-contained weather snapshot. Public directions and vectors are
@@ -55,20 +67,41 @@ fn axes(p: V) -> V {
 }
 impl Conditions {
     pub fn generate(terrain: &Terrain, climate: Climate, tick: u32) -> Result<Self, Invalid> {
-        Self::build(terrain, climate, tick, false)
+        Self::build(terrain, climate, tick, false, Reservoir::AirTemperature)
     }
-    fn build(terrain: &Terrain, climate: Climate, tick: u32, dry: bool) -> Result<Self, Invalid> {
+    pub fn with_reservoir(
+        terrain: &Terrain,
+        climate: Climate,
+        tick: u32,
+        reservoir: Reservoir,
+    ) -> Result<Self, Invalid> {
+        Self::build(terrain, climate, tick, false, reservoir)
+    }
+    fn build(
+        terrain: &Terrain,
+        climate: Climate,
+        tick: u32,
+        dry: bool,
+        reservoir: Reservoir,
+    ) -> Result<Self, Invalid> {
         let wind = climate
             .generate(terrain.recipe.radius_km * 1000., tick)
             .ok_or(Invalid("unsupported water atmosphere"))?;
-        let ground = hydros::surface(terrain.boundary(), &wind, dry);
+        let thermal = reservoir == Reservoir::AirTemperature;
+        let ground = hydros::surface(terrain.boundary(), &wind, dry, thermal);
         let waves = (!dry).then(|| hydros::waves(&ground, &wind));
         let sky = atmos::Sky::new(&wind);
         let upper = sky.upper(&wind, &ground);
         let revision = format!(
             "planet-water-air-v3/{}/{}/{}/{}",
             terrain.id(),
-            if dry { "dry" } else { "mixed" },
+            if dry {
+                "dry"
+            } else if thermal {
+                "thermal-v1"
+            } else {
+                "mixed"
+            },
             format_args!("{:x}", Sha256::digest(climate.identity())),
             wind.tick
         );
@@ -120,9 +153,13 @@ impl Conditions {
             if wet < 0.5 {
                 return None;
             }
-            let current = V::from_slice(&sample(&self.ground, p)[8..]);
+            let ground = sample(&self.ground, p);
+            let current = V::from_slice(&ground[8..]);
             let flux = V::from_slice(&a[2..]) / wet;
             Some(Water {
+                ice_fraction: (ground[1] / wet).clamp(0., 1.),
+                temperature_k: ground[7] / wet,
+                supply: ground[4] / wet,
                 current_ms: axes(current).to_array(),
                 wind_sea_jm2: a[0] / wet,
                 swell_jm2: a[1] / wet,
@@ -231,6 +268,11 @@ impl Conditions {
             })
             .collect()
     }
+    /// Ice-covered area per cell. Divide by the interpolated wet area
+    /// only after filtering, so a coastline does not dilute the ice.
+    pub fn sea_ice(&self) -> Vec<f32> {
+        self.ground.iter().map(|row| row[1]).collect()
+    }
     pub fn tick(&self) -> u32 {
         self.wind.tick
     }
@@ -276,6 +318,56 @@ mod tests {
         assert!(worst.iter().all(|&x| x < 0.00001));
     }
     #[test]
+    fn reservoir_tracks_air_and_replays_after_seek() {
+        let terrain = Planet::generate(
+            7,
+            Source {
+                recipe: crate::Recipe::from_body(7, 5100., 0.61).unwrap(),
+                relief: None,
+            },
+        )
+        .unwrap();
+        let climate = Climate {
+            temperature_c: 4.,
+            ..reference_climate()
+        };
+        let at = |tick| Conditions::generate(&terrain, climate, tick).unwrap();
+        let a = at(31);
+        let other = at(1_000_001);
+        let b = at(31);
+        let control =
+            Conditions::with_reservoir(&terrain, climate, 31, Reservoir::Prescribed).unwrap();
+        assert_eq!(a.revision, b.revision);
+        assert_eq!(a.sea_ice(), b.sea_ice());
+        assert_eq!(a.rows(), b.rows());
+        assert_ne!(a.sea_ice(), other.sea_ice());
+        assert_ne!(a.revision, control.revision);
+        assert_eq!(a.wind.air, control.wind.air);
+        assert_ne!(a.upper, control.upper);
+        assert_ne!(a.ground, control.ground);
+        let mut open = 0;
+        let mut packed = 0;
+        let mut mixed = 0;
+        for (i, g) in a.ground.iter().enumerate() {
+            if g[0] == 0. {
+                assert_eq!((g[1], g[4]), (0., 0.));
+            } else if g[1] == 1. {
+                packed += 1;
+                assert_eq!((g[3], g[4]), (0., 0.));
+                assert_eq!(&g[8..], &[0.; 3]);
+                assert_eq!(&a.waves.as_ref().unwrap()[i][..5], &[0.; 5]);
+            } else if g[1] == 0. {
+                open += 1;
+                assert!(g[3] > 0. && g[4] > 0.);
+            } else {
+                mixed += 1;
+                assert!((0.0..1.0).contains(&g[1]));
+            }
+        }
+        eprintln!("reservoir open {open}, partial {mixed}, frozen {packed}");
+        assert!(open > 0 && mixed > 0 && packed > 0);
+    }
+    #[test]
     fn longitude_wrap_and_poles() {
         let grid: Grid<3> = (0..COUNT).map(|i| point(i).as_vec3().to_array()).collect();
         for p in [V::Y, -V::Y, V::X, -V::X, V::Z, -V::Z] {
@@ -313,7 +405,14 @@ mod tests {
                 serde_json::from_slice(&std::fs::read(control.join("manifest.json")).unwrap())
                     .unwrap();
             for (index, side) in ["left", "right"].into_iter().enumerate() {
-                let c = Conditions::build(&terrain, reference_climate(), tick, index == 0).unwrap();
+                let c = Conditions::build(
+                    &terrain,
+                    reference_climate(),
+                    tick,
+                    index == 0,
+                    Reservoir::Prescribed,
+                )
+                .unwrap();
                 compare(&control, "fluid", &c.wind.air);
                 compare(&control, &format!("{side}-surface"), &c.ground);
                 compare(&control, &format!("{side}-upper"), &c.upper);

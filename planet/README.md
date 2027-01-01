@@ -131,6 +131,26 @@ scales. Tilt above 90° reverses jet and spin signs. These are model
 assumptions. The epoch starts at tick zero and each step is three hours.
 No separate reference fixture supplies winds or geography.
 
+For a generated body the resolved forcing carries
+`"reservoir":"airTemperature"`. Atmos integrates up to 24 hours of
+near-surface temperature from six-hour history samples and the requested
+instant. At tick zero it uses the instantaneous value. Hydros estimates
+open water above +1 °C and complete cover below −1 °C with a smooth
+transition. It interpolates the prescribed cold and warm water transfer
+values by temperature. Ice reduces evaporation and moisture supply and
+limits currents, local wind sea and incoming swell. This is a bounded
+approximation with no stored ice mass, salinity or seasonal heat budget.
+
+Read `observation.water.iceFraction`, `temperatureK`, `supply` and
+`hsM` on a wet sample. Supply is a unitless moisture contribution.
+Atmos uses upwind moisture in the cloud calculation. Looks requires
+`weather-sea-ice-v1` and supplies the same diffuse reflectance as its
+solid water scenes. Ray receives the ice area and the wet area separately.
+At seed 704 on p2, sample longitude 84.375° E at latitudes 22.5°,
+28.125° and 33.75° N at tick zero to see open, partial and complete
+cover. The entire sea on p4 is solid. It stays outside this water and air
+model.
+
 The inspector distinguishes unsupported dry surfaces, frozen seas and
 other condensates from inapplicable gas envelopes and lost atmospheres.
 Missing observations retain their reason. Run the `looks-body-weather`
@@ -180,9 +200,11 @@ finer inset at the requested site. The worker caches one snapshot.
 Reconstruction is independent of playback history. No wind input files or
 Studies installation are used during playback.
 
-This solver covers water in air with prescribed reservoir temperatures
-and ice bands. Climate inputs are explicit profile values. Rotation,
-alternate condensates and gas giants still need separate validation.
+The explicit control defaults to `"reservoir":"prescribed"` for the
+Studies thermal bands. Select `"reservoir":"airTemperature"` to use
+the temperature model instead. The selection is part of the cache key
+and weather revision. The terrain does not depend on this choice.
+Alternate condensates and gas giants still need separate validation.
 The lower water column includes fractional cover, base, depth, optical
 depth, relative condensate centroid, free rise and outflow spread. The
 centroid is the first vertical moment of the same condensate path used
