@@ -82,6 +82,17 @@ class Predictions(unittest.TestCase):
         with patch.object(producer, "produce", generate or self.produce):
             producer.serve(self.folder, self.folder, self.folder, stopped)
 
+    def test_bindings(self):
+        self.serve()
+        status = self.status()
+        target = status["bindings"]
+        self.assertEqual(target["selected"], "joined")
+        self.assertEqual(target["neighborDigest"], status["results"]["neighbor"]["digest"])
+        self.assertEqual(target["selectedDigest"], status["results"]["local"]["digest"])
+        self.assertEqual(producer.bindings(dict(self.request, **target), status["results"]), target)
+        self.assertFalse(producer.bindings(dict(self.request, side="3"*64), status["results"]))
+        self.assertEqual(producer.bindings({"global":"g"}, status["results"])["selected"], "global")
+
     def test_publish_resume_repair(self):
         self.serve()
         self.assertEqual(self.jobs, ["global", "local", "neighbor"])

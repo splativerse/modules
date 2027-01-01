@@ -197,6 +197,20 @@ def produce(root, session, cache, request, stage, stopped):
                         pass
 
 
+def bindings(request, results):
+    """Exact bindings required from a rebuilt scene. Never offer partial coverage."""
+    keys = [s for s in STAGES if s in request]
+    if not keys or any(s not in results for s in keys):
+        return {}
+    charts = keys[1:] or keys
+    expected = {s: request[s] for s in keys}
+    expected['selected'] = 'joined' if len(charts) > 1 else charts[0]
+    for s in charts:
+        key = s if s in SPECULATIVE else 'selected'
+        expected[key + 'Digest'] = results[s]['digest']
+    return expected
+
+
 def report(session, request, state, results, **detail):
     data = dict(requestId=request.get('requestId'), state=state, results=results,
                 device='gpu' if os.environ.get('SPLATIVERSE_TERRAIN_GPU') else 'cpu', **detail)
@@ -301,7 +315,7 @@ def serve(root, session, cache, stopped):
                     finally:
                         fcntl.flock(lock, fcntl.LOCK_UN)
                 else:
-                    report(session, request, 'ready', results)
+                    report(session, request, 'ready', results, bindings=bindings(request, results))
                     last = request
             except MemoryPressure as error:
                 last, deferred = request, policy

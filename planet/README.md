@@ -343,7 +343,10 @@ resolution scales with body radius to target 48 km cells. Subdivision
 for rendering and the weather tick leave those keys unchanged.
 A new destination supersedes speculative work. Closing the session
 stops the producer. This path currently serves eligible partial-sea
-bodies through Looks. It does not monitor free flight within Ray.
+bodies through Looks. When the worker reports ready, its `bindings` object
+lists the required survey keys, selected representation and digests.
+Consumers must match the visit ID and every binding before adopting a
+replacement. A retarget invalidates the previous receipt.
 
 The launcher reports the producer log. Set `SPLATIVERSE_TERRAIN_CACHE`
 to choose the parent directory. The default is `splativerse/planet`
@@ -357,8 +360,9 @@ pair, the local survey alone, the six-face guide and
 finally ordinary geological ground. A scene pins the selected surveys
 across height, placement and weather. Use
 `tool terrain-status` to see what the last approach selected and which
-fields are ready. Re-enter the location to adopt newly published terrain
-or retry after a failure. Polling the status never starts generation.
+fields are ready. Navigator can request a new footprint at a high flight
+hold and transfer the camera to a completely prepared scene. Re-enter the
+location to retry a failed request. Reading status never starts generation.
 
 The producer checks the packed digest, body recipe, shelf setting and
 guide. The guide uses Planet Lab’s snapped 8 × 6 review window. At exact
