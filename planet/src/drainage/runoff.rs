@@ -1,0 +1,419 @@
+//! One absolute weather interval on the immutable potential-overflow mesh.
+//! Budget rapid runoff from an initially dry catchment. Keep the potential
+//! receivers intact for the next query, including across a dry or frozen spell.
+use super::*;
+use hydros::runoff::{fill, Weather};
+use std::collections::BTreeMap;
+
+#[derive(Clone, Default, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Reach {
+    pub cell: u32,
+    pub receiver: Option<u32>,
+    pub outlet: u32,
+    pub basin: Option<u32>,
+    pub area_m2: f64,
+    pub local_m3: f64,
+    pub inflow_m3: f64,
+    pub discharge_m3_s: f64,
+    pub lake_depth_m: f64,
+    pub air_c: f32,
+}
+
+#[derive(Default, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Balance {
+    pub rain_m3: f64,
+    pub snow_m3: f64,
+    pub melt_m3: f64,
+    pub snow_end_m3: f64,
+    pub infiltration_m3: f64,
+    pub evaporation_m3: f64,
+    pub stored_m3: f64,
+    pub sea_m3: f64,
+}
+impl Balance {
+    fn residual(&self) -> f64 {
+        self.rain_m3 + self.snow_m3
+            - self.snow_end_m3
+            - self.infiltration_m3
+            - self.evaporation_m3
+            - self.stored_m3
+            - self.sea_m3
+    }
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Basin {
+    floor: u32,
+    spill_m: Option<f64>,
+    level_m: f64,
+    storage_m3: f64,
+    evaporation_m3: f64,
+    excess_m3: f64,
+}
+
+pub struct RunoffMap {
+    reaches: Vec<Reach>,
+    basins: BTreeMap<u32, Basin>,
+    pub balance: Balance,
+    seconds: f64,
+}
+
+impl RunoffMap {
+    pub fn reach(&self, id: u32) -> Option<&Reach> {
+        self.reaches.get(id as usize)
+    }
+    pub fn inspect(&self, up: [f64; 3]) -> Result<serde_json::Value, Invalid> {
+        let r = &self.reaches[cell(up)?];
+        let upstream: Vec<_> = self
+            .reaches
+            .iter()
+            .filter(|a| a.receiver == Some(r.cell))
+            .map(|a| a.cell)
+            .collect();
+        let outlet = &self.reaches[r.outlet as usize];
+        let terminal = if outlet.basin.is_none() {
+            "sea"
+        } else if outlet.lake_depth_m > 0. {
+            "lake"
+        } else {
+            "dry"
+        };
+        let path: Vec<_> =
+            std::iter::successors(Some(r), |a| a.receiver.and_then(|i| self.reach(i)))
+                .take(128)
+                .map(|a| a.cell)
+                .collect();
+        Ok(serde_json::json!({
+            "terminal":terminal,"path":path,"truncated":path.last()!=Some(&r.outlet),
+            "outletCenter":center(r.outlet as usize).to_array(),
+            "reach": r, "upstream": upstream,
+            "basin": r.basin.and_then(|id| self.basins.get(&id)),
+            "seconds": self.seconds, "balance": self.balance,
+            "residualM3": self.balance.residual(), "model": "water-event-v1"
+        }))
+    }
+}
+
+impl Terrain {
+    pub fn runoff(
+        &self,
+        weather: &conditions::Conditions,
+        charts: Option<(&WatershedMap, &[SurveyCell])>,
+    ) -> Result<RunoffMap, Invalid> {
+        if self.id() != weather.terrain_id {
+            return Err(Invalid("weather and runoff terrain differ"));
+        }
+        let network = if let Some((map, members)) = charts {
+            if self.watershed_revision(members)? != map.revision() {
+                return Err(Invalid("runoff catchment mismatch"));
+            }
+            &map.network
+        } else {
+            self.surface_network()?
+        };
+        let precipitation = weather.precipitation();
+        network.route(|i| precipitation(center(i)), conditions::TICK_SECONDS)
+    }
+}
+
+// Stable source-to-sink ordering as in Planet Lab rivers.js. Reuse it
+// backwards to group connected depression cells with a common spill.
+fn order(receiver: &[i32]) -> Result<Vec<usize>, Invalid> {
+    let mut pending = vec![0usize; receiver.len()];
+    for &j in receiver {
+        if j >= 0 {
+            pending[j as usize] += 1;
+        }
+    }
+    let mut queue: Vec<_> = (0..pending.len()).filter(|&i| pending[i] == 0).collect();
+    for k in 0..receiver.len() {
+        let &i = queue.get(k).ok_or(Invalid("cyclic water network"))?;
+        if let Ok(j) = usize::try_from(receiver[i]) {
+            pending[j] -= 1;
+            if pending[j] == 0 {
+                queue.push(j);
+            }
+        }
+    }
+    Ok(queue)
+}
+
+impl SurfaceRoutes {
+    fn route(
+        &self,
+        weather: impl Fn(usize) -> Weather,
+        seconds: f64,
+    ) -> Result<RunoffMap, Invalid> {
+        let days = seconds / 86400.;
+        let mut down = self.receiver.clone();
+        let sorted = order(&down)?;
+        // Subtract each complete tributary exactly once. Variable cell area
+        // matters most at cube corners. Ocean cells receive flow only.
+        let mut own = self.area.clone();
+        for (i, &j) in down.iter().enumerate() {
+            if j >= 0 {
+                own[j as usize] -= self.area[i];
+            }
+        }
+        let mut reaches = vec![Reach::default(); down.len()];
+        let mut pools: BTreeMap<u32, Vec<usize>> = BTreeMap::new();
+        for &i in sorted.iter().rev() {
+            if self.height[i] <= 0. {
+                continue;
+            }
+            if self.spill[i] > self.height[i] || down[i] < 0 {
+                let root = usize::try_from(down[i])
+                    .ok()
+                    .filter(|&j| self.spill[i] == self.spill[j])
+                    .and_then(|j| reaches[j].basin)
+                    .unwrap_or(i as u32);
+                reaches[i].basin = Some(root);
+                pools.entry(root).or_default().push(i);
+            }
+        }
+        let mut balance = Balance::default();
+        let mut basins = BTreeMap::new();
+        for &i in &sorted {
+            reaches[i].cell = i as u32;
+            let w = weather(i);
+            reaches[i].air_c = w.temp_c as f32;
+            if self.height[i] <= 0. {
+                continue;
+            }
+            let water = w.runoff(own[i], days, 0.);
+            reaches[i].local_m3 = water.runoff_m3;
+            balance.rain_m3 += water.rain_m3;
+            balance.snow_m3 += water.snow_m3;
+            balance.melt_m3 += water.melt_m3;
+            balance.snow_end_m3 += water.snow_end_m3;
+            balance.infiltration_m3 += water.infiltration_m3;
+            let mut volume = water.runoff_m3 + reaches[i].inflow_m3;
+            if let Some(mut cells) = pools.remove(&(i as u32)) {
+                cells.sort_unstable_by_key(|&k| (rank(self.height[k]), k));
+                let floor = cells[0];
+                let spill = (down[i] >= 0).then_some(self.spill[i] as f64);
+                let beds: Vec<_> = cells
+                    .iter()
+                    .map(|&k| (self.height[k] as f64, own[k]))
+                    .collect();
+                // Nominal water loss in mm/day at reference illumination.
+                let evaporation = if w.temp_c <= 0. {
+                    0.
+                } else {
+                    0.6 + 2.6 * sat((w.temp_c + 16.) / 40.)
+                };
+                let lake = fill(&beds, spill, volume, evaporation * days / 1000.)
+                    .ok_or(Invalid("invalid basin storage"))?;
+                balance.evaporation_m3 += lake.evaporation_m3;
+                balance.stored_m3 += lake.storage_m3;
+                for &k in &cells {
+                    reaches[k].lake_depth_m = (lake.level_m - self.height[k] as f64).max(0.);
+                }
+                basins.insert(
+                    i as u32,
+                    Basin {
+                        floor: floor as u32,
+                        spill_m: spill,
+                        level_m: lake.level_m,
+                        storage_m3: lake.storage_m3,
+                        evaporation_m3: lake.evaporation_m3,
+                        excess_m3: lake.excess_m3,
+                    },
+                );
+                volume = lake.excess_m3;
+                if volume == 0. {
+                    // Close the pass and reverse just the path to the floor.
+                    let (mut k, mut prev) = (floor, -1);
+                    loop {
+                        let next = down[k];
+                        down[k] = prev;
+                        if k == i {
+                            break;
+                        }
+                        prev = k as i32;
+                        k = next as usize;
+                    }
+                    continue;
+                }
+            }
+            if down[i] >= 0 {
+                reaches[down[i] as usize].inflow_m3 += volume;
+            }
+        }
+        // Re-accumulate once on the actual graph. A closed basin can no
+        // longer contribute to downstream catchment area or discharge.
+        let sorted = order(&down)?;
+        for (i, r) in reaches.iter_mut().enumerate() {
+            r.inflow_m3 = 0.;
+            r.area_m2 = if self.height[i] > 0. { own[i] } else { 0. };
+            r.receiver = u32::try_from(down[i]).ok();
+        }
+        for &i in &sorted {
+            let r = &reaches[i];
+            if self.height[i] <= 0. {
+                balance.sea_m3 += r.inflow_m3;
+                continue;
+            }
+            if let Some(j) = r.receiver {
+                let volume = basins
+                    .get(&r.cell)
+                    .filter(|b| b.excess_m3 > 0.)
+                    .map_or(r.local_m3 + r.inflow_m3, |b| b.excess_m3);
+                let area = r.area_m2;
+                reaches[i].discharge_m3_s = volume / seconds;
+                reaches[j as usize].inflow_m3 += volume;
+                reaches[j as usize].area_m2 += area;
+            }
+        }
+        for &i in sorted.iter().rev() {
+            reaches[i].outlet = reaches[i]
+                .receiver
+                .map_or(i as u32, |j| reaches[j as usize].outlet);
+        }
+        if !balance.residual().is_finite()
+            || balance.residual().abs() > 1e-10 * (balance.rain_m3 + balance.snow_m3).max(1.)
+        {
+            return Err(Invalid("unbalanced runoff"));
+        }
+        Ok(RunoffMap {
+            reaches,
+            basins,
+            balance,
+            seconds,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tributaries_stop_at_a_closed_basin_and_rejoin_after_spill() {
+        // Two 1000 m² tributaries drain into the floor of a two-cell basin.
+        // The escape path crosses a higher cell before the sill and the sea.
+        let net = SurfaceRoutes {
+            height: vec![8., 9., 1., 2., 3., -1.],
+            spill: vec![8., 9., 3., 3., 3., 0.],
+            receiver: vec![2, 2, 3, 4, 5, -1],
+            area: vec![1000., 1000., 3000., 4000., 5000., 5000.],
+            outlet: vec![5; 6],
+        };
+        let event = |rain| {
+            net.route(
+                |i| Weather {
+                    rain_kg_m2_day: if i < 2 { rain } else { 0. },
+                    temp_c: 24.,
+                    ..Weather::default()
+                },
+                86400.,
+            )
+            .unwrap()
+        };
+        let dry = event(0.);
+        assert_eq!(dry.balance.sea_m3, 0.);
+        assert_eq!(dry.reaches[0].outlet, 2);
+        let lake = event(1000.);
+        assert_eq!(lake.reaches[2].inflow_m3, 640.);
+        assert_eq!(lake.reaches[2].receiver, None);
+        assert_eq!(lake.reaches[3].receiver, Some(2));
+        assert_eq!(lake.reaches[2].area_m2, 4000.);
+        assert_eq!(lake.reaches[5].area_m2, 1000.);
+        assert_eq!(lake.balance.sea_m3, 0.);
+        assert!((lake.balance.stored_m3 - 636.8).abs() < 1e-9);
+        let overflow = event(5000.);
+        assert_eq!(overflow.reaches[0].outlet, 5);
+        assert_eq!(overflow.reaches[5].area_m2, 5000.);
+        assert!((overflow.balance.sea_m3 - 193.6).abs() < 1e-9);
+        assert_eq!(overflow.reaches[2].lake_depth_m, 2.);
+        assert_eq!(overflow.reaches[3].lake_depth_m, 1.);
+        assert_eq!(overflow.reaches[3].basin, lake.reaches[3].basin);
+        let ice = net
+            .route(
+                |_| Weather {
+                    snow_kg_m2_day: 5.,
+                    temp_c: -2.,
+                    ..Weather::default()
+                },
+                86400.,
+            )
+            .unwrap();
+        assert_eq!(ice.balance.snow_end_m3, 25.);
+        assert_eq!(ice.balance.sea_m3, 0.);
+        assert!(ice.reaches.iter().all(|r| r.discharge_m3_s == 0.));
+        assert!(order(&[1, 0]).is_err());
+    }
+
+    #[test]
+    fn sea_free_mesh_holds_water_at_the_terminal_floor() {
+        let mut height = vec![3.; CELLS];
+        height[115] = 1.;
+        let net = SurfaceRoutes::new(10_000., height).unwrap();
+        let flow = net
+            .route(
+                |_| Weather {
+                    temp_c: 10.,
+                    rain_kg_m2_day: 1.,
+                    ..Weather::default()
+                },
+                10800.,
+            )
+            .unwrap();
+        assert!(flow.reaches.iter().all(|r| r.outlet == 115));
+        assert_eq!(flow.balance.sea_m3, 0.);
+        assert!(flow.balance.stored_m3 > 0.);
+    }
+
+    #[test]
+    fn mixed_coast_weather_and_flow() {
+        let recipe = Recipe {
+            detail_pct: 0,
+            ..crate::checks::mixed()
+        };
+        let terrain = Planet::generate(7, Source::local(recipe).unwrap()).unwrap();
+        let climate = conditions::Climate {
+            seed: 1729,
+            gravity: 9.81,
+            pressure_hpa: 1000.,
+            temperature_c: 21.,
+            humidity: 74.,
+            eddies: 14,
+            projection_pct: 7.,
+            jet: 1.,
+            bands: 1.,
+            spin: 1.,
+        };
+        let sky = conditions::Conditions::generate(&terrain, climate, 64).unwrap();
+        let flow = terrain.runoff(&sky, None).unwrap();
+        let mut crossings = 0;
+        let mut confluences = 0;
+        let mut upstream = vec![0.; CELLS];
+        let mut counts = vec![0; CELLS];
+        for r in &flow.reaches {
+            if let Some(j) = r.receiver {
+                let volume = r.discharge_m3_s * flow.seconds;
+                upstream[j as usize] += volume;
+                counts[j as usize] += usize::from(volume > 0.);
+                assert_eq!(r.outlet, flow.reaches[j as usize].outlet);
+                if volume > 0. && r.cell as usize / (N * N) != j as usize / (N * N) {
+                    crossings += 1;
+                }
+            }
+        }
+        for (i, r) in flow.reaches.iter().enumerate() {
+            assert!((upstream[i] - r.inflow_m3).abs() < 1e-9 * r.inflow_m3.max(1.));
+            if counts[i] >= 2 && r.discharge_m3_s > 0. {
+                confluences += 1;
+            }
+        }
+        eprintln!("Mixed coast {crossings} wet cross-face links, {confluences} confluences, {:?}, residual {}",flow.balance,flow.balance.residual());
+        assert!(crossings > 0 && confluences > 0 && flow.balance.sea_m3 > 0.);
+        let clear = terrain.runoff(&sky.without_clouds(), None).unwrap();
+        assert_eq!(clear.balance.rain_m3, 0.);
+        assert_eq!(clear.balance.sea_m3, 0.);
+        assert!(clear.reaches.iter().all(|r| r.discharge_m3_s == 0.));
+    }
+}

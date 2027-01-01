@@ -27,7 +27,6 @@ def replay(args, root):
     world = subprocess.check_output([args.bin / "system", "704", "--with", "climate", "--with", "biosphere"])
     point = dict(id="spot", kind="scene", parent="p2", asset="survey/reference",
                  latitude=math.degrees(math.atan2(1, math.sqrt(2))), longitude=-135, height=0)
-    (root / "world").write_bytes(world + b"\n" + json.dumps(point).encode() + b"\n")
     (root / "profile").write_text(json.dumps(dict(graph="bodies.sample", modules=["bodies.planet"])))
 
     # Ask Looks to select the three actual camera footprints. No online
@@ -73,19 +72,39 @@ def replay(args, root):
     env["SPLATIVERSE_TERRAIN_LEASE"] = str(lease)
     (cache.parent / ".eviction.lock").touch()
 
-    def sample(i, width, members):
+    def sample(i, width, members, forcing="body", up=None):
+        if up is not None:
+            x, y, z = up
+            site = dict(point, latitude=math.degrees(math.asin(y)), longitude=math.degrees(math.atan2(x, z)))
+        else:
+            site = point
+        (root / "world").write_bytes(world + b"\n" + json.dumps(site).encode() + b"\n")
         env["SPLATIVERSE_PLANET_PROFILE"] = json.dumps(dict(
-            body="p2", recipe=offers[i]["recipe"], watershed=members))
+            body="p2", recipe=offers[i]["recipe"], watershed=members, forcing=forcing))
         raw = subprocess.check_output(
             [args.splat, "graph", "--profile", root / "profile", "--world", root / "world",
              "--sample", "spot", "0", "0", "0", "0", str(width), "p2"], env=env, timeout=30)
         target = json.loads(raw)["targets"][0]
         record = target["planet.watershed"]
         assert target["planet.surface"]["status"] == "available"
+        event = target["planet.runoff"]
         if record["status"] == "unsupported":
+            assert event["status"] == "unsupported"
             return None
         route = record["patch"]
         assert route.pop("terrain") == target["planet.surface"]["patch"]["terrain"] == offers[i]["terrain"]
+        assert event["status"] == "available" and event["unit"] == "m3/s", event
+        flow = event["patch"]
+        assert flow["terrain"] == offers[i]["terrain"] and flow["drainage"] == route["revision"]
+        air = target["planet.conditions"]["patch"]
+        assert flow["weather"] == air["revision"] and flow["tick"] == air["tick"]
+        assert flow["reach"]["cell"] == route["cell"]
+        assert flow["reach"]["dischargeM3S"] == event["value"]
+        assert abs(flow["residualM3"]) < 1e-10 * max(1, flow["balance"]["rainM3"] + flow["balance"]["snowM3"])
+        # The weather revision includes the active view. Compare all fluxes
+        # and the catchment identity across different camera memberships.
+        route["flow"] = {k: v for k, v in flow.items() if k not in ("weather", "revision", "terrain")}
+        route["forcing"] = air["forcing"]
         return route
 
     with cache_store.locked(cache.parent / "producer.lock"):
@@ -105,7 +124,23 @@ def replay(args, root):
             copy(cell)
         assert sample(1, 7.5, reverse) == sample(0, 0, reverse) == expected
         print("Five fresh graph queries including pressure and reload", time.monotonic() - start, "s")
-        print(expected)
+        event = expected["flow"]
+        print(event["reach"], event["path"], event["terminal"], event["balance"], event["residualM3"])
+        assert event["reach"]["dischargeM3S"] > 0 and event["upstream"] == [73728]
+        assert event["terminal"] == "lake" and not event["truncated"]
+        end = sample(0, 0, cells, up=event["outletCenter"])["flow"]
+        assert end["reach"]["cell"] == event["reach"]["outlet"]
+        assert end["reach"]["dischargeM3S"] == 0 and end["basin"]["storageM3"] > 0
+        assert event["path"][-2] in end["upstream"]
+        # Cell 73728 is the first cell on +Y. Its receiver is on -X.
+        from_edge = math.tan(math.pi / 4 - math.pi / (4 * 192))
+        n = math.hypot(1, from_edge, from_edge)
+        head = sample(2, 0, cells, up=(-from_edge/n, 1/n, -from_edge/n))["flow"]
+        assert head["path"] == [73728] + event["path"]
+        assert math.isclose(head["reach"]["dischargeM3S"] * event["seconds"], event["reach"]["inflowM3"])
+        dry = sample(1, 0, cells, dict(expected["forcing"], clear=True))
+        assert dry["revision"] == expected["revision"] and dry["flow"]["reach"]["dischargeM3S"] == 0
+        assert dry["flow"]["balance"]["seaM3"] == 0 and dry["flow"]["terminal"] == "dry"
         print("Largest child peak RSS (KiB)", resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss)
         # Corrupt only a nonresident tributary. The map must refuse
         # the request even though the local surface itself is valid.

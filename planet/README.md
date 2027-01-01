@@ -49,8 +49,9 @@ The cell itself can span kilometres. Use `observation` for point height.
 Erosion still routes the original plate bed. This second D8 flood reads
 the signed surface after regional relief and shelf protection. Equal
 spill levels favour the lower bed, then the lower ID. Like Planet Lab
-basins, it treats every nonpositive cell as a potential outlet. An
-unresolved sea returns an error. A path describes potential overflow.
+basins, it treats every nonpositive cell as a potential outlet. On a
+wholly positive mesh the lowest cell holds water without a sea exit.
+The plate recipe still requires a mixed world. A path describes potential overflow.
 It does not establish which channels carry water or resolve local lakes.
 
 From the Modules root, compare the full mesh against Planet Lab by
@@ -107,6 +108,49 @@ Looks selects three camera footprints. The check uses fresh graph
 processes on a temporary copy, protects the five surveys under
 pressure, releases them, evicts and restores in reverse order, and
 checks a damaged offscreen input followed by repair. It runs no model.
+
+### Inspect runoff
+
+With the same watershed profile, add `"forcing": "body"` on a planet
+that supports water weather. An explicit [climate](#explicit-control)
+also works. The graph registers `planet.runoff` when both inputs are
+requested. Missing upstream data leaves the answer unavailable. A
+clear event on a dry catchment returns zero. The graph reports an
+estimated discharge in m³/s and a patch with the following fields.
+
+- `reach` gives the cell, actual receiver, outlet, contributing area,
+  local runoff and upstream volume. Cell numbers are scoped to the
+  body and D8 resolution. Air temperature alone cannot establish ice.
+- `upstream` lists immediate donors. `path` follows receivers downstream
+  for at most 128 cells. Check `truncated` and `outletCenter`. A path can
+  be dry. Flow into a terminal lake is retained there.
+- `basin` describes storage at the local depression, when present.
+  `balance` totals the land event across the entire mesh. `residualM3`
+  measures rain plus snowfall less remaining snow, infiltration,
+  evaporation, lake storage and discharge to sea. The tolerance is
+  1e−10 times the greater of input volume and 1 m³.
+- `terrain`, `drainage`, `weather`, `tick` and `revision` identify the
+  inputs and result. The worker holds one event and one catchment.
+  The same terrain can be used for a different weather tick.
+
+This is an uncalibrated, three-hour event starting with empty
+reservoirs. Atmos samples Planet Lab's water delivery proxy at each
+weather grid point. Hydros limits degree-day melt to available snow
+and sends 32% of liquid delivery to the channel. The rest is counted
+as infiltration. Evaporation uses the study temperature proxy at
+reference illumination. Planet groups receiver subtrees sharing
+a sill, then Hydros integrates wetted area from the floor upward.
+Only excess crosses the sill. Closed basins drain to their lowest
+cell. Routing assumes instantaneous transfer within the interval.
+The study's annual equilibrium model and this event have different
+storage and timing assumptions. This diagnostic does not persist
+snow or lake levels between ticks or draw channels in Ray.
+
+The [crossing test](#keep-a-catchment-fixed-during-travel) checks
+the water budget, traces a tributary across a rotated edge into
+a closed lake and repeats with clear weather. For synthetic spill,
+freeze, thaw and ocean-free controls, run
+`cargo test --release -p planet -p hydros runoff`.
 
 ## Prepare terrain during an approach
 

@@ -1,5 +1,6 @@
 //! Wind-driven surface transport and the eight-direction swell model.
 //! Water reservoirs driven by air temperature or prescribed control bands.
+pub mod runoff;
 use std::f64::consts::PI;
 use weather_grid::*;
 

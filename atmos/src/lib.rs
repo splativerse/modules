@@ -128,6 +128,47 @@ pub struct Local {
     pub tower: f64,
     pub ground_m: f64,
 }
+
+impl Local {
+    /// Planet Lab deposits.js water delivery proxy, liquid and solid water
+    /// equivalent in kg/m² per 24 hours. Sample the field before selecting
+    /// any individual cloud shapes for a view.
+    pub fn precipitation(&self) -> [f64; 2] {
+        let total = 8.
+            * self.cover
+            * sat((self.rh - 40.) / 55.)
+            * sat(self.lift / 2.5)
+            * (0.45 + 0.55 * self.tower);
+        let snow = total * sat(0.5 - self.temp / 4.);
+        [total - snow, snow]
+    }
+}
+
+#[test]
+fn planet_lab_water_delivery() {
+    // precipitation(w, 'water') from Planet Lab at three temperatures.
+    let mut w = Local {
+        wind: V::ZERO,
+        temp: 0.75,
+        rh: 57.,
+        lapse: 5.8,
+        lift: 1.95,
+        cap: 3.4,
+        cover: 0.29,
+        tower: 0.35,
+        ground_m: 225.,
+    };
+    let [rain, snow] = w.precipitation();
+    assert!((rain - 0.24706695).abs() < 1e-14);
+    assert!((snow - 0.11230315909090907).abs() < 1e-14);
+    w.temp = -3.;
+    assert_eq!(w.precipitation(), [0., rain + snow]);
+    w.temp = 8.;
+    assert_eq!(w.precipitation(), [rain + snow, 0.]);
+    w.cover = 0.;
+    assert_eq!(w.precipitation(), [0., 0.]);
+}
+
 fn tangent(wind: &Wind, p: V) -> ([f64; 9], V) {
     let a = sample(&wind.air, p);
     let v = V::from_slice(&a);

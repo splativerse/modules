@@ -292,7 +292,8 @@ void Selection::install(graph::Module& module, graph::Providers& providers, QJso
         const auto drainage=profile.value("watershed");
         if (!drainage.isUndefined() && !drainage.isBool() && !drainage.isArray())
             throw std::invalid_argument("Expected watershed switch or survey cells");
-        if (drainage.isArray() || drainage.toBool()) {
+        const bool watershed=drainage.isArray() || drainage.toBool();
+        if (watershed) {
             module.extend("planet.drainage",{{R::Capability,"planet.surface","cube-heights",{},{"1","metres","65x65"}}},[](auto& graph){
                 graph.registerCapabilities("planet.watershed",{{"potential-overflow",{"1","body","D8"}}});
             });
@@ -400,6 +401,49 @@ void Selection::install(graph::Module& module, graph::Providers& providers, QJso
                 return answer;
             },true,true,"1","Planet Lab water and air on the selected body"});
         }
+        if (watershed && profile.contains("forcing")) {
+            module.extend("planet.runoff",{
+                {R::Capability,"planet.surface","cube-heights",{},{"1","metres","65x65"}},
+                {R::Capability,"planet.watershed","potential-overflow",{},{"1","body","D8"}},
+                {R::Capability,"planet.conditions","weather-grid",{},{"2","body","128x65"}}
+            },[](auto& graph){
+                graph.registerCapabilities("planet.runoff",{{"water-event",{"1","body","m3/s"}}});
+            });
+            providers.add({"planet.runoff","m3/s",stars::Planet,[drainage](Sample& sample,Entry& host) {
+                const auto& route=sample.inspect(host.id,"planet.watershed");
+                if (!route.value.is()) return route;
+                const auto& air=sample.inspect(host.id,"planet.conditions");
+                if (!air.value.is()) return air;
+                const auto& surface=sample.inspect(host.id,"planet.surface");
+                if (!surface.value.is()) return surface;
+                const auto survey=detail(surface.value), catchment=detail(route.value), weather=detail(air.value);
+                if (survey["terrain"]!=weather["terrain"] || survey["terrain"]!=catchment["terrain"])
+                    return Observation::absent(Status::Unsupported,"Runoff inputs have different terrain");
+                QJsonObject result;
+                try {
+                    QJsonObject event{{"forcing",weather["forcing"]},{"tick",weather["tick"]},{"revision",weather["revision"]}};
+                    result=invoke(host.seed,{{"op","planet"},{"recipe",survey["recipe"]},
+                        {"up",survey["up"]},{"footprint_m",survey["footprintM"]},{"watershed",drainage},{"water",event}});
+                } catch (const std::invalid_argument& e) {
+                    return Observation::absent(Status::Unsupported,e.what());
+                }
+                auto record=result["runoff"].toObject();
+                const auto reach=record["reach"].toObject();
+                if (result["drainageRevision"]!=catchment["revision"] || result["terrain"]!=survey["terrain"] ||
+                    record["weather"]!=weather["revision"] || reach["cell"]!=catchment["cell"] ||
+                    !reach["dischargeM3S"].isDouble())
+                    return Observation::absent(Status::Unsupported,"Runoff inputs and result differ");
+                record["terrain"]=survey["terrain"];
+                record["drainage"]=catchment["revision"];
+                record["owner"]=survey["owner"];
+                record["body"]=QString::fromStdString(host.id);
+                record["reads"]=QJsonArray{"planet.surface","planet.watershed","planet.conditions"};
+                Observation answer(reach["dischargeM3S"].toDouble());
+                answer.value.whole=std::make_shared<const QJsonObject>(record);
+                answer.validity="Estimated event discharge for one weather interval on an initially dry catchment.";
+                return answer;
+            },true,true,"1","Catchment runoff from water precipitation"});
+        }
     }
     if (names.contains("mineral-finish")) registerFinish(module,providers,finishProfile());
     const bool community=names.contains("community");
@@ -482,7 +526,7 @@ void Selection::install(graph::Module& module, graph::Providers& providers, QJso
 }
 
 void describe(QJsonObject& out, const std::string& name, const graph::Value& v) {
-    if (v.whole && (name=="planet.conditions" || name=="planet.watershed" || name=="planet.surface" || name=="lithos.granite" || name==stones || name==growth || name==roots || name==finish || name=="botanist.community" || name=="botanist.sward" || name=="ground.occupied" || name=="ground.layers"))
+    if (v.whole && (name=="planet.conditions" || name=="planet.watershed" || name=="planet.runoff" || name=="planet.surface" || name=="lithos.granite" || name==stones || name==growth || name==roots || name==finish || name=="botanist.community" || name=="botanist.sward" || name=="ground.occupied" || name=="ground.layers"))
         out["patch"] = detail(v);
 }
 } // namespace patch

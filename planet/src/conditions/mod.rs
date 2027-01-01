@@ -55,6 +55,7 @@ pub enum Reservoir {
 /// One self-contained weather snapshot. Public directions and vectors are
 /// in host body axes, +Z at zero longitude. Local fields stay in Studies axes.
 pub struct Conditions {
+    pub(crate) terrain_id: String,
     clear: bool,
     wind: Wind,
     sky: atmos::Sky,
@@ -115,6 +116,7 @@ impl Conditions {
             wind.tick
         );
         Ok(Self {
+            terrain_id: terrain.id().to_owned(),
             clear: false,
             wind,
             sky,
@@ -283,6 +285,29 @@ impl Conditions {
     }
     pub fn tick(&self) -> u32 {
         self.wind.tick
+    }
+    /// Sample delivery once per weather cell before interpolation, as in
+    /// Planet Lab precipitationGrid. Input directions use Planet axes.
+    pub(crate) fn precipitation(&self) -> impl Fn(V) -> hydros::runoff::Weather {
+        let grid: Grid<3> = (0..COUNT)
+            .map(|i| {
+                let w = self.sky.local(&self.wind, &self.ground, point(i));
+                let [rain, snow] = if self.clear {
+                    [0.; 2]
+                } else {
+                    w.precipitation()
+                };
+                [rain as f32, snow as f32, w.temp as f32]
+            })
+            .collect();
+        move |up| {
+            let [rain_kg_m2_day, snow_kg_m2_day, temp_c] = sample(&grid, axes(up));
+            hydros::runoff::Weather {
+                rain_kg_m2_day,
+                snow_kg_m2_day,
+                temp_c,
+            }
+        }
     }
     pub fn height_per_sqrt_energy(&self) -> f64 {
         4. / hydros::stiffness(&self.wind).sqrt()

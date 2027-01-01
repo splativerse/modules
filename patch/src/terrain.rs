@@ -13,6 +13,7 @@ pub struct Query {
     pub up: [f64; 3],
     pub footprint_m: f64,
     watershed: Option<Drainage>,
+    water: Option<WaterEvent>,
 }
 
 #[derive(Deserialize)]
@@ -152,11 +153,22 @@ pub fn sample(owner: u64, q: Query) -> Result<Value, Invalid> {
  "revision":Planet::REVISION,"recipe":recipe,"observation":observation,
  "dryMaterials":observation.dry_materials(),
  "wet":observation.height_m<=0.,"footprintM":q.footprint_m,"up":q.up});
+    if q.water.is_some()
+        && !matches!(
+            q.watershed,
+            Some(Drainage::Active(true) | Drainage::Charts(_))
+        )
+    {
+        return Err(Invalid("runoff needs a watershed"));
+    }
     match q.watershed {
         Some(Drainage::Active(true)) => {
             let record = terrain.watershed(q.up)?;
             answer["drainageRevision"] = json!(format!("{}/d8-{}-v1", terrain.id(), record.width));
             answer["watershed"] = json!(record);
+            if let Some(event) = q.water {
+                attach_water(&mut answer, &terrain, None, event, q.up)?;
+            }
         }
         Some(Drainage::Charts(mut cells)) => {
             // Keep one immutable catchment across observer moves. Validate
@@ -168,8 +180,12 @@ pub fn sample(owner: u64, q: Query) -> Result<Value, Invalid> {
             if map.as_ref().is_none_or(|m| m.revision() != revision) {
                 *map = Some(terrain.watershed_map(&cells)?);
             }
-            answer["watershed"] = json!(map.as_ref().unwrap().watershed(q.up)?);
+            let map = map.as_ref().unwrap();
+            answer["watershed"] = json!(map.watershed(q.up)?);
             answer["drainageRevision"] = json!(revision);
+            if let Some(event) = q.water {
+                attach_water(&mut answer, &terrain, Some((map, &cells)), event, q.up)?;
+            }
         }
         _ => {}
     }
@@ -246,6 +262,44 @@ fn field(
     });
     *slot = Some((terrain.id().into(), climate, reservoir, c.clone()));
     Ok(c)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WaterEvent {
+    forcing: Forcing,
+    tick: u32,
+    revision: String,
+}
+
+fn attach_water(
+    answer: &mut Value,
+    terrain: &Terrain,
+    charts: Option<(&planet::WatershedMap, &[planet::SurveyCell])>,
+    event: WaterEvent,
+    up: [f64; 3],
+) -> Result<(), Invalid> {
+    let f = event.forcing;
+    let weather = field(terrain, f.climate, f.reservoir, event.tick, f.clear)?;
+    if weather.revision != event.revision {
+        return Err(Invalid("runoff weather revision mismatch"));
+    }
+    let id = format!(
+        "water-event-v1/{}/{}",
+        answer["drainageRevision"].as_str().unwrap(),
+        weather.revision
+    );
+    static EVENT: Mutex<Option<(String, planet::RunoffMap)>> = Mutex::new(None);
+    let mut slot = EVENT.lock().map_err(|_| Invalid("runoff cache"))?;
+    if slot.as_ref().is_none_or(|(key, _)| key != &id) {
+        *slot = Some((id.clone(), terrain.runoff(&weather, charts)?));
+    }
+    let mut record = slot.as_ref().unwrap().1.inspect(up)?;
+    record["revision"] = json!(id);
+    record["weather"] = json!(weather.revision);
+    record["tick"] = json!(event.tick);
+    answer["runoff"] = record;
+    Ok(())
 }
 
 pub fn conditions(owner: u64, q: FieldQuery) -> Result<Value, Invalid> {

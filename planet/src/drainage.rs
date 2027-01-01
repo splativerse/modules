@@ -2,6 +2,8 @@
 use super::*;
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
+mod runoff;
+pub use runoff::RunoffMap;
 
 pub const N: usize = 192;
 const CELLS: usize = 6 * N * N;
@@ -122,7 +124,18 @@ impl Routes {
 }
 
 fn body(radius: f64, rock: &[f32]) -> Result<(Routes, Vec<f64>), Invalid> {
-    let routes = Routes::flood(rock, |i| (rock[i] <= 0.).then_some(0.), adjacent)?;
+    // A wholly emerged mesh still has a deterministic terminal floor.
+    // Its cell keeps its land area and cannot export water to an ocean.
+    let floor = if rock.iter().any(|&h| h <= 0.) {
+        None
+    } else {
+        (0..rock.len()).min_by_key(|&i| rank(rock[i]))
+    };
+    let routes = Routes::flood(
+        rock,
+        |i| (rock[i] <= 0. || floor == Some(i)).then_some(0.),
+        adjacent,
+    )?;
     let mut area = vec![0.; CELLS];
     let slopes: Vec<_> = (0..=N)
         .map(|i| ((i as f64 / N as f64 - 0.5) * PI / 2.).tan())
