@@ -5,6 +5,7 @@ pub mod conditions;
 mod cube;
 mod diffusion;
 mod drainage;
+pub use drainage::Watershed;
 pub use diffusion::Diffusion;
 mod excavation;
 mod gorges;
@@ -191,6 +192,7 @@ pub struct Terrain {
     gorges: gorges::Gorges,
     detail: Option<relief::Detail>,
     diffusion: Option<Arc<Diffusion>>,
+    surface_routes: std::sync::OnceLock<Result<drainage::SurfaceRoutes, Invalid>>,
     erosion: cube::Grid,
     exposure: cube::Grid,
     depression: cube::Grid,
@@ -279,6 +281,7 @@ impl Provider for Planet {
             gorges,
             detail,
             diffusion: source.diffusion,
+            surface_routes: Default::default(),
             erosion: drainage.erosion,
             exposure: drainage.exposure,
             depression: drainage.depression,

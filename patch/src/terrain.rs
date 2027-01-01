@@ -12,6 +12,8 @@ pub struct Query {
     pub recipe: Survey,
     pub up: [f64; 3],
     pub footprint_m: f64,
+    #[serde(default)]
+    pub watershed: bool,
 }
 
 #[derive(Deserialize)]
@@ -144,6 +146,9 @@ pub fn sample(owner: u64, q: Query) -> Result<Value, Invalid> {
  "revision":Planet::REVISION,"recipe":recipe,"observation":observation,
  "dryMaterials":observation.dry_materials(),
  "wet":observation.height_m<=0.,"footprintM":q.footprint_m,"up":q.up});
+    if q.watershed {
+        answer["watershed"] = json!(terrain.watershed(q.up)?);
+    }
     if q.footprint_m <= 2. {
         if let Some(shape) = terrain.site_relief(q.up)? {
             answer["siteRelief"] = json!(shape);
@@ -309,4 +314,19 @@ fn portrait_uses_body_axes_and_the_graph_footprint() {
         let h = tile.observe(up, span).unwrap().height_m;
         assert!((heights[i].as_f64().unwrap() - h).abs() < 0.001);
     }
+}
+
+#[test]
+fn watershed_follows_the_selected_terrain_independently_of_view_scale() {
+    let recipe = Recipe::from_body(7, 5100., 0.61).unwrap();
+    let mut q = json!({"recipe": recipe, "up": [1.,0.,0.], "footprint_m":0.});
+    let ask = |v: &Value| sample(7, serde_json::from_value(v.clone()).unwrap()).unwrap();
+    assert!(ask(&q).get("watershed").is_none());
+    q["watershed"] = json!(true);
+    let point = ask(&q);
+    q["footprint_m"] = json!(30000.);
+    let distant = ask(&q);
+    assert!(point["watershed"]["outlet"].is_u64());
+    assert_eq!(point["terrain"], distant["terrain"]);
+    assert_eq!(point["watershed"], distant["watershed"]);
 }

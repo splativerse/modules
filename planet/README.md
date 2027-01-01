@@ -31,6 +31,34 @@ Recipes without `reliefModel` retain the earlier elevation-scaled detail
 at low `detailPct`. Positive `detailPct` selects the optional sampled
 relief, which can shift the shore. Combining it with `geologic-v1` is invalid.
 
+## Inspect potential drainage
+
+The Rust Patch `planet` request accepts an optional `"watershed": true`.
+The first request on a terrain revision builds a whole-body receiver
+network. Other samples, including Navigator portraits, skip that work.
+`Terrain::watershed(up)` returns the same record in Rust.
+
+The mesh has 192 cells along each cube edge. Cell IDs run by face,
+row and column within a body. The record gives the cell centre, the
+next receiver (null at a sink), the terminal outlet cell, signed bed
+and spill heights in metres, and upstream land area in square metres.
+Use the enclosing terrain ID to distinguish revisions of the same cell.
+The sample is at the **cell centre** at a fixed 90 m filter footprint.
+The cell itself can span kilometres. Use `observation` for point height.
+
+Erosion still routes the original plate bed. This second D8 flood reads
+the signed surface after regional relief and shelf protection. Equal
+spill levels favour the lower bed, then the lower ID. Like Planet Lab
+basins, it treats every nonpositive cell as a potential outlet. An
+unresolved sea returns an error. A path describes potential overflow.
+It does not establish which channels carry water or resolve local lakes.
+
+From the Modules root, compare the full mesh against Planet Lab by
+setting `PLANET_STUDIES` to the Studies checkout and running
+`cargo test --release -p planet compare_final_surface -- --ignored --nocapture`.
+The check supplies only the sampled bed to the reference solver, then
+compares every receiver, outlet, spill height and contributing area.
+
 ## Prepare terrain during an approach
 
 On Linux, select the Planet height provider and run the application with

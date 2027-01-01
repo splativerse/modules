@@ -27,7 +27,7 @@ fn adjacent(i: usize, dx: i32, dz: i32) -> Option<usize> {
 }
 // A monotone integer rank keeps equal-height flood ties in cell ID order.
 fn rank(x: f32) -> u32 {
-    let b = x.to_bits();
+    let b = if x == 0. { 0 } else { x.to_bits() };
     if x < 0. {
         !b
     } else {
@@ -35,49 +35,46 @@ fn rank(x: f32) -> u32 {
     }
 }
 
-impl Drainage {
-    pub fn new(radius: f64, bed: impl Fn(V) -> f64) -> Result<Self, Invalid> {
-        let rock: Vec<_> = (0..CELLS).map(|i| bed(center(i)) as f32).collect();
-        let mut area = vec![0.; CELLS];
-        let slopes: Vec<_> = (0..=N)
-            .map(|i| ((i as f64 / N as f64 - 0.5) * PI / 2.).tan())
-            .collect();
-        let corner = |x: usize, z: usize| {
-            let (u, v) = (slopes[x], slopes[z]);
-            (u * v).atan2((1. + u * u + v * v).sqrt())
-        };
-        let mut spill = vec![0f32; CELLS];
-        let mut receiver = vec![-2; CELLS];
+// Shared by historical transport and the post-relief surface. Sink levels
+// and adjacency belong to the mesh. Never infer a sink from a missing neighbour.
+pub(super) struct Routes {
+    pub receiver: Vec<i32>,
+    pub spill: Vec<f32>,
+    order: Vec<usize>,
+}
+
+impl Routes {
+    pub fn flood(
+        rock: &[f32],
+        sink: impl Fn(usize) -> Option<f32>,
+        neighbour: impl Fn(usize, i32, i32) -> Option<usize>,
+    ) -> Result<Self, Invalid> {
+        let size = rock.len();
+        if size > i32::MAX as usize || rock.iter().any(|h| !h.is_finite()) {
+            return Err(Invalid("invalid drainage mesh"));
+        }
+        let mut spill = vec![0f32; size];
+        let mut receiver = vec![-2; size];
         let mut heap = BinaryHeap::new();
-        let mut exposure = Vec::with_capacity(CELLS);
         for (i, &h) in rock.iter().enumerate() {
-            let mut count = 0;
-            for dx in -1..=1 {
-                for dz in -1..=1 {
-                    count += usize::from(rock[adjacent(i, dx, dz).unwrap_or(i)] <= 0.);
+            if let Some(base) = sink(i) {
+                if !base.is_finite() {
+                    return Err(Invalid("invalid sink level"));
                 }
-            }
-            exposure.push(count as f32 / 9.);
-            if h <= 0. {
                 receiver[i] = -1;
-                heap.push(Reverse((rank(0.), rank(h), i)));
-            } else {
-                let x = i % N;
-                let z = i / N % N;
-                area[i] = radius
-                    * radius
-                    * (corner(x + 1, z + 1) - corner(x, z + 1) - corner(x + 1, z) + corner(x, z));
+                spill[i] = h.max(base);
+                heap.push(Reverse((rank(spill[i]), rank(h), i)));
             }
         }
         if heap.is_empty() {
             return Err(Invalid("no ocean sink"));
         }
-        let mut order = Vec::with_capacity(CELLS);
+        let mut order = Vec::with_capacity(size);
         while let Some(Reverse((_, _, i))) = heap.pop() {
             order.push(i);
             for dx in -1..=1 {
                 for dz in -1..=1 {
-                    let Some(j) = adjacent(i, dx, dz) else {
+                    let Some(j) = neighbour(i, dx, dz) else {
                         continue;
                     };
                     if receiver[j] != -2 {
@@ -89,10 +86,86 @@ impl Drainage {
                 }
             }
         }
-        for &i in order.iter().rev() {
-            if receiver[i] >= 0 {
-                area[receiver[i] as usize] += area[i];
+
+        if order.len() != size {
+            return Err(Invalid("unrouted drainage cells"));
+        }
+        Ok(Self {
+            receiver,
+            spill,
+            order,
+        })
+    }
+
+    pub fn accumulate(&self, input: &mut [f64]) {
+        assert_eq!(self.order.len(), input.len());
+        for &i in self.order.iter().rev() {
+            let down = self.receiver[i];
+            if down >= 0 {
+                input[down as usize] += input[i];
             }
+        }
+    }
+
+    pub fn outlets(&self) -> Vec<u32> {
+        let mut ids = vec![0; self.order.len()];
+        for &i in &self.order {
+            let down = self.receiver[i];
+            ids[i] = if down < 0 {
+                i as u32
+            } else {
+                ids[down as usize]
+            };
+        }
+        ids
+    }
+}
+
+fn body(radius: f64, rock: &[f32]) -> Result<(Routes, Vec<f64>), Invalid> {
+    let routes = Routes::flood(rock, |i| (rock[i] <= 0.).then_some(0.), adjacent)?;
+    let mut area = vec![0.; CELLS];
+    let slopes: Vec<_> = (0..=N)
+        .map(|i| ((i as f64 / N as f64 - 0.5) * PI / 2.).tan())
+        .collect();
+    let corner = |x: usize, z: usize| {
+        let (u, v) = (slopes[x], slopes[z]);
+        (u * v).atan2((1. + u * u + v * v).sqrt())
+    };
+
+    for (i, &h) in rock.iter().enumerate() {
+        if h > 0. {
+            let x = i % N;
+            let z = i / N % N;
+            area[i] = radius
+                * radius
+                * (corner(x + 1, z + 1) - corner(x, z + 1) - corner(x + 1, z) + corner(x, z));
+        }
+    }
+
+    routes.accumulate(&mut area);
+    Ok((routes, area))
+}
+
+impl Drainage {
+    pub fn new(radius: f64, bed: impl Fn(V) -> f64) -> Result<Self, Invalid> {
+        let rock: Vec<_> = (0..CELLS).map(|i| bed(center(i)) as f32).collect();
+        let (
+            Routes {
+                receiver,
+                mut spill,
+                ..
+            },
+            area,
+        ) = body(radius, &rock)?;
+        let mut exposure = Vec::with_capacity(CELLS);
+        for i in 0..CELLS {
+            let mut count = 0;
+            for dx in -1..=1 {
+                for dz in -1..=1 {
+                    count += usize::from(rock[adjacent(i, dx, dz).unwrap_or(i)] <= 0.);
+                }
+            }
+            exposure.push(count as f32 / 9.);
         }
         let change = transport(&rock, &spill, &receiver, &area, radius);
         // Depth below the lowest outlet on emerged bedrock. This describes
@@ -148,4 +221,176 @@ fn transport(rock: &[f32], spill: &[f32], receiver: &[i32], area: &[f64], radius
         }
     }
     change
+}
+
+/// Potential overflow paths on the final signed surface, independent of
+/// precipitation and render LOD. IDs are scoped to (body, width, D8).
+#[derive(Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Watershed {
+    pub width: usize,
+    pub cell: u32,
+    pub center: [f64; 3],
+    pub receiver: Option<u32>,
+    pub outlet: u32,
+    pub height_m: f32,
+    pub spill_m: f32,
+    pub area_m2: f64,
+}
+
+pub(super) struct SurfaceRoutes {
+    height: Vec<f32>,
+    receiver: Vec<i32>,
+    outlet: Vec<u32>,
+    spill: Vec<f32>,
+    area: Vec<f64>,
+}
+
+impl Terrain {
+    fn surface_network(&self) -> Result<&SurfaceRoutes, Invalid> {
+        self.surface_routes
+            .get_or_init(|| {
+                // Evaluate the regional surface after protected fans. Exclude
+                // sub-90 m visual detail, even for a ground-level observation.
+                let mut height = Vec::with_capacity(CELLS);
+                for i in 0..CELLS {
+                    height.push(self.observe(center(i).to_array(), 90.)?.height_m as f32);
+                }
+                let (routes, area) = body(self.recipe.radius_km * 1000., &height)?;
+                Ok(SurfaceRoutes {
+                    height,
+                    outlet: routes.outlets(),
+                    receiver: routes.receiver,
+                    spill: routes.spill,
+                    area,
+                })
+            })
+            .as_ref()
+            .map_err(|e| *e)
+    }
+
+    /// The first query builds one mesh for this immutable terrain revision.
+    /// No cell on a survey boundary becomes an outlet merely by being unloaded.
+    pub fn watershed(&self, direction: [f64; 3]) -> Result<Watershed, Invalid> {
+        let up = V::from_array(direction);
+        if !up.is_finite() || (up.length_squared() - 1.).abs() > 1e-8 {
+            return Err(Invalid("watershed direction"));
+        }
+        let (face, x, z) = cube::locate(up);
+        let index = |u: f64| ((u * N as f64) as usize).min(N - 1);
+        let i = (face * N + index(z)) * N + index(x);
+        let net = self.surface_network()?;
+        Ok(Watershed {
+            width: N,
+            cell: i as u32,
+            center: center(i).to_array(),
+            receiver: u32::try_from(net.receiver[i]).ok(),
+            outlet: net.outlet[i],
+            height_m: net.height[i],
+            spill_m: net.spill[i],
+            area_m2: net.area[i],
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn flood_preserves_saddles_and_counts_each_source_once() {
+        let heights = [-1., 1., 5., 2., 3., 4., 2., 7., 0.];
+        let line = |i: usize, dx: i32, dz: i32| {
+            i.checked_add_signed(dx as isize)
+                .filter(|j| dz == 0 && *j < heights.len())
+        };
+        let result = Routes::flood(&heights, |i| (heights[i] <= 0.).then_some(0.), line).unwrap();
+        assert_eq!(result.spill, [0., 1., 5., 5., 5., 5., 5., 7., 0.]);
+        assert_eq!(result.outlets(), [0, 0, 0, 0, 0, 0, 0, 8, 8]);
+        let mut input = [0., 1., 1., 1., 1., 1., 1., 1., 0.];
+        result.accumulate(&mut input);
+        assert_eq!(input[0] + input[8], 7.);
+        assert!(Routes::flood(&heights, |_| None, line).is_err());
+        assert!(Routes::flood(&heights, |i| (i == 0).then_some(0.), |_, _, _| None).is_err());
+        assert_eq!(rank(-0.), rank(0.));
+    }
+
+    #[test]
+    fn surface_is_lazy_and_all_tributaries_reach_their_reported_outlet() {
+        let p = Recipe::from_body(7, 5100., 0.61).unwrap();
+        let field = Planet::generate(7, Source::local(p).unwrap()).unwrap();
+        assert!(field.watershed([0.; 3]).is_err());
+        field.observe(V::X.to_array(), 0.).unwrap();
+        assert!(field.surface_routes.get().is_none());
+        let net = field.surface_network().unwrap();
+        let mut changed = 0;
+        let mut across = 0;
+        let mut branches = vec![0; CELLS];
+        for i in 0..CELLS {
+            let w = field.watershed(center(i).to_array()).unwrap();
+            assert_eq!(w.cell as usize, i);
+            if i % 257 == 0 {
+                assert_eq!(
+                    w.height_m,
+                    field.observe(w.center, 90.).unwrap().height_m as f32
+                );
+            }
+            changed += usize::from(net.receiver[i] != field.survey.1[i]);
+            if let Some(down) = w.receiver {
+                let j = down as usize;
+                assert!(w.height_m > 0. && net.spill[j] <= w.spill_m);
+                assert_eq!(net.outlet[j], w.outlet);
+                assert!(net.area[j] >= w.area_m2 && w.area_m2 > 0.);
+                branches[j] += 1;
+                across += usize::from(i / (N * N) != j / (N * N));
+            } else {
+                assert_eq!(w.outlet, w.cell);
+                assert!(w.height_m <= 0.);
+            }
+        }
+        assert!(changed > 0 && across > 0 && branches.iter().any(|&n| n > 1));
+    }
+}
+
+#[cfg(test)]
+impl Terrain {
+    pub(crate) fn compare_basins(&self) {
+        use std::io::Write;
+        use std::process::{Command, Stdio};
+        let net = self.surface_network().unwrap();
+        let mut child = Command::new("node")
+            .arg("tests/outlets.mjs")
+            .arg(std::env::var_os("PLANET_STUDIES").expect("PLANET_STUDIES checkout"))
+            .arg(N.to_string())
+            .arg((self.recipe.radius_km * 1000.).to_string())
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
+        {
+            let mut stream = std::io::BufWriter::new(child.stdin.take().unwrap());
+            macro_rules! send {
+                ($values:expr) => {
+                    for v in &$values {
+                        stream.write_all(&v.to_le_bytes()).unwrap();
+                    }
+                };
+            }
+            send!(net.height);
+            send!(net.receiver);
+            send!(net.outlet);
+            send!(net.spill);
+            send!(net.area);
+            stream.flush().unwrap();
+        }
+        assert!(child.wait().unwrap().success());
+    }
+}
+
+#[test]
+#[ignore = "requires PLANET_STUDIES with Planet Lab basins.js"]
+fn compare_final_surface() {
+    let p = Recipe::from_body(7, 5100., 0.61).unwrap();
+    Planet::generate(7, Source::local(p).unwrap())
+        .unwrap()
+        .compare_basins();
 }
