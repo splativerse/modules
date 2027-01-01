@@ -46,6 +46,7 @@ pub fn sample(owner: u64, q: Query) -> Result<Value, Invalid> {
     Ok(
         json!({"value":observation.height_m,"terrain":terrain.id(),"owner":owner.to_string(),
  "revision":Planet::REVISION,"recipe":recipe,"observation":observation,
+ "dryMaterials":observation.dry_materials(),
  "wet":observation.height_m<=0.,"footprintM":q.footprint_m,"up":q.up}),
     )
 }

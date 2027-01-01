@@ -58,7 +58,11 @@ weights or JavaScript runtime are needed by the provider. A zero-detail
 recipe runs without this sample. Missing detail data for a nonzero
 request raises an error.
 
-Regenerate older reference data to include the six Geologist layers.
+Regenerate older reference data to include the six Geologist layers and
+dry substrate weights. The comparison calls the Studies surface sampler
+at each unfiltered plate site with water overlays disabled. Material
+weights use the sampled height after relief. The broad classification
+still governs the relief itself. See the [ground window](../patch/README.md#trace-substrate-into-the-ground-window).
 The tests compare every drainage receiver on six 192 × 192 faces and
 every broad boundary sample on a 128 × 65 grid. Point and tile heights
 allow 0.1 mm error against Studies. Neighbouring Rust edges and

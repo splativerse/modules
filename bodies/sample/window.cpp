@@ -49,6 +49,7 @@ QJsonObject habitat(Sample& outer, Entry& host, const Providers& rules, Address 
         const auto& area = read("bodies.shore-fragment-area").list;
         const double share = std::clamp((area.at(0)+area.at(1)+area.at(2))/(.25*std::numbers::pi),0.,1.);
         inputs["stone"] = QJsonArray{share, read("ray.terrain.wet-share").number};
+        if (rules.find("planet.surface")) inputs["materials"] = dryMaterials(read("planet.surface"));
     }
     if (plants) {
         if (layers) {

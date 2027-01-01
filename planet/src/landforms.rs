@@ -13,17 +13,44 @@ pub struct Landforms {
     pub loose_m: f64,
     pub depression_m: f64,
     pub sediment: f64,
+    pub rift: f64,
+    pub grain: f64,
     pub smooth_floor: f64,
     pub ridge: f64,
 }
 
+impl Observation {
+    /// Planet Lab surface.js with the plate processes available here.
+    /// Dry substrate only. A snow or sea-ice overlay needs a dated water
+    /// observation. The fourth byte is data, never opacity.
+    pub fn dry_materials(&self) -> [u8; 4] {
+        let geology = &self.landforms;
+        let igneous = sat(0.35 * geology.rift);
+        let volcanic = (255. * igneous * (1. - 0.85 * sat(geology.loose_m / 130.))).round() as u8;
+        let exposed = 255 - volcanic;
+        // Relief uses the broad classification. The material sees the
+        // resulting surface at the observation's requested footprint.
+        let loose = geology.sediment_at(self.height_m, self.erosion_m);
+        let sediment = (f64::from(exposed) * loose).round() as u8;
+        [volcanic, exposed - sediment, sediment, 0]
+    }
+}
+
 impl Landforms {
+    fn sediment_at(&self, h: f64, delta: f64) -> f64 {
+        sat(0.15
+            + 0.43 * (-h.abs() / 450.).exp()
+            + (delta + self.loose_m) / 125.
+            + 0.22 * self.grain)
+    }
+
     pub(super) fn classify(mut self, crust: &plates::Crust, h: f64, delta: f64, cut: f64) -> Self {
+        self.rift = crust.rift;
+        self.grain = crust.grain;
         // Dry substrate term from Geologist's surface.js before ice and
         // hydrological overlays. Accumulation and scour have opposite signs.
         let deposit = delta + self.loose_m;
-        self.sediment =
-            sat(0.15 + 0.43 * (-h.abs() / 450.).exp() + deposit / 125. + 0.22 * crust.grain);
+        self.sediment = self.sediment_at(h, delta);
         // Below-spill interiors and thick deposits get progressively less
         // relief. A freshly incised wall can expose the rock again.
         let wall =

@@ -48,6 +48,7 @@ enum Request {
     Lithos {
         mineral: f64,
         moisture: f64,
+        materials: Option<[u8; 4]>,
     },
     Plantae {
         moisture: f64,
@@ -179,8 +180,17 @@ fn evaluate(seed: u64, request: Request) -> Value {
             }
         }
         Request::Window(query) => query.evaluate().unwrap_or(Value::Null),
-        Request::Lithos { mineral, moisture } => {
-            decisions(json!(lithos::scatter(seed, mineral, moisture)))
+        Request::Lithos {
+            mineral,
+            moisture,
+            materials,
+        } => {
+            let Ok(share) = lithos::provider::rock_share(mineral, materials) else {
+                return Value::Null;
+            };
+            let mut result = decisions(json!(lithos::scatter(seed, share, moisture)));
+            result["rockShare"] = json!(share);
+            result
         }
         Request::Plantae { moisture } => {
             let growth = plantae::grow(seed, moisture);

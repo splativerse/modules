@@ -155,8 +155,18 @@ struct Habitat {
         if (ownerHalo && input["vertexHalo"]!=1)
             throw std::runtime_error("Unrecognized vertex halo revision");
 #ifdef BODIES_HAS_PATCH
-        if (input.contains("groundProfile")) ground.install(module,input["groundProfile"].toObject(),
-            input.contains("heightSource") ? input["referenceRadiusM"].toDouble() : surface::terrainRadiusM);
+        if (input.contains("groundProfile")) {
+            const auto terrain=input["groundSurvey"].toObject();
+            if (!terrain.isEmpty()) {
+                const auto bytes=QJsonDocument(terrain).toJson(QJsonDocument::Compact);
+                const auto digest=QCryptographicHash::hash(bytes,QCryptographicHash::Sha256).toHex();
+                if (input["heightSource"]!=QString::fromLatin1(digest))
+                    throw std::invalid_argument("Ground survey differs from terrain snapshot");
+            }
+            ground.install(module,input["groundProfile"].toObject(),
+                input.contains("heightSource") ? input["referenceRadiusM"].toDouble() : surface::terrainRadiusM,
+                terrain);
+        }
         if (input.contains("standRevision")) {
             const int revision=input["standRevision"].toInt();
             const bool shoots=(revision==1 || revision==3) && !input.contains("canopyPalette") &&
@@ -646,6 +656,12 @@ void attachStream(const QJsonArray& catalogue,const QJsonObject& body,double sec
         QFile profile(tall ? ":/ground/tallgrass.json" : community ? ":/ground/community.json" : ":/ground/sward.json");
         if (!profile.open(QIODevice::ReadOnly)) throw std::runtime_error("Missing ground profile");
         auto selected=QJsonDocument::fromJson(profile.readAll()).object();
+        if (survey) {
+            auto modules=selected["modules"].toArray();
+            modules.append("bodies.planet");
+            selected["modules"]=modules;
+            input["groundSurvey"]=report["heightSource"];
+        }
         if (qgetenv("SPLATIVERSE_SURFACE_SHADERS")=="1") {
             auto modules=selected["modules"].toArray();
             modules.append("bodies.shaders");

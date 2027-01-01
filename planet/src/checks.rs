@@ -94,6 +94,13 @@ fn compare_studies() {
             .observe(up, s["footprint"].as_f64().unwrap())
             .unwrap();
         assert_eq!(g.plate, s["plate"].as_u64().unwrap() as u8);
+        if s["footprint"] == 0 {
+            assert_eq!(
+                serde_json::json!(g.dry_materials()),
+                s["dryMaterials"],
+                "{up:?}"
+            );
+        }
         for (err, (key, value)) in worst.iter_mut().zip([
             ("rock", g.rock_m),
             ("delta", g.erosion_m),
@@ -231,11 +238,21 @@ fn no_detail_seams_and_parent_samples() {
             level: 16
         })
         .is_err());
+    let weights = |face, x, z, extent| {
+        let up = cube::direction(face, x as f64 / extent as f64, z as f64 / extent as f64);
+        let w = t.observe(up.to_array(), 0.).unwrap().dry_materials();
+        assert_eq!(w.map(u16::from).iter().sum::<u16>(), 255);
+        assert_eq!(w[3], 0);
+        w
+    };
     for e in [64, 32768, 4194304] {
         for i in 0..=64 {
             let k = i * e / 64;
             assert_eq!(t.vertex(0, 0, k, e), t.vertex(4, e, k, e));
             assert_eq!(t.vertex(4, e, k, e), t.vertex(4, 64, i, 64));
+            // Top of +X runs north-to-south along the right edge of +Y.
+            assert_eq!(weights(0, k, 0, e), weights(2, e, e - k, e));
+            assert_eq!(weights(0, k, 0, e), weights(0, i, 0, 64));
         }
     }
     let (wet, heights): (Vec<bool>, Vec<f32>) = t.boundary().unzip();
@@ -302,9 +319,25 @@ fn regional_relief_respects_the_survey() {
         for footprint in [0., 2., 16., 128., 480., 1000.] {
             let g = t.observe(up.to_array(), footprint).unwrap();
             assert_eq!(g.height_m, base.height_m);
+            assert_eq!(g.dry_materials(), base.dry_materials());
         }
         assert_eq!(t.ground(up.to_array()).unwrap(), base.height_m as f32);
     }
+    // The eroded margin has a measurable 16 m midpoint residual.
+    let lat = 78.1869541_f64.to_radians();
+    let lon = 28.8431833_f64.to_radians();
+    let height = |east: i32| {
+        let a = lon + f64::from(east) / (recipe.radius_km * 1000. * lat.cos());
+        t.observe([lat.cos() * a.sin(), lat.sin(), lat.cos() * a.cos()], 0.)
+            .unwrap()
+            .height_m
+    };
+    let rms = ((-2040..=2040)
+        .map(|i| (height(i) - 0.5 * (height(i - 8) + height(i + 8))).powi(2))
+        .sum::<f64>()
+        / 4081.)
+        .sqrt();
+    assert!((0.25..0.35).contains(&rms), "margin RMS {rms}");
     let mut counts = [0; 4];
     let mut energy = [0.; 4];
     for i in 0..16384 {

@@ -21,9 +21,11 @@ double terrainCellM(double radiusM) { return (width/64.)*(radiusM/surface::terra
 
 }
 
-void GroundWindow::install(graph::Module& module,const QJsonObject& profile,double radiusM) {
+void GroundWindow::install(graph::Module& module,const QJsonObject& profile,double radiusM,
+                           const QJsonObject& terrain) {
     if (!(radiusM>=100000 && radiusM<=20000000)) throw std::invalid_argument("Invalid ground survey radius");
     grid.radiusM=radiusM;
+    grid.terrain=terrain;
     patch::Selection selection;
     bool life=false;
     if (profile["graph"]!="bodies.sample") throw std::invalid_argument("Expected bodies.sample profile");
@@ -35,6 +37,9 @@ void GroundWindow::install(graph::Module& module,const QJsonObject& profile,doub
     }
     if (!life || (!selection.names.contains("ground-layers") && !selection.names.contains("ground-founders")))
         throw std::invalid_argument("Expected a habitat ground profile");
+    if (selection.names.contains("planet") != !terrain.isEmpty() ||
+        (!terrain.isEmpty() && std::abs(terrain["recipe"].toObject()["radiusKm"].toDouble()*1000.-radiusM)>.01))
+        throw std::invalid_argument("Planet ground profile requires its terrain snapshot");
     module=frames::world(std::move(module));
     using R=graph::Requirement;
     module.registerCapabilities("ray.terrain",{{"region",{"1"}}});

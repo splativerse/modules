@@ -30,6 +30,7 @@ struct Plot {
     axes: [i32; 3],
     seed: String,
     stone: Option<[f64; 2]>,
+    materials: Option<[u8; 4]>,
     plants: Option<[f64; 2]>,
     canopy: Option<f64>,
 }
@@ -92,6 +93,7 @@ impl Plot {
         };
         if let Some([mineral_share, wet_share]) = self.stone {
             use lithos::provider::Site;
+            let mineral_share = lithos::provider::rock_share(mineral_share, self.materials)?;
             for f in FragmentTrials::generate(
                 seed,
                 Site {
@@ -353,6 +355,7 @@ mod tests {
                 plants: Some([0.9, 1.0]),
                 canopy: None,
                 stone: Some([0.8, 0.0]),
+                materials: None,
             };
             plot.append(&mut rows, 8388608, 6371000., false).unwrap();
         }

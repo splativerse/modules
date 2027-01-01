@@ -46,6 +46,8 @@ def check_seam(files, radius):
     height = hashlib.sha256(files["planet.height"].encode()).hexdigest()
     assert source["heightSource"] == scatter["heightSource"] == height
     assert scatter["detailSpan"] == 16 and source["groundProfile"]
+    assert source["groundSurvey"] == json.loads(files["planet.height"])
+    assert "bodies.planet" in source["groundProfile"]["modules"]
     # Same 2 m disk on the +Z/+X seam with a sunlit dry survey.
     # The two charts agree to a fraction of a millimetre at the centre.
     side = 8 * 65536
@@ -78,6 +80,11 @@ def check_seam(files, radius):
     requests = [west, east, cliff, draw, dict(draw, radiusM=radius+1), wet, draw]
     with tempfile.TemporaryDirectory() as directory:
         path = Path(directory)/"surface.json"
+        invalid = dict(source, groundSurvey=dict(source["groundSurvey"], owner="0"))
+        path.write_text(json.dumps(invalid))
+        rejected = subprocess.run([looks, "--surface-worker", str(path)], env=env, timeout=30,
+                                  input=json.dumps(west)+"\n", capture_output=True, text=True)
+        assert rejected.returncode == 2 and "Ground survey differs from terrain snapshot" in rejected.stderr
         path.write_text(files["surface.json"])
         replies = subprocess.check_output([looks, "--surface-worker", str(path)], env=env, timeout=30,
                                           input="".join(json.dumps(q)+"\n" for q in requests), text=True)
@@ -87,6 +94,10 @@ def check_seam(files, radius):
     assert "terrain snapshot" in stale["error"]
     assert math.isclose(a["groundWindow"]["terrainCellM"], 2 * radius / 6371000)
     first, second, changed = [p["groundWindow"]["patch"] for p in (a, b, steep)]
+    assert first["surveys"] == second["surveys"]
+    for survey in first["surveys"]:
+        weights = survey["inputs"]["materials"]
+        assert len(weights)==4 and sum(weights)==255 and weights[3]==0
     assert first["decisions"] == second["decisions"] and first["decisions"]
     assert first["sides"] == side * round(16 * radius / 6371000)
     assert {row["owner"][0] for row in first["decisions"]} == {0, 4}

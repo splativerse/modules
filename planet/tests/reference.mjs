@@ -20,6 +20,18 @@ const { coastHeights } = await load('region')
 const params = { ...labPreset('Mixed coast'), seed: 1729, tick: 64, site: 152 }
 const { layers, wet, heightKm } = plateGeography(params)
 const { sea, graph, sediment, gorges } = layers
+// Ask the independent surface sampler to classify the same plate reading.
+// Disable dated water overlays and the tile height floor for this comparison.
+const { surfaceFields } = await load('surface')
+const dry = surfaceFields(
+  params,
+  { terrain: { sample: (z, y, x) => ({ geology: layers.sample([x, y, z], 0) }) } },
+  'plate-observation',
+  (_, pt) => pt.geology.height,
+  () => null,
+  { vents: [], impacts: [], gorges: [] },
+  () => null,
+).sampler()
 mkdirSync(out)
 const write = (key, bytes) => writeFileSync(resolve(out, key), bytes)
 write(
@@ -48,6 +60,7 @@ function sample(up, footprint = 0) {
     fill: g.fillM,
     margin: g.marginM,
     loose: g.looseM,
+    dryMaterials: footprint === 0 ? dry(up).weights : undefined,
   })
   return g.height
 }

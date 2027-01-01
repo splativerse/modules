@@ -84,6 +84,29 @@ with `build.py` after Rust changes to refresh the static library and sampler.
 | `bodies.botanist` | `botanist.established` | [Botanist](../botanist/README.md) uses the Plantae radii, ground cover and soil moisture. Lithos adds obstacles when selected. Check the probability, draw, blocker and reason. |
 | `bodies.materia` | `materia.ground-roughness` | [Materia](../materia/README.md) estimates wet ground roughness using the biosphere profile's seasonal soil moisture. The separate contact tests cover locked finishes and buoyancy. |
 
+### Trace substrate into the ground window
+
+Select `bodies.planet` alongside `bodies.lithos` for a plate survey.
+The sampler declares `planet.surface` form `dry-materials`. Compare
+`planet.surface.patch.dryMaterials` with `lithos.fragments.patch.inputs.materials`
+at the same point. The four linear byte weights describe volcanic rock,
+basement, sediment and ice and sum to 255. This dry observation leaves
+ice at zero. Dated snow, lakes and additional volcanic processes remain
+separate work. The weights cannot identify a particular mineral species.
+
+Lithos multiplies the surveyed mineral share by the exposed fraction
+`(volcanic + basement) / 255`. This is a placement estimate. The
+`rockShare` result gates the same trial IDs and draws. Botanist receives
+only admitted obstacles. Without Planet the surveyed share stands alone.
+A selected but unavailable surface propagates its status.
+
+On a streamed Planet surface the worker pins the height recipe and checks
+its digest before sampling. Inspect `ground.layers.patch.surveys[].inputs`
+for each cell's `materials` and original `stone` inputs. Cells share their
+observations across proposal plots. The window resolves stone contacts
+before plant claims and clips by centre last. Regional rock meshes and
+the ground finish have separate material paths.
+
 The sample radius selects a 0.5 m disk centred in the square. Positions
 are metres east and north from its southwest corner. The seed combines
 the host key, latitude and longitude rounded to 10⁻⁸ degrees and the

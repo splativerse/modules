@@ -25,7 +25,8 @@ QJsonObject detail(const Value& v) {
 
 // The graph caches every input for this request. Missing evidence propagates
 // with its status. It never becomes a dry site or a measured zero.
-Observation evaluate(Sample& s, Entry& host, const std::string& op, bool useStones, bool community) {
+Observation evaluate(Sample& s, Entry& host, const std::string& op, bool useStones, bool community,
+                     bool geology) {
     if (s.point.radius != 0.5)
         return Observation::absent(Status::Unsupported,"One metre patch requires a 0.5 m survey radius");
     const auto site = frames::radialSite(s,host);
@@ -52,6 +53,7 @@ Observation evaluate(Sample& s, Entry& host, const std::string& op, bool useSton
         // The dry shore model rejects wet neighbours. Surface wetness is
         // independent of soil and is available even in a build without Life.
         request["moisture"] = read(wet).number;
+        if (geology) request["materials"] = dryMaterials(read("planet.surface"));
     } else if (op=="community") {
         const auto& state=s.graph.get(host,"biosphere");
         if (!state.is() || (state.text!="established" && state.text!="sterile"))
@@ -107,6 +109,12 @@ Observation evaluate(Sample& s, Entry& host, const std::string& op, bool useSton
     return answer;
 }
 } // namespace
+
+QJsonArray dryMaterials(const graph::Value& surface) {
+    const auto weights=detail(surface)["dryMaterials"].toArray();
+    if (weights.size()!=4) throw frames::Unavailable(Status::Missing,"Missing Planet substrate weights");
+    return weights;
+}
 
 QJsonObject invoke(std::uint64_t seed, const QJsonObject& request) {
     const auto payload = QJsonDocument(request).toJson(QJsonDocument::Compact);
@@ -195,8 +203,10 @@ void Selection::install(graph::Module& module, graph::Providers& providers, QJso
     if (names.contains("planet")) {
         // A named profile restricts the graph to one body. Without one,
         // resolve the inputs of each requested host independently.
-        const auto raw = qgetenv("SPLATIVERSE_PLANET_PROFILE");
-        const auto profile = raw.isEmpty() ? QJsonObject{{"forcing","body"}}
+        // A worker must replay the signed recipe even if its environment changes.
+        const auto pinned = grid ? grid->terrain : QJsonObject{};
+        const auto raw = pinned.isEmpty() ? qgetenv("SPLATIVERSE_PLANET_PROFILE") : QByteArray{};
+        const auto profile = !pinned.isEmpty() ? pinned : raw.isEmpty() ? QJsonObject{{"forcing","body"}}
                                            : QJsonDocument::fromJson(raw).object();
         const auto body = profile["body"].toString().toStdString();
         const auto recipe = profile["recipe"].toObject();
@@ -210,9 +220,10 @@ void Selection::install(graph::Module& module, graph::Providers& providers, QJso
             terrainNeeds.push_back({R::Property,"planet","sea"});
         }
         module.extend("planet.terrain",terrainNeeds,[](auto& graph){
-            graph.registerCapabilities("planet.surface",{{"cube-heights",{"1","metres","65x65"}}});
+            graph.registerCapabilities("planet.surface",{{"cube-heights",{"1","metres","65x65"}},
+                {"dry-materials",{"1","volcanic","basement","sediment","ice","unorm8"}}});
         });
-        providers.add({"planet.surface","m",stars::Planet,[body,recipe,survey](Sample& sample,Entry& host) {
+        providers.add({"planet.surface","m",stars::Planet,[body,recipe,survey,pinned](Sample& sample,Entry& host) {
             if (!body.empty() && body!=host.id) return Observation::absent(Status::Inapplicable,"Outside selected terrain body");
             const auto& radius=sample.graph.get(host,"radius");
             if (!radius.is()) return Observation::absent(Status::Unknown,radius.none);
@@ -230,7 +241,9 @@ void Selection::install(graph::Module& module, graph::Providers& providers, QJso
                 request={{"radius_km",metres/1000.},{"sea",sea.number}};
                 reads.append("ground");
                 reads.append("sea");
-            } else if (std::abs(metres-recipe["radiusKm"].toDouble()*1000.)>0.01)
+            // Planet::from_body and the worker grid share a whole-metre datum.
+            } else if (std::abs((pinned.isEmpty() ? metres : std::round(metres))-
+                                recipe["radiusKm"].toDouble()*1000.)>0.01)
                 return Observation::absent(Status::Unsupported,"Planet radius differs from the selected recipe");
             const auto site = frames::radialSite(sample,host);
             if (!site.value.is()) return site;
@@ -246,6 +259,9 @@ void Selection::install(graph::Module& module, graph::Providers& providers, QJso
                 if (!survey) throw;
                 return Observation::absent(Status::Unsupported,e.what());
             }
+            if (!pinned.isEmpty() && (pinned["terrain"]!=result["terrain"] ||
+                pinned["owner"]!=result["owner"] || pinned["revision"]!=result["revision"]))
+                return Observation::absent(Status::Unsupported,"Planet substrate differs from terrain snapshot");
             Observation answer(result.take("value").toDouble());
             result["body"]=QString::fromStdString(host.id);
             result["reads"]=reads;
@@ -335,11 +351,15 @@ void Selection::install(graph::Module& module, graph::Providers& providers, QJso
     if (names.contains("mineral-finish")) registerFinish(module,providers,finishProfile());
     const bool community=names.contains("community");
     const bool occupied = names.contains("lithos");
+    const bool geology = occupied && names.contains("planet");
     auto add = [&](std::string op, const char* name, const char* unit, const char* method,
                    std::vector<std::pair<std::string,std::string>> inputs) {
         if (!names.contains(op)) return;
         std::vector<R> needs{{R::Node,"planet"}};
         const bool layers = op=="ground-layers" || op=="ground-founders";
+        if (geology && (op=="lithos" || op=="ground-window" || layers))
+            needs.push_back({R::Capability,"planet.surface","dry-materials",{},
+                             {"1","volcanic","basement","sediment","ice","unorm8"}});
         if (layers) {
             needs.push_back({R::Edge,"planet","scene"});
             needs.push_back({R::Property,"scene","latitude","degree"});
@@ -359,22 +379,24 @@ void Selection::install(graph::Module& module, graph::Providers& providers, QJso
         }
         module.extend(op+".patch",needs,[](auto&){});
         const bool plants = community || names.contains("botanist");
-        providers.add({name,unit,stars::Planet,[op,occupied,community,plants,layers,grid,&providers,&shoreline](Sample& s, Entry& host) {
+        const bool substrate = geology && (op=="lithos" || op=="botanist" || op=="ground-window" || layers);
+        providers.add({name,unit,stars::Planet,[op,occupied,community,plants,layers,grid,geology,&providers,&shoreline](Sample& s, Entry& host) {
             try {
                 if (op=="ground-window" || layers)
                     return window(s,host,providers,shoreline,occupied,plants,layers,op=="ground-layers",
                                   grid);
-                return evaluate(s,host,op,occupied,community);
+                return evaluate(s,host,op,occupied,community,geology);
             } catch (const frames::Unavailable& why) {
                 return Observation::absent(why.status,why.what());
             }
-        },true,true,op=="community" ? "2" : "1",method});
+        },true,true,op=="community" || substrate ? "2" : "1",method});
     };
     if (community && (names.contains("botanist") || names.contains("sward") || names.contains("ground-window")))
         throw std::invalid_argument("Select one ground community");
     add("community","botanist.community","1","Grass and woody occupancy before regional or local sampling",
         {{"bodies.land-liquid","1"},{"bodies.land-temperature","K"},{"bodies.land-light","W/m2"},{"bodies.soil-rooting","1"},{moisture,"1"}});
-    add("lithos",stones,"1","Admitted granite reference fragments from surveyed dry area",{{mineral,"m2"},{wet,""}});
+    add("lithos",stones,"1",geology ? "Surveyed fragments weighted by exposed Planet rock" :
+        "Admitted granite reference fragments from surveyed dry area",{{mineral,"m2"},{wet,""}});
     if (community)
         add("plantae",growth,"m","Potential flowering height from the resolved community",{{"botanist.community","1"}});
     else add("plantae",growth,"m","Potential flowering shoot height using a meadow reference",{{moisture,"1"},{cover,"1"},{"life.growth","1"}});

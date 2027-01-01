@@ -12,6 +12,7 @@ using DrawBounds = std::array<int,5>;
 struct WindowGrid {
     double radiusM;
     DrawBounds bounds{};
+    QJsonObject terrain;
 };
 struct Selection {
     std::set<std::string> names;
@@ -23,6 +24,7 @@ struct Selection {
 void registerFinish(graph::Module&, graph::Providers&, QJsonObject profile);
 QJsonObject finishProfile();
 QJsonObject invoke(std::uint64_t, const QJsonObject&);
+QJsonArray dryMaterials(const graph::Value&);
 graph::Observation window(graph::Sample&, graph::Entry&, const graph::Providers&, QJsonObject& shoreline,
                           bool stones, bool plants, bool layers, bool infill, const WindowGrid* grid);
 void describe(QJsonObject&, const std::string&, const graph::Value&);

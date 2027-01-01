@@ -30,7 +30,7 @@ public:
     static constexpr int standPaletteSize=5*variants;
     GroundWindow() = default;
     GroundWindow(const GroundWindow&) = delete;
-    void install(graph::Module&, const QJsonObject&, double radiusM);
+    void install(graph::Module&, const QJsonObject&, double radiusM, const QJsonObject& terrain);
     void models(const QJsonObject&, int revision);
     bool tallgrass() const { return tall; }
     bool tufts() const { return heights.contains({"tuft",1}); }
