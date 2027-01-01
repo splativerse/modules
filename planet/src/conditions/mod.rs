@@ -208,19 +208,7 @@ impl Conditions {
     // Unattenuated fractional coverage and through-cloud optical depth
     // remain separate. Form the transmission before spatial filtering.
     fn cloud_row(&self, w: &atmos::Local, loft: f64, veil: f64) -> [f32; 7] {
-        match self.lower(w, loft, veil) {
-            Some(c) => [
-                c.fraction,
-                w.ground_m + c.base_m,
-                c.top_m - c.base_m,
-                c.tau,
-                c.center,
-                c.free,
-                c.spread,
-            ]
-            .map(|x| x as f32),
-            None => [0.; 7],
-        }
+        atmos::lower_row(self.lower(w, loft, veil), w.ground_m)
     }
 
     /// One regional inset for the nonlinear cloud column. The wind grid
@@ -265,39 +253,18 @@ impl Conditions {
                 let w = self.sky.local(&self.wind, &self.ground, point(i));
                 let [uz, uy, ux, loft, veil] = self.upper[i];
                 let upper = self.veil(&w, loft as f64);
-                let [cover, base, depth, tau, center, free, spread] =
-                    self.cloud_row(&w, loft as f64, veil as f64);
+                let lower = self.cloud_row(&w, loft as f64, veil as f64);
                 let g = self.ground[i];
                 let sea = self.waves.as_ref().map_or([0.; 8], |a| a[i]);
-                let [x, y, z] = axes(vec3(&self.wind.air[i])).as_vec3().to_array();
-                [
-                    cover,
-                    base,
-                    depth,
-                    self.upper[i][4],
-                    x,
-                    y,
-                    z,
-                    g[10],
-                    g[9],
-                    g[8],
-                    sea[4],
-                    sea[3],
-                    sea[2],
-                    sea[0],
-                    sea[1],
-                    g[0],
-                    tau,
-                    center,
-                    free,
-                    spread,
-                    upper.base_m as f32,
-                    upper.depth_m as f32,
-                    upper.tau as f32,
-                    ux,
-                    uy,
-                    uz,
-                ]
+                let wind = axes(vec3(&self.wind.air[i])).as_vec3().to_array();
+                let sky = atmos::cloud_row(lower, wind, veil, upper, [ux, uy, uz]);
+                let mut row = [0.; 26];
+                row[..7].copy_from_slice(&sky[..7]);
+                row[7..16].copy_from_slice(&[
+                    g[10], g[9], g[8], sea[4], sea[3], sea[2], sea[0], sea[1], g[0],
+                ]);
+                row[16..].copy_from_slice(&sky[7..]);
+                row
             })
             .collect()
     }

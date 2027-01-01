@@ -70,8 +70,20 @@ impl Veil {
     }
 }
 pub fn cloud(w: &Local, wind: &weather_grid::Wind, loft: f64, veil: f64) -> Option<Column> {
+    sounding(w, wind.pressure_hpa, wind.gravity, loft, veil)
+}
+
+/// Evaluate a prescribed parcel without constructing a planetary wind history.
+/// The lower pressure is in hPa and the local acceleration is in m/s².
+pub fn sounding(
+    w: &Local,
+    pressure_hpa: f64,
+    gravity: f64,
+    loft: f64,
+    veil: f64,
+) -> Option<Column> {
     let mut moment = 0.;
-    let p0 = wind.pressure_hpa * 100.;
+    let p0 = pressure_hpa * 100.;
     if w.rh < 35. {
         return None;
     }
@@ -103,7 +115,7 @@ pub fn cloud(w: &Local, wind: &weather_grid::Wind, loft: f64, veil: f64) -> Opti
         let (old, prev, prev_b, prev_water) = (p, t, buoy, water);
         if step > 0 {
             let density = p / (RD * air(z - DZ / 2., p));
-            p *= (-wind.gravity * DZ * density / p).exp();
+            p *= (-gravity * DZ * density / p).exp();
             t = if p >= lcl {
                 dry(p)
             } else if old >= lcl {
@@ -114,7 +126,7 @@ pub fn cloud(w: &Local, wind: &weather_grid::Wind, loft: f64, veil: f64) -> Opti
             };
         }
         let vapor = r0.min(ratio(p, saturation(t)));
-        buoy = wind.gravity * (virtual_t(t, vapor) / air(z, p) - 1.);
+        buoy = gravity * (virtual_t(t, vapor) / air(z, p) - 1.);
         let top = if t <= 235.15 {
             z - DZ * (235.15 - t) / (prev - t)
         } else if z >= forced && buoy <= 1e-7 {
@@ -172,4 +184,93 @@ pub fn cloud(w: &Local, wind: &weather_grid::Wind, loft: f64, veil: f64) -> Opti
         }
     }
     None
+}
+
+/// Unattenuated fraction, altitude and depth in metres, optical depth,
+/// and normalized shape moments. Apply transmission once before filtering.
+pub fn lower_row(column: Option<Column>, ground_m: f64) -> [f32; 7] {
+    match column {
+        Some(c) => [
+            c.fraction,
+            ground_m + c.base_m,
+            c.top_m - c.base_m,
+            c.tau,
+            c.center,
+            c.free,
+            c.spread,
+        ]
+        .map(|x| x as f32),
+        None => [0.; 7],
+    }
+}
+
+/// Atmospheric part of a layered survey, with wind vectors in body axes.
+/// The liquid provider inserts its nine channels after the lower wind.
+pub fn cloud_row(
+    lower: [f32; 7],
+    wind: [f32; 3],
+    veil: f32,
+    upper: Veil,
+    transport: [f32; 3],
+) -> [f32; 17] {
+    let [cover, base, depth, tau, center, free, spread] = lower;
+    let [x, y, z] = wind;
+    let [ux, uy, uz] = transport;
+    [
+        cover,
+        base,
+        depth,
+        veil,
+        x,
+        y,
+        z,
+        tau,
+        center,
+        free,
+        spread,
+        upper.base_m as f32,
+        upper.depth_m as f32,
+        upper.tau as f32,
+        ux,
+        uy,
+        uz,
+    ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn sounding_keeps_the_two_winds_and_optical_depth() {
+        let mut local = Local {
+            wind: weather_grid::V::ZERO,
+            temp: 19.,
+            rh: 57.,
+            lapse: 5.8,
+            lift: 1.95,
+            cap: 3.4,
+            cover: 0.29,
+            tower: 0.35,
+            ground_m: 225.,
+        };
+        let cloud = sounding(&local, 1013.25, 9.81, 0.24, 0.23).unwrap();
+        let row = cloud_row(
+            lower_row(Some(cloud), local.ground_m),
+            [1., 2., 3.],
+            0.23,
+            Veil::from_local(&local, 0.24),
+            [-4., 5., 6.],
+        );
+        assert_eq!(row[0], 0.29);
+        assert_eq!(row[1], (225. + cloud.base_m) as f32);
+        assert_eq!(row[7], cloud.tau as f32);
+        assert_eq!(&row[4..7], &[1., 2., 3.]);
+        assert_eq!(&row[14..], &[-4., 5., 6.]);
+        let other = sounding(&local, 910., 7.1, 0.24, 0.23).unwrap();
+        assert_ne!(other.base_m, cloud.base_m);
+        assert_ne!(other.tau, cloud.tau);
+        local.rh = 20.;
+        assert!(sounding(&local, 1013.25, 9.81, 0.24, 0.23).is_none());
+        assert_eq!(lower_row(None, local.ground_m), [0.; 7]);
+    }
 }

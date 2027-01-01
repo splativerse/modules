@@ -2,7 +2,7 @@
 use std::{collections::HashMap, f64::consts::PI};
 use weather_grid::*;
 mod column;
-pub use column::{cloud, Column, Veil, LOWER, UPPER};
+pub use column::{cloud, cloud_row, lower_row, sounding, Column, Veil, LOWER, UPPER};
 mod flow;
 pub use flow::{BodyClimate, Climate};
 mod projection;
