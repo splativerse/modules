@@ -2,6 +2,8 @@
 use super::*;
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
+mod channel;
+pub use channel::Channel;
 mod runoff;
 pub use runoff::RunoffMap;
 
@@ -318,7 +320,9 @@ impl Terrain {
             .diffusion
             .as_ref()
             .ok_or(Invalid("missing terrain mosaic"))?;
-        let height = field.drainage_heights(self, cells, CELLS)?;
+        let centres: Vec<_> = (0..CELLS).map(center).collect();
+        let height = field.drainage_heights(self, cells, &centres)?;
+        drop(centres);
         Ok(WatershedMap {
             revision,
             network: SurfaceRoutes::new(self.recipe.radius_km * 1000., height)?,

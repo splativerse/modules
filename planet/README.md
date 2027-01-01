@@ -109,6 +109,22 @@ processes on a temporary copy, protects the five surveys under
 pressure, releases them, evicts and restores in reverse order, and
 checks a damaged offscreen input followed by repair. It runs no model.
 
+### Inspect a potential channel
+
+Add `"channel":true` beside `watershed` to sample the next potential
+link. The `planet.watershed` patch includes `channel` with ordered unit
+directions, bed heights in metres and link endpoints. A sink has no
+outgoing link. The route is independent of weather and may be dry.
+
+Planet samples the fixed catchment in a strip one half of the direct
+link length wide, targeting 90 m spacing with at most 384 intervals
+along the link. It minimizes cumulative uphill travel with distance
+as the tie breaker. `riseM` is the largest rise from a preceding low
+point. Compare it with `directRiseM` along the straight path. Positive
+rise flags a local barrier that the regional budget cannot resolve.
+The profile is a diagnostic. It neither cuts terrain nor promises
+that an event will fill all intervening depressions.
+
 ### Inspect runoff
 
 With the same watershed profile, add `"forcing": "body"` on a planet

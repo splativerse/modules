@@ -403,6 +403,7 @@ mod tests {
         let mut checks = 0;
         let mut seam = false;
         let mut revision = None;
+        let mut profiles = None;
         for p in [corner, edge, four, edge, corner] {
             let field = Planet::generate(owner, Source::local(p).unwrap()).unwrap();
             let map = field.watershed_map(&all).unwrap();
@@ -411,6 +412,27 @@ mod tests {
             }
             revision = Some(map.revision().to_owned());
             map.compare_all(&reference);
+            if land {
+                // The first eight potential links from the upstream side of
+                // the rotated edge reach the event lake in the graph test.
+                let mut up = drainage::center(73728).to_array();
+                let mut sections = Vec::new();
+                for _ in 0..8 {
+                    let bed = field.channel(up, Some((&map, &all))).unwrap().unwrap();
+                    assert_eq!(bed.directions[0], up);
+                    assert_eq!(bed.bed_m[0], map.watershed(up).unwrap().height_m);
+                    up = *bed.directions.last().unwrap();
+                    assert_eq!(
+                        *bed.bed_m.last().unwrap(),
+                        map.watershed(up).unwrap().height_m
+                    );
+                    sections.push(bed);
+                }
+                if let Some(previous) = &profiles {
+                    assert!(previous == &sections, "channel moved with the camera");
+                }
+                profiles = Some(sections);
+            }
             for i in 0..=128 {
                 for j in -4..=4 {
                     let up = dir(i as f64 / 128., j as f64 / 128.);

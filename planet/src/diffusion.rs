@@ -212,15 +212,15 @@ impl Diffusion {
 
     // A fixed catchment may span more charts than the active scene.
     // Stream one missing survey at a time and retain just the contributions
-    // at drainage cell centres. Use the same sorted blend as a resident mosaic.
+    // at requested directions. Use the same sorted blend as a resident mosaic.
     pub(super) fn drainage_heights(
         &self,
         terrain: &Terrain,
         cells: &[SurveyCell],
-        count: usize,
+        centres: &[V],
     ) -> Result<Vec<f32>, Invalid> {
         let radius = terrain.recipe.radius_km * 1000.;
-        let centres: Vec<_> = (0..count).map(drainage::center).collect();
+        let count = centres.len();
         let mut sparse = std::collections::BTreeMap::<usize, Blend>::new();
         for cell in cells {
             let loaded;

@@ -13,6 +13,8 @@ pub struct Query {
     pub up: [f64; 3],
     pub footprint_m: f64,
     watershed: Option<Drainage>,
+    #[serde(default)]
+    channel: bool,
     water: Option<WaterEvent>,
 }
 
@@ -153,19 +155,22 @@ pub fn sample(owner: u64, q: Query) -> Result<Value, Invalid> {
  "revision":Planet::REVISION,"recipe":recipe,"observation":observation,
  "dryMaterials":observation.dry_materials(),
  "wet":observation.height_m<=0.,"footprintM":q.footprint_m,"up":q.up});
-    if q.water.is_some()
+    if (q.water.is_some() || q.channel)
         && !matches!(
             q.watershed,
             Some(Drainage::Active(true) | Drainage::Charts(_))
         )
     {
-        return Err(Invalid("runoff needs a watershed"));
+        return Err(Invalid("runoff and channel queries need a watershed"));
     }
     match q.watershed {
         Some(Drainage::Active(true)) => {
             let record = terrain.watershed(q.up)?;
             answer["drainageRevision"] = json!(format!("{}/d8-{}-v1", terrain.id(), record.width));
             answer["watershed"] = json!(record);
+            if q.channel {
+                answer["channel"] = json!(terrain.channel(q.up, None)?);
+            }
             if let Some(event) = q.water {
                 attach_water(&mut answer, &terrain, None, event, q.up)?;
             }
@@ -183,6 +188,9 @@ pub fn sample(owner: u64, q: Query) -> Result<Value, Invalid> {
             let map = map.as_ref().unwrap();
             answer["watershed"] = json!(map.watershed(q.up)?);
             answer["drainageRevision"] = json!(revision);
+            if q.channel {
+                answer["channel"] = json!(terrain.channel(q.up, Some((map, &cells)))?);
+            }
             if let Some(event) = q.water {
                 attach_water(&mut answer, &terrain, Some((map, &cells)), event, q.up)?;
             }

@@ -80,7 +80,7 @@ def replay(args, root):
             site = point
         (root / "world").write_bytes(world + b"\n" + json.dumps(site).encode() + b"\n")
         env["SPLATIVERSE_PLANET_PROFILE"] = json.dumps(dict(
-            body="p2", recipe=offers[i]["recipe"], watershed=members, forcing=forcing))
+            body="p2", recipe=offers[i]["recipe"], watershed=members, forcing=forcing, channel=True))
         raw = subprocess.check_output(
             [args.splat, "graph", "--profile", root / "profile", "--world", root / "world",
              "--sample", "spot", "0", "0", "0", "0", str(width), "p2"], env=env, timeout=30)
@@ -135,10 +135,20 @@ def replay(args, root):
         # Cell 73728 is the first cell on +Y. Its receiver is on -X.
         from_edge = math.tan(math.pi / 4 - math.pi / (4 * 192))
         n = math.hypot(1, from_edge, from_edge)
-        head = sample(2, 0, cells, up=(-from_edge/n, 1/n, -from_edge/n))["flow"]
+        source = sample(2, 0, cells, up=(-from_edge/n, 1/n, -from_edge/n))
+        head = source["flow"]
+        first, second = source["channel"], expected["channel"]
+        assert first["to"] == second["from"] == event["reach"]["cell"]
+        assert first["directions"][-1] == second["directions"][0]
+        assert first["bedM"][-1] == second["bedM"][0] == expected["heightM"]
+        for bed in (first, second):
+            assert 0 < bed["riseM"] < bed["directRiseM"]
+            assert len(bed["directions"]) == len(bed["bedM"])
+            print("Potential channel", bed["from"], bed["to"], bed["lengthM"], bed["directRiseM"], bed["riseM"])
         assert head["path"] == [73728] + event["path"]
         assert math.isclose(head["reach"]["dischargeM3S"] * event["seconds"], event["reach"]["inflowM3"])
         dry = sample(1, 0, cells, dict(expected["forcing"], clear=True))
+        assert dry["channel"] == expected["channel"]
         assert dry["revision"] == expected["revision"] and dry["flow"]["reach"]["dischargeM3S"] == 0
         assert dry["flow"]["balance"]["seaM3"] == 0 and dry["flow"]["terminal"] == "dry"
         print("Largest child peak RSS (KiB)", resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss)

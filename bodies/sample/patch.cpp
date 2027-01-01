@@ -293,18 +293,21 @@ void Selection::install(graph::Module& module, graph::Providers& providers, QJso
         if (!drainage.isUndefined() && !drainage.isBool() && !drainage.isArray())
             throw std::invalid_argument("Expected watershed switch or survey cells");
         const bool watershed=drainage.isArray() || drainage.toBool();
+        const auto channel=profile.value("channel");
+        if (!channel.isUndefined() && (!channel.isBool() || (channel.toBool() && !watershed)))
+            throw std::invalid_argument("Channel sampling requires a watershed and a boolean switch");
         if (watershed) {
             module.extend("planet.drainage",{{R::Capability,"planet.surface","cube-heights",{},{"1","metres","65x65"}}},[](auto& graph){
                 graph.registerCapabilities("planet.watershed",{{"potential-overflow",{"1","body","D8"}}});
             });
-            providers.add({"planet.watershed","m2",stars::Planet,[drainage](Sample& sample,Entry& host) {
+            providers.add({"planet.watershed","m2",stars::Planet,[drainage,channel](Sample& sample,Entry& host) {
                 const auto& surface=sample.inspect(host.id,"planet.surface");
                 if (!surface.value.is()) return surface;
                 const auto survey=detail(surface.value);
                 QJsonObject result;
                 try {
                     result=invoke(host.seed,{{"op","planet"},{"recipe",survey["recipe"]},
-                        {"up",survey["up"]},{"footprint_m",survey["footprintM"]},{"watershed",drainage}});
+                        {"up",survey["up"]},{"footprint_m",survey["footprintM"]},{"watershed",drainage},{"channel",channel.toBool()}});
                 } catch (const std::invalid_argument& e) {
                     return Observation::absent(Status::Unsupported,e.what());
                 }
@@ -312,6 +315,7 @@ void Selection::install(graph::Module& module, graph::Providers& providers, QJso
                     result["revision"]!=survey["revision"] || !result["watershed"].isObject())
                     return Observation::absent(Status::Unsupported,"Watershed and surface revisions differ");
                 auto record=result["watershed"].toObject();
+                if (channel.toBool()) record["channel"]=result["channel"];
                 record["terrain"]=survey["terrain"];
                 record["revision"]=result["drainageRevision"];
                 record["owner"]=survey["owner"];
