@@ -46,7 +46,7 @@ struct Survey {
     QJsonObject height, grid;
     QString unavailable;
 };
-Survey heightSource(const QJsonArray& bodies, const QJsonObject& kept, const QJsonObject& body, double seconds, const QJsonArray& anchor, bool targeted);
+Survey heightSource(const QJsonArray& bodies, const QJsonObject& kept, const QJsonObject& body, double seconds, const QJsonArray& anchor, bool targeted, bool preview = false);
 struct Wish {
     int surveyRadiusM = 0;
     bool surveyStream = false; // worker uses measurements of this signed surface

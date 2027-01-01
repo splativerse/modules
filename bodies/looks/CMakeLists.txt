@@ -9,7 +9,12 @@ add_executable(looks main.cpp sheet.cpp debris.cpp fragments.cpp stream.cpp mine
 target_link_libraries(looks PRIVATE looks_of_bodies substrate_sites surface_adapter fragment_shapes bodies_sheet_patterns)
 
 if(TARGET ground_patch)
-    target_sources(looks PRIVATE height_source.cpp)
+    add_library(planet_survey STATIC height_source.cpp preview.cpp)
+    target_link_libraries(planet_survey PUBLIC ground_patch shoreline)
+    target_compile_features(planet_survey PUBLIC cxx_std_20)
+    target_link_libraries(looks PRIVATE planet_survey)
+    target_compile_definitions(plate PRIVATE BODIES_PLANET_PREVIEW QT_NO_KEYWORDS)
+    target_link_libraries(plate PRIVATE planet_survey)
     target_compile_definitions(looks PRIVATE BODIES_HAS_FINISH BODIES_HAS_HEIGHT_SOURCE)
     target_link_libraries(looks PRIVATE ground_patch)
 endif()

@@ -235,7 +235,25 @@ def check_approach(rows, control, caps=forms):
                 assert json.loads(result["files"]["surface.json"])["groundSurvey"] == offer
             return path, result
 
+        def preview(scene):
+            # Browsing must neither supersede a live target nor pin a survey.
+            live = (cache/"request.json").read_bytes()
+            lease = cache/"lease"
+            lease.mkdir(exist_ok=True)
+            opts = dict(env, SPLATIVERSE_TERRAIN_LEASE=str(lease))
+            expected = json.loads(scene["files"]["planet.height"])["terrain"]
+            binary = Path(looks).parent
+            portrait = subprocess.check_output([binary/"plate", "p2"], input=rows, env=opts)
+            assert b"planetTerrain\0" + expected.encode() in portrait
+            atlas = json.loads(subprocess.check_output([binary/"regions", "p2"], input=rows, env=opts))
+            assert atlas["planetTerrain"] == expected and atlas["previewStepDeg"] == 360/192
+            assert (cache/"request.json").read_bytes() == live and not list(lease.iterdir())
+            return portrait.split(b"IDAT", 1)[1], atlas["coasts"]
+
+        original = preview(control)
         globe, coarse = publish("global")
+        prepared = preview(coarse)
+        assert original[0] != prepared[0] and original[1] != prepared[1]
         local, detailed = publish("local")
         assert render(rows, caps) == detailed
         def selection():
@@ -247,6 +265,7 @@ def check_approach(rows, control, caps=forms):
         other, joined = publish("neighbor")
         assert selection()["selected"] == "joined" and selection()["neighborDigest"] == other.stem
         assert selection()["selectedDigest"] == local.stem and render(rows, caps) == joined
+        assert preview(coarse) == prepared  # the same global view while a local pair is active
         other.write_bytes(b"damaged")
         assert render(rows, caps) == detailed
         (cache / request["local"]).write_text(globe.stem)

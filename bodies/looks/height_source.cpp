@@ -8,7 +8,7 @@
 namespace looks {
 // Bind the same provider the inspector uses. Only the immutable recipe and
 // its identity cross into the scene, never an executable path or a camera.
-Survey heightSource(const QJsonArray& bodies, const QJsonObject& kept, const QJsonObject& body, double seconds, const QJsonArray& anchor, bool targeted) {
+Survey heightSource(const QJsonArray& bodies, const QJsonObject& kept, const QJsonObject& body, double seconds, const QJsonArray& anchor, bool targeted, bool preview) {
     auto module = frames::world();
     graph::Providers providers;
     patch::Selection selection;
@@ -16,6 +16,7 @@ Survey heightSource(const QJsonArray& bodies, const QJsonObject& kept, const QJs
     if (!qEnvironmentVariableIsEmpty("SPLATIVERSE_TERRAIN_SESSION") &&
         qEnvironmentVariableIsEmpty("SPLATIVERSE_PLANET_PROFILE"))
         selection.approach.insert("site",targeted ? QJsonValue(anchor) : QJsonValue(QJsonValue::Null));
+    if (preview && !selection.approach.isEmpty()) selection.approach.insert("preview",true);
     QJsonObject shoreline;
     selection.install(module,providers,shoreline);
     // Preserve stated and kept inputs. Replay generated draws at the
@@ -35,7 +36,7 @@ Survey heightSource(const QJsonArray& bodies, const QJsonObject& kept, const QJs
     const auto raw = qgetenv("SPLATIVERSE_PLANET_PROFILE");
     const auto profile = QJsonDocument::fromJson(raw).object();
     const bool generated = raw.isEmpty() || profile["forcing"]=="body";
-    const bool weather = generated || profile.contains("forcing");
+    const bool weather = !preview && (generated || profile.contains("forcing"));
     // Inspect conditions first so an unsupported atmosphere does not
     // require building all the height pages. This also caches the surface.
     QJsonObject details;

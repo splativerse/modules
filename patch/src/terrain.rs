@@ -18,6 +18,8 @@ pub struct Query {
 #[serde(deny_unknown_fields)]
 pub struct Approach {
     site: Option<[f64; 2]>,
+    #[serde(default)]
+    preview: bool,
 }
 
 #[derive(Deserialize)]
@@ -47,8 +49,29 @@ fn resolve(owner: u64, recipe: Recipe) -> Result<Arc<Terrain>, Invalid> {
     Ok(t)
 }
 
+/// A small body-fixed survey with both poles and a periodic longitude.
+/// Reuse the surface selected by the graph, including a warm global guide.
+pub fn preview(owner: u64, recipe: Recipe) -> Result<Value, Invalid> {
+    const WIDTH: usize = 192;
+    let terrain = resolve(owner, recipe)?;
+    let step = std::f64::consts::TAU / WIDTH as f64;
+    let footprint = step * recipe.radius_km * 1000.;
+    let mut heights = Vec::with_capacity(WIDTH * (WIDTH / 2 + 1));
+    for row in 0..=WIDTH / 2 {
+        let (y, r) = (step * row as f64 - std::f64::consts::FRAC_PI_2).sin_cos();
+        let r = if row == 0 || row == WIDTH / 2 { 0. } else { r };
+        for column in 0..WIDTH {
+            let (x, z) = (step * column as f64 - std::f64::consts::PI).sin_cos();
+            let h = terrain.observe([r * x, y, r * z], footprint)?.height_m;
+            heights.push(h as f32);
+        }
+    }
+    Ok(json!({"value":footprint,"width":WIDTH,"terrain":terrain.id(),"heightM":heights}))
+}
+
 pub fn sample(owner: u64, q: Query) -> Result<Value, Invalid> {
     let mut arrival = None;
+    let mut preview = false;
     let mut recipe = match q.recipe {
         Survey::Explicit(recipe) => recipe,
         Survey::Body {
@@ -63,6 +86,7 @@ pub fn sample(owner: u64, q: Query) -> Result<Value, Invalid> {
             } else if let (Some(target), Some(dir)) =
                 (approach, std::env::var_os("SPLATIVERSE_TERRAIN_SESSION"))
             {
+                preview = target.preview;
                 arrival = Some((
                     body.approach(owner, target.site),
                     std::path::PathBuf::from(dir),
@@ -97,7 +121,7 @@ pub fn sample(owner: u64, q: Query) -> Result<Value, Invalid> {
     } else {
         ("procedural", resolve(owner, recipe)?)
     };
-    if let Some((mut request, root)) = arrival {
+    if let Some((mut request, root)) = arrival.filter(|_| !preview) {
         // A new visit can retry a failed job. Keep this token out of graph
         // identity, the cache keys and the immutable scene recipe.
         let stamp = std::time::SystemTime::now()
@@ -257,4 +281,32 @@ fn clear_sky_is_part_of_the_cached_weather_identity() {
     );
     assert_eq!(clear["observation"]["parcel"]["upper"]["tau"], 0.);
     assert_eq!(query(false), original);
+}
+
+#[test]
+fn portrait_uses_body_axes_and_the_graph_footprint() {
+    let recipe = Recipe::from_body(7, 5100., 0.61).unwrap();
+    let grid = preview(7, recipe).unwrap();
+    let tile = resolve(7, recipe).unwrap();
+    assert_eq!(grid["terrain"], tile.id());
+    let n = grid["width"].as_u64().unwrap() as usize;
+    let heights = grid["heightM"].as_array().unwrap();
+    let span = grid["value"].as_f64().unwrap();
+    assert_eq!(heights.len(), n * (n / 2 + 1));
+    for row in [0, n / 2] {
+        assert!(heights[row * n..(row + 1) * n]
+            .iter()
+            .all(|v| *v == heights[row * n]));
+    }
+    for (i, up) in [
+        (0, [0., -1., 0.]),
+        (n * n / 2, [0., 1., 0.]),
+        (n * n / 4, [0., 0., -1.]),
+        (n * n / 4 + n / 2, [0., 0., 1.]),
+        (n * n / 4 + 3 * n / 4, [1., 0., 0.]),
+        (n * n / 4 + n / 4, [-1., 0., 0.]),
+    ] {
+        let h = tile.observe(up, span).unwrap().height_m;
+        assert!((heights[i].as_f64().unwrap() - h).abs() < 0.001);
+    }
 }

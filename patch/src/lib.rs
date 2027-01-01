@@ -11,6 +11,9 @@ use std::ffi::{c_char, CStr, CString};
 #[serde(tag = "op", rename_all = "lowercase", deny_unknown_fields)]
 enum Request {
     Planet(terrain::Query),
+    Preview {
+        recipe: planet::Recipe,
+    },
     Conditions(terrain::FieldQuery),
     MineralFinish {
         reflectance: [f64; 3],
@@ -92,6 +95,9 @@ fn evaluate(seed: u64, request: Request) -> Value {
     match request {
         Request::Planet(query) => {
             terrain::sample(seed, query).unwrap_or_else(|e| json!({"error":e.0}))
+        }
+        Request::Preview { recipe } => {
+            terrain::preview(seed, recipe).unwrap_or_else(|e| json!({"error":e.0}))
         }
         Request::Conditions(query) => {
             terrain::conditions(seed, query).unwrap_or_else(|e| json!({"error":e.0}))

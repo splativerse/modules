@@ -3,6 +3,11 @@ target_compile_features(regions PRIVATE cxx_std_20)
 target_compile_definitions(regions PRIVATE REGIONS_HEIGHTS="${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(regions PRIVATE Qt6::Core)
 
+if(TARGET planet_survey)
+    target_compile_definitions(regions PRIVATE BODIES_PLANET_PREVIEW)
+    target_link_libraries(regions PRIVATE planet_survey)
+endif()
+
 if(NOT BODIES_TESTS)
     return()
 endif()
