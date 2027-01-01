@@ -156,13 +156,14 @@ struct Habitat {
             throw std::runtime_error("Unrecognized vertex halo revision");
 #ifdef BODIES_HAS_PATCH
         if (input.contains("groundProfile")) {
-            const auto terrain=input["groundSurvey"].toObject();
+            auto terrain=input["groundSurvey"].toObject();
             if (!terrain.isEmpty()) {
                 const auto bytes=QJsonDocument(terrain).toJson(QJsonDocument::Compact);
                 const auto digest=QCryptographicHash::hash(bytes,QCryptographicHash::Sha256).toHex();
                 if (input["heightSource"]!=QString::fromLatin1(digest))
                     throw std::invalid_argument("Ground survey differs from terrain snapshot");
             }
+            if (terrain.contains("banks")) terrain["contact"]=input["contact"];
             ground.install(module,input["groundProfile"].toObject(),
                 input.contains("heightSource") ? input["referenceRadiusM"].toDouble() : surface::terrainRadiusM,
                 terrain);
@@ -599,6 +600,17 @@ void attachStream(const QJsonArray& catalogue,const QJsonObject& body,double sec
         input["heightSource"]=height;
         input["referenceRadiusM"]=scene.terrain["referenceRadiusM"];
         input["terrainRevision"]=height;
+#ifdef BODIES_HAS_PATCH
+        if (report["heightSource"].toObject().contains("banks")) {
+            const auto weather=QJsonDocument::fromJson(files["planet.conditions"].toString().toUtf8()).object();
+            const auto currents=weather["currents"].toArray();
+            if (weather.isEmpty() || (!currents.isEmpty() && weather["currentHeight"]!=height))
+                throw std::invalid_argument("Channel mask requires matching weather and bed");
+            input["groundSurvey"]=report["heightSource"];
+            input["currents"]=currents;
+            input["contact"]=height+"/"+hash(QJsonDocument(currents).toJson(QJsonDocument::Compact));
+        }
+#endif
     }
     if (mineral || plate) {
         input["chipSizeRevision"]=substrate::chipSizeRevision;
@@ -701,16 +713,77 @@ void attachStream(const QJsonArray& catalogue,const QJsonObject& body,double sec
 #endif
 }
 
+#ifdef BODIES_HAS_PATCH
+namespace {
+// Resolve contact once for the whole page. Both the independent mineral
+// worker and the mixed habitat must see it, including across owner halos.
+class ChannelMask {
+    QString key;
+    quint64 owner=0;
+public:
+    explicit ChannelMask(const QJsonObject& input) {
+        const auto terrain=input["groundSurvey"].toObject();
+        if (!terrain.contains("banks") && !input.contains("contact")) return;
+        const auto height=hash(QJsonDocument(terrain).toJson(QJsonDocument::Compact));
+        const auto currents=input["currents"].toArray();
+        key=height+"/"+hash(QJsonDocument(currents).toJson(QJsonDocument::Compact));
+        if (input["heightSource"]!=height || input["contact"]!=key || !input["currents"].isArray())
+            throw std::invalid_argument("Channel mask differs from survey");
+        owner=terrain["owner"].toString().toULongLong();
+        const auto bound=patch::invoke(owner,{{"op","bindbanks"},{"key",key},{"recipe",terrain["recipe"]},
+            {"terrain",terrain["terrain"]},{"banks",terrain["banks"]},{"currents",currents}});
+        if (bound["value"].toInt()==0) key.clear();
+    }
+
+    void apply(QJsonObject& request) const {
+        if (key.isEmpty() || request.contains("surveyLevel")) return;
+        QJsonArray up;
+        for (auto name : {"cells","halo"}) {
+            for (const auto& row : request.value(name).toArray()) {
+                const auto cell=row.toArray();
+                if (cell.size()!=7) throw std::invalid_argument("Incomplete channel measurement");
+                up.append(QJsonArray{cell[0],cell[1],cell[2]});
+            }
+        }
+        const auto radius=request.value("radiusM").toDouble();
+        const auto result=patch::invoke(owner,{{"op","watermask"},{"key",key},{"up",up},
+            {"pad",land::cube::plotsPerCell*radius/surface::terrainRadiusM*.75}});
+        const auto mask=result["mask"].toArray();
+        if (mask.size()!=up.size()) throw std::runtime_error("Incomplete channel mask");
+        int index=0;
+        for (auto name : {"cells","halo"}) {
+            auto cells=request.value(name).toArray();
+            bool changed=false;
+            for (int i=0;i<cells.size();++i) {
+                if (!mask[index++].toBool()) continue;
+                auto row=cells[i].toArray();
+                row[6]=1.;
+                cells[i]=row;
+                changed=true;
+            }
+            if (changed) request[name]=cells;
+        }
+    }
+};
+}
+#endif
+
 int surfaceWorker(const QString& resource) {
     QFile file(resource);
     if (!file.open(QIODevice::ReadOnly) || file.size()>16*1024*1024) return 2;
     try {
         const auto input=QJsonDocument::fromJson(file.readAll()).object();
         if (input["version"].toInt()!=1) return 2;
-        const auto checkTerrain = [&](const QJsonObject& request) {
+#ifdef BODIES_HAS_PATCH
+        const ChannelMask mask(input);
+#endif
+        const auto checkTerrain = [&](QJsonObject& request) {
             if (request.value("heightSource") != input.value("heightSource") ||
                 (input.contains("heightSource") && request.value("radiusM") != input.value("referenceRadiusM")))
                 throw std::invalid_argument("Surface request does not match the terrain snapshot");
+#ifdef BODIES_HAS_PATCH
+            mask.apply(request);
+#endif
         };
 #ifndef BODIES_HAS_PATCH
         if (input.contains("groundProfile")) return 2;
@@ -718,7 +791,7 @@ int surfaceWorker(const QString& resource) {
         if (input.contains("frozen") || (input.contains("plateFragments") && !input.contains("key"))) {
             if (input.contains("groundProfile")) return 2;
             MineralRegions minerals(input);
-            return serve([&](const auto& request){
+            return serve([&](QJsonObject request){
                 checkTerrain(request);
                 if (request.contains("groundWindow") || request.contains("detail")) throw std::invalid_argument("No habitat ground profile");
                 auto reply=minerals.resolve(request);
@@ -740,7 +813,7 @@ int surfaceWorker(const QString& resource) {
 #ifdef BODIES_HAS_PLACEMENT
         Habitat habitat(input);
         const Shapes shapes(habitat.pool,input);
-        return serve([&](const QJsonObject& request){
+        return serve([&](QJsonObject request){
             checkTerrain(request);
 #ifdef LATENTVERSE_SAMPLE_AUDIT
             if (request["placementAudit"].toBool()) {

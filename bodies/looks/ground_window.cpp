@@ -120,6 +120,14 @@ QJsonObject GroundWindow::inspect(graph::Graph& world,graph::Entry& host,const l
                     {"terrainCellM",terrainCellM(sphere)}};
     if (result.value.is()) patch::describe(out,"ground.layers",result.value);
     else out["reason"]=QString::fromStdString(result.value.none);
+    // Contact remains inspectable where a wet neighbour prevents dry detail.
+    if (!grid.terrain.isEmpty()) {
+        const auto& surface=query.inspect(host.id,"planet.surface");
+        if (!surface.value.is()) throw std::runtime_error(surface.value.none);
+        QJsonObject record;
+        patch::describe(record,"planet.surface",surface.value);
+        out["surface"]=record["patch"];
+    }
     return out;
 }
 }

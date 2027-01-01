@@ -11,6 +11,12 @@ use std::ffi::{c_char, CStr, CString};
 #[serde(tag = "op", rename_all = "lowercase", deny_unknown_fields)]
 enum Request {
     Planet(terrain::Query),
+    BindBanks(terrain::contact::Bind),
+    WaterMask {
+        key: String,
+        up: Vec<[f64; 3]>,
+        pad: f64,
+    },
     Preview {
         recipe: planet::Recipe,
     },
@@ -93,6 +99,12 @@ fn decisions(mut rows: Value) -> Value {
 
 fn evaluate(seed: u64, request: Request) -> Value {
     match request {
+        Request::BindBanks(b) => {
+            terrain::contact::bind(seed, b).unwrap_or_else(|e| json!({"error":e.0}))
+        }
+        Request::WaterMask { key, up, pad } => {
+            terrain::contact::mask(seed, key, up, pad).unwrap_or_else(|e| json!({"error":e.0}))
+        }
         Request::Planet(query) => {
             terrain::sample(seed, query).unwrap_or_else(|e| json!({"error":e.0}))
         }

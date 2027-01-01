@@ -276,9 +276,28 @@ Looks sends the runs in `planet.conditions` to a renderer advertising
 `planet weather-currents-v1`. The layer binds the exact SHA-256 of
 `planet.height`. Weather changes leave the bed unchanged. The regional
 surface used by the graph and the atmosphere stays unchanged too.
-Live placement is disabled for explicit recipes. The graph refuses
+The graph refuses
 export if the active survey does not reproduce the centre and shoulder
 heights at the stations.
+
+### Inspect the final surface in the placement worker
+
+With body forcing, an exported bank profile and the
+`community-v4` surface profile, Looks also passes the signed bed and
+the current knots to placement. The worker binds one immutable contact
+field per scene. It checks the height digest, the current digest and
+the association of each run with its channel. Fine pages and their
+halos test for wet ground inside the habitat footprint. A wet footprint
+suppresses dry proposals for the cell, so this is conservative on narrow
+banks. Far canopy estimates retain their regional sampling.
+
+The graph reports `planet.runoff.bank.contact` at the sample direction.
+In a worker, `groundWindow.surface` exposes the final elevation, dry
+material weights, local relief and wet state even if wet neighbours
+prevent a dry mineral estimate. Its `base` identifies the regional
+surface used for runoff and Atmos. Its `terrain` identifies the bed
+and `contact` combines the height and current digests. A change in
+the current mask leaves the bed and regional routes intact.
 
 The [crossing test](#keep-a-catchment-fixed-during-travel) checks
 the water budget, traces a tributary across a rotated edge into

@@ -272,7 +272,7 @@ void Selection::install(graph::Module& module, graph::Providers& providers, QJso
             QJsonObject result;
             try {
                 result=invoke(host.seed,{{"op","planet"},{"recipe",request},{"up",up},
-                                         {"footprint_m",2*sample.point.radius}});
+                                         {"footprint_m",2*sample.point.radius},{"contact",pinned.value("contact")}});
             } catch (const std::invalid_argument& e) {
                 if (!survey) throw;
                 return Observation::absent(Status::Unsupported,e.what());

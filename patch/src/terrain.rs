@@ -1,5 +1,6 @@
 //! The host selects a body and may supply a survey recipe. Only local operator
 //! configuration supplies paths. World descriptions cannot open files.
+pub mod contact;
 use planet::{Planet, Recipe, Source, Terrain};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -12,6 +13,7 @@ pub struct Query {
     pub recipe: Survey,
     pub up: [f64; 3],
     pub footprint_m: f64,
+    contact: Option<String>,
     watershed: Option<Drainage>,
     #[serde(default)]
     channel: bool,
@@ -150,11 +152,33 @@ pub fn sample(owner: u64, q: Query) -> Result<Value, Invalid> {
             eprintln!("Cannot queue terrain prediction: {error}");
         }
     }
-    let observation = terrain.observe(q.up, q.footprint_m)?;
-    let mut answer = json!({"value":observation.height_m,"terrain":terrain.id(),"owner":owner.to_string(),
+    let mut observation = terrain.observe(q.up, q.footprint_m)?;
+    let pinned = q
+        .contact
+        .as_deref()
+        .map(|key| contact::get(owner, key))
+        .transpose()?;
+    let mut revision = terrain.id();
+    let mut level = None;
+    if let Some(c) = &pinned {
+        if q.watershed.is_some() || q.channel || q.water.is_some() {
+            return Err(Invalid("regional routing requires the uncut survey"));
+        }
+        (observation.height_m, level) = c.observe(&terrain, q.up)?;
+        revision = &c.bed.revision;
+    }
+    let mut answer = json!({"value":observation.height_m,"terrain":revision,"owner":owner.to_string(),
  "revision":Planet::REVISION,"recipe":recipe,"observation":observation,
  "dryMaterials":observation.dry_materials(),
  "wet":observation.height_m<=0.,"footprintM":q.footprint_m,"up":q.up});
+    if pinned.is_some() {
+        answer["base"] = json!(terrain.id());
+        answer["contact"] = json!(q.contact);
+        if let Some(z) = level {
+            answer["stageM"] = json!(z);
+            answer["wet"] = json!(observation.height_m <= z.max(0.));
+        }
+    }
     if (q.water.is_some() || q.channel)
         && !matches!(
             q.watershed,
@@ -198,7 +222,7 @@ pub fn sample(owner: u64, q: Query) -> Result<Value, Invalid> {
         _ => {}
     }
     if q.footprint_m <= 2. {
-        if let Some(shape) = terrain.site_relief(q.up)? {
+        if let Some(shape) = terrain.site_relief_on(q.up, pinned.as_ref().map(|p| &p.bed))? {
             answer["siteRelief"] = json!(shape);
         }
     }
@@ -401,22 +425,25 @@ fn attach_water(
                             .is_some_and(|s| s.contained || s.sea_contact);
                         if wet || !knots.is_empty() {
                             let [x, y, z] = row.points[16].up;
-                            knots.push(json!([
+                            knots.push([
                                 x,
                                 y,
                                 z,
                                 row.level_m.ok_or(Invalid("missing stage"))?,
                                 stream.speed_m_s[i],
-                                stream.ice_fraction[i]
-                            ]));
+                                f64::from(stream.ice_fraction[i]),
+                            ]);
                         }
                         if !wet && !knots.is_empty() {
                             count += knots.len() - 1;
                             if count > 1024 {
                                 return Err(Invalid("current offer too large"));
                             }
-                            currents.push(json!({"link":link,"halfWidthM":row.points[28].offset_m,
-                                "knots":std::mem::take(&mut knots)}));
+                            currents.push(contact::Sheet {
+                                link,
+                                half_width_m: row.points[28].offset_m,
+                                knots: std::mem::take(&mut knots),
+                            });
                         }
                     }
                 }
@@ -432,6 +459,9 @@ fn attach_water(
             if offer.to_string().len() > 131072 {
                 return Err(Invalid("bank offer too large"));
             }
+            let z = field.height(up, terrain.ground(up)?) as f64;
+            let stage = contact::level(&currents, field.radius_m(), up);
+            record["bank"]["contact"] = json!({"groundM":z,"stageM":stage,"wet":z<=stage.unwrap_or(0.).max(0.),"terrain":field.revision});
             record["bank"]["heightSource"] = offer;
             record["bank"]["currents"] = json!(currents);
         }

@@ -2,6 +2,7 @@
 import argparse
 import ctypes as ct
 from unittest.mock import patch
+import hashlib
 import json
 import math
 import os
@@ -18,7 +19,7 @@ sys.path.insert(0, str(modules / "planet/tools"))
 import cache_store
 
 
-def check_height(env, offer, section):
+def heights(env, offer, directions, *, reject=False):
     """Read the graph export through the same signed-height ABI as Ray."""
     lib = ct.CDLL(env["SPLATIVERSE_HEIGHT_PROVIDER"])
     lib.splat_height_open_v1.argtypes = [ct.c_char_p, ct.c_size_t, ct.c_double, ct.c_double]
@@ -32,21 +33,100 @@ def check_height(env, offer, section):
         return lib.splat_height_open_v1(raw, len(raw), 1000 * recipe["radiusKm"], recipe["coverage"]/100)
     with patch.dict(os.environ, env):
         handle = load(offer)
+        if reject:
+            assert not handle
+            return None
         assert handle, offer["terrain"]
         try:
-            points = section["points"]
-            up = (ct.c_double*(3*len(points)))(*(v for p in points for v in p["up"]))
-            values = (ct.c_float*len(points))()
-            assert lib.splat_height_sample_v1(handle, up, len(points), values) == 1
-            delta = max(abs(p["groundM"]-z) for p, z in zip(points, values))
-            print("Signed height max bank error (m)", delta)
-            assert delta < .001
+            size = len(directions)
+            up = (ct.c_double*(3*size))(*(v for p in directions for v in p))
+            values = (ct.c_float*size)()
+            assert lib.splat_height_sample_v1(handle, up, size, values) == 1
+            return list(values)
         finally:
             lib.splat_height_close_v1(handle)
-        changed = dict(offer, banks=dict(offer["banks"]))
-        strip = changed["banks"]["strips"][0]
-        changed["banks"]["strips"] = [dict(strip, widthM=strip["widthM"]+1)]
-        assert not load(changed)
+
+
+def check_height(env, offer, section):
+    points = section["points"]
+    values = heights(env, offer, [p["up"] for p in points])
+    delta = max(abs(p["groundM"]-z) for p, z in zip(points, values))
+    print("Signed height max bank error (m)", delta)
+    assert delta < .001
+    changed = dict(offer, banks=dict(offer["banks"]))
+    strip = changed["banks"]["strips"][0]
+    changed["banks"]["strips"] = [dict(strip, widthM=strip["widthM"]+1)]
+    heights(env, changed, [], reject=True)
+
+
+def check_worker(args, root, world, forms, env, station):
+    """One wet disk read through two rotated habitat pages and a fresh worker."""
+    looks = args.bin / "looks"
+    env = dict(env, SPLATIVERSE_REGION_WORKER=str(looks), SPLATIVERSE_SURFACE_PROFILE="community-v4")
+    scene = json.loads(subprocess.check_output(
+        [looks, "p2", "--scenes", modules / "bodies/looks/scenes", "--epoch=18000",
+         "--at=37.56491188446,-129.72430336", "--ray-forms", forms], env=env, input=world, timeout=30))
+    files = scene["files"]
+    worker = json.loads(files["surface.json"])
+    grid = json.loads(files["planet.conditions"])
+    digest = hashlib.sha256(files["planet.height"].encode()).hexdigest()
+    assert worker["heightSource"] == grid["currentHeight"] == digest
+    assert worker["currents"] == grid["currents"]
+    offer = worker["groundSurvey"]
+    assert offer == json.loads(files["planet.height"])
+    centre = station["points"][16]
+    _, y, z = centre["up"]
+    along = (math.atan2(z, y)*2/math.pi+.5)*65536
+    n = int(along)
+    offset = (along-n)*128
+    radius = worker["referenceRadiusM"]
+
+    def page(face):
+        cells, halo = [], []
+        for j in range(-1, 9):
+            for i in range(-1, 9):
+                a, b = (i, j) if face == 2 else (j, i)
+                f = face
+                if a < 0:
+                    f, a = 3-f, -a-1
+                u = math.tan(((a+.5)/524288-.5)*math.pi/2)
+                v = math.tan(((b+n*8+.5)/524288-.5)*math.pi/2)
+                r = math.hypot(1, u, v)
+                up = [u/r, 1/r, v/r] if f == 2 else [-1/r, -u/r, v/r]
+                (cells if 0 <= i < 8 and 0 <= j < 8 else halo).append(up)
+        # Real signed heights. A dry sea mask alone misses this inland water.
+        for row, h in zip(cells + halo, heights(env, offer, cells + halo), strict=True):
+            row.extend([h, 0, .03, 0])
+        return dict(home=[face, 0, n] if face == 2 else [face, n, 0], cells=cells, halo=halo,
+                    facts=True, heightSource=digest, radiusM=radius)
+
+    a, b = page(2), page(1)
+    west = dict(a, groundWindow=dict(x=0, z=offset, radius=2))
+    east = dict(b, groundWindow=dict(x=offset, z=0, radius=2))
+    row = 16*int(offset/16)
+    draw = dict(a, detail=[0, row, 16, row+16])
+    inland = dict(a, detail=[112, row, 128, row+16])
+    path = root / "surface.json"
+    path.write_text(files["surface.json"])
+    cases = [west, east, draw, inland, west, inland]
+    wire = "".join(json.dumps(q)+"\n" for q in cases)
+    cmd = [looks, "--surface-worker", path]
+    replies = subprocess.check_output(cmd, env=env, input=wire, text=True, timeout=30)
+    assert replies == subprocess.check_output(cmd, env=env, input=wire, text=True, timeout=30)
+    left, right, wet, dry, back, repeat = map(json.loads, replies.splitlines())
+    assert left == back and dry == repeat
+    assert wet["detail"]["supplied"] == 0 < dry["detail"]["supplied"]
+    for result in (left, right):
+        s = result["groundWindow"]["surface"]
+        assert s["terrain"] == offer["terrain"] and s["base"] == offer["banks"]["base"]
+        assert s["wet"] and s["contact"] == worker["contact"]
+        assert abs(s["observation"]["height_m"] - centre["groundM"]) < 1e-6
+        assert abs(s["stageM"] - station["levelM"]) < 1e-6
+    assert left["groundWindow"]["surface"]["dryMaterials"] == right["groundWindow"]["surface"]["dryMaterials"]
+    path.write_text(json.dumps(dict(worker, currents=[])))
+    bad = subprocess.run(cmd, env=env, input=wire, text=True, capture_output=True, timeout=30)
+    assert bad.returncode == 2 and "Channel mask differs" in bad.stderr
+    print("Worker contact", digest, station["levelM"], dry["detail"]["supplied"], "dry details")
 
 
 def replay(args, root):
@@ -300,7 +380,6 @@ def replay(args, root):
         source = json.loads(scene)["files"]["planet.height"]
         assert json.loads(source) == wet["heightSource"]
         assert len(json.loads(source)["banks"]["strips"]) == 2
-        import hashlib
         grid = json.loads(json.loads(scene)["files"]["planet.conditions"])
         assert grid["currentHeight"] == hashlib.sha256(source.encode()).hexdigest()
         assert grid["currents"] == wet["currents"]
@@ -346,6 +425,7 @@ def replay(args, root):
         source = (-.6077505400572487, .6115647229696717, -.5065845148434278)
         seam = dict(cell=75840, station=153, cutM=5., export=True)
         brook = sample(0, 0, cells, up=source, widths=widths, bank=seam, seconds=18000)["flow"]
+        brook_env = env.copy()
         assert brook["path"] == [75840, 36875, 37067, 37260, 37453, 37646, 37839, 38032]
         assert brook["terminal"] == "sea"
         sheets = {s["link"]:s["knots"] for s in brook["bank"]["currents"]}
@@ -358,9 +438,13 @@ def replay(args, root):
         for i in [116,118]:
             other = sample(2, 45, reverse, up=sheets[75840][i][:3], widths=widths, bank=seam, seconds=18000)["flow"]
             assert other["reach"]["cell"] == (75840 if i==116 else 36875)
+            contact = other["bank"]["contact"]
+            assert contact["wet"] and contact["terrain"] == other["bank"]["heightSource"]["terrain"]
+            assert abs(contact["stageM"] - sheets[75840][i][3]) < 1e-6
             assert other["bank"]["section"] == seam_section
             assert other["bank"]["currents"] == brook["bank"]["currents"]
         check_height(env, brook["bank"]["heightSource"], seam_section)
+        check_worker(args, root, world, forms, brook_env, seam_section)
         print("Brook at rotated seam", p, brook["path"])
         print("Largest child peak RSS (KiB)", resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss)
         # Corrupt only a nonresident tributary. The map must refuse

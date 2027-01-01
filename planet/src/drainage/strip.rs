@@ -170,6 +170,16 @@ impl Banks {
 }
 
 impl BankField {
+    pub fn radius_m(&self) -> f64 {
+        self.radius
+    }
+    /// Reject distant footprints before testing individual water spans.
+    pub fn nearby(&self, up: [f64; 3], margin_m: f64) -> bool {
+        let p = V::from_array(up) * self.radius;
+        let pad = V::splat(margin_m);
+        let covers = |lo: V, hi: V| !(p.cmplt(lo - pad).any() || p.cmpgt(hi + pad).any());
+        covers(self.low, self.high) && self.blocks.iter().any(|b| covers(b.low, b.high))
+    }
     pub fn height(&self, up: [f64; 3], original_m: f32) -> f32 {
         let p = V::from_array(up) * self.radius;
         if original_m <= 0. || p.cmplt(self.low).any() || p.cmpgt(self.high).any() {

@@ -201,13 +201,25 @@ impl Terrain {
     /// One fixed stencil per habitat survey, independent of the view filter.
     /// Use body directions so adjacent charts agree on support across edges.
     pub fn site_relief(&self, direction: [f64; 3]) -> Result<Option<SiteRelief>, Invalid> {
+        self.site_relief_on(direction, None)
+    }
+
+    pub fn site_relief_on(
+        &self,
+        direction: [f64; 3],
+        banks: Option<&crate::BankField>,
+    ) -> Result<Option<SiteRelief>, Invalid> {
         if !matches!(
             self.recipe.relief_model,
             Some(ReliefModel::Prepared(_) | ReliefModel::Joined(_) | ReliefModel::Mosaic(_))
         ) {
             return Ok(None);
         }
-        let h = f64::from(self.ground(direction)?);
+        let ground = |up| -> Result<f64, Invalid> {
+            let z = self.ground(up)?;
+            Ok(f64::from(banks.map_or(z, |b| b.height(up, z))))
+        };
+        let h = ground(direction)?;
         if h <= 0. {
             return Ok(None);
         }
@@ -219,7 +231,7 @@ impl Terrain {
         let radius = self.recipe.radius_km * 1000.;
         Ok(Some(site_shape(|x, y| {
             let p = (radius * up + x * east + y * north).normalize();
-            Ok(f64::from(self.ground(p.to_array())?) - h)
+            Ok(ground(p.to_array())? - h)
         })?))
     }
 }

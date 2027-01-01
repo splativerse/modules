@@ -389,10 +389,13 @@ int main(int argc, char** argv) {
         bool automatic = false;
 #ifdef BODIES_HAS_HEIGHT_SOURCE
         // The live stream must use the same terrain as the renderer.
-        // Keep explicit control profiles independent of placement.
+        // A surveyed river carries both its signed bed and the water mask to the worker.
         const bool bodyRelief = selected && selection["forcing"] == "body"
             && selection.contains("reliefModel") && !selection.contains("recipe");
-        automatic = local && (profile.isEmpty() || bodyRelief) && !qEnvironmentVariableIsEmpty("SPLATIVERSE_HEIGHT_PROVIDER")
+        const bool banks = selected && selection["forcing"]=="body" && selection.contains("recipe")
+            && selection["bankSection"].toObject()["export"].toBool()
+            && !qEnvironmentVariableIsEmpty("SPLATIVERSE_SURFACE_PROFILE");
+        automatic = local && (profile.isEmpty() || bodyRelief || banks) && !qEnvironmentVariableIsEmpty("SPLATIVERSE_HEIGHT_PROVIDER")
             && body["kind"] == "planet" && body["ground"].toObject()["value"] == "yes";
 #ifdef BODIES_HAS_PLACEMENT
         if (automatic && !surveyStream) {
