@@ -152,8 +152,16 @@ In the session use `clock set 0; at p2; go p2 7.7 45`. Check
 `whereami` for the physical radius, signed terrain and weather grid.
 The inspector resolves each requested body. Looks uses this route for
 partial liquid water coasts with the library and a compatible renderer.
-Zero cloud cover stays clear. If the observation is unavailable or the
-renderer lacks support, check `weatherFallback` and the scene notices.
+Repeat in a new session with `state p2.cloud 0` before visiting.
+The body forcing carries `clear: true`. Both layers and the local inset
+lose their optical weight. The weather revision gains `/clear-v1`.
+Terrain, winds, water energy and ice retain the original values. An
+unknown cloud fraction does not assert zero.
+
+If the native observation is unavailable, check `weatherFallback` and
+the scene notices. A capable renderer shows a clear preview for
+unsupported air or water and preserves a vacuum when air is absent.
+An older renderer or missing installation can still select legacy weather.
 Build with `--with-life --with-patch` and select `build/live-patch/graphs.json`
 to test the regional population with `--with biosphere`. For close-up
 detail set `SPLATIVERSE_SURFACE_PROFILE=community-v3` and use a Ray with

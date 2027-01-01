@@ -55,6 +55,7 @@ pub enum Reservoir {
 /// One self-contained weather snapshot. Public directions and vectors are
 /// in host body axes, +Z at zero longitude. Local fields stay in Studies axes.
 pub struct Conditions {
+    clear: bool,
     wind: Wind,
     sky: atmos::Sky,
     ground: Grid<11>,
@@ -106,6 +107,7 @@ impl Conditions {
             wind.tick
         );
         Ok(Self {
+            clear: false,
             wind,
             sky,
             ground,
@@ -114,6 +116,34 @@ impl Conditions {
             revision,
         })
     }
+    pub fn clear(&self) -> bool {
+        self.clear
+    }
+    /// A known zero cloud fraction excludes both layers, including the
+    /// nonlinear inset. The upper wind still transports air over the sea.
+    pub fn without_clouds(mut self) -> Self {
+        if !self.clear {
+            self.revision.push_str("/clear-v1");
+            self.clear = true;
+            for row in self.upper.iter_mut() {
+                row[4] = 0.;
+            }
+        }
+        self
+    }
+    fn veil(&self, w: &atmos::Local, loft: f64) -> atmos::Veil {
+        let mut upper = atmos::Veil::from_local(w, loft);
+        if self.clear {
+            upper.tau = 0.;
+        }
+        upper
+    }
+    fn lower(&self, w: &atmos::Local, loft: f64, veil: f64) -> Option<atmos::Column> {
+        if self.clear {
+            return None;
+        }
+        atmos::cloud(w, &self.wind, loft, veil)
+    }
     pub fn observe(&self, id: u32, up: [f64; 3]) -> Result<Observation, Invalid> {
         let p = axes(V::from_array(up));
         if !p.is_finite() || (p.length_squared() - 1.).abs() > 1e-8 {
@@ -121,7 +151,7 @@ impl Conditions {
         }
         let w = self.sky.local(&self.wind, &self.ground, p);
         let [_, _, _, loft, veil] = sample(&self.upper, p);
-        let lower = atmos::cloud(&w, &self.wind, loft, veil);
+        let lower = self.lower(&w, loft, veil);
         let (kind, base_m, top_m, tau) = match lower {
             None => ("Clear air", None, None, 0.),
             Some(c) => (c.kind, Some(c.base_m), Some(c.top_m), c.tau),
@@ -140,7 +170,7 @@ impl Conditions {
             tau,
             veil,
             lower,
-            upper: atmos::Veil::from_local(&w, loft),
+            upper: self.veil(&w, loft),
             condensates: [LOWER, UPPER],
             wind_ms: axes(w.wind).to_array(),
             rh: w.rh,
@@ -178,7 +208,7 @@ impl Conditions {
     // Unattenuated fractional coverage and through-cloud optical depth
     // remain separate. Form the transmission before spatial filtering.
     fn cloud_row(&self, w: &atmos::Local, loft: f64, veil: f64) -> [f32; 7] {
-        match atmos::cloud(w, &self.wind, loft, veil) {
+        match self.lower(w, loft, veil) {
             Some(c) => [
                 c.fraction,
                 w.ground_m + c.base_m,
@@ -198,6 +228,9 @@ impl Conditions {
     pub fn detail(&self, [lat, lon]: [f64; 2]) -> Result<Vec<[f32; 7]>, Invalid> {
         if !(lat.abs() <= 90. && lon.abs() <= 180.) {
             return Err(Invalid("weather anchor"));
+        }
+        if self.clear {
+            return Ok(vec![[0.; 7]; 97 * 97]);
         }
         // Local tangent basis in Studies axes. The central spacing is
         // about 4.9 km. Preserve detail through the first 78 km, then
@@ -231,7 +264,7 @@ impl Conditions {
             .map(|i| {
                 let w = self.sky.local(&self.wind, &self.ground, point(i));
                 let [uz, uy, ux, loft, veil] = self.upper[i];
-                let upper = atmos::Veil::from_local(&w, loft as f64);
+                let upper = self.veil(&w, loft as f64);
                 let [cover, base, depth, tau, center, free, spread] =
                     self.cloud_row(&w, loft as f64, veil as f64);
                 let g = self.ground[i];

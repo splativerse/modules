@@ -375,6 +375,7 @@ int main(int argc, char** argv) {
         }
         wish.surveyRadiusM = wish.surveySeaPercent = 0;
         wish.surveyStream = false;
+        wish.omitUnsupportedClouds = false;
         wish.heightRevision.clear();
         wish.weatherRevision.clear();
         QJsonObject files;
@@ -385,10 +386,7 @@ int main(int argc, char** argv) {
         // The live stream must use the same terrain as the renderer.
         // Keep explicit control profiles independent of placement.
         automatic = local && profile.isEmpty() && !qEnvironmentVariableIsEmpty("SPLATIVERSE_HEIGHT_PROVIDER")
-            && body["kind"] == "planet" && looks::groundOf(body) == looks::Ground::Sea
-            && looks::seaFraction(body).value_or(1.) < 1.
-            && body["water"].toObject()["value"] == "may be liquid"
-            && body["cloud"].toObject()["value"].toDouble(-1.) != 0.;
+            && body["kind"] == "planet" && body["ground"].toObject()["value"] == "yes";
 #ifdef BODIES_HAS_PLACEMENT
         if (automatic && !surveyStream) {
             out["weatherFallback"] = "Placement requires a worker and height-source-stream-v1";
@@ -414,6 +412,9 @@ int main(int argc, char** argv) {
                 if (!survey.unavailable.isEmpty()) {
                     if (selected) return fail(survey.unavailable);
                     out["weatherFallback"] = survey.unavailable;
+                    // A global climate fraction alone cannot supply a cloud
+                    // field or identify its condensate on another world.
+                    wish.omitUnsupportedClouds = wish.zeroCover;
                 } else {
                     const auto& offer = survey.height;
                     const auto& grid = survey.grid;

@@ -47,6 +47,7 @@ Survey heightSource(const QJsonArray& bodies, const QJsonObject& kept, const QJs
 struct Wish {
     int surveyRadiusM = 0;
     bool surveyStream = false; // worker uses measurements of this signed surface
+    bool omitUnsupportedClouds = false; // provider declined the atmosphere
     int surveySeaPercent = 0;
     QString weatherRevision;
     QString heightRevision; // SHA-256 of the signed height provider snapshot

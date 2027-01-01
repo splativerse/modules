@@ -259,7 +259,7 @@ void Selection::install(graph::Module& module, graph::Providers& providers, QJso
                 throw std::invalid_argument("Expected planet forcing parameters or body");
             std::vector<R> needs{{R::Capability,"planet.surface","cube-heights",{},{"1","metres","65x65"}}};
             if (fromBody) {
-                for (auto key : {"ground","air","sea","sea-of","sea-phase","settled"})
+                for (auto key : {"ground","air","sea","sea-of","sea-phase","settled","cloud"})
                     needs.push_back({R::Property,"planet",key});
                 needs.insert(needs.end(), {{R::Property,"planet","gravity","m/s2"},
                     {R::Property,"planet","climate-pressure","bar"},{R::Property,"planet","warmth","K"},
@@ -307,6 +307,10 @@ void Selection::install(graph::Module& module, graph::Providers& providers, QJso
                         inputs[field]=v.number;
                     }
                     source={{"body",inputs}};
+                    // Zero is an optical constraint. Keep the survey, wind and
+                    // reservoir independent of whether condensate can form.
+                    const auto& cloud=read("cloud");
+                    if (cloud.is() && cloud.number==0) source["clear"]=true;
                 }
                 const auto& surface=sample.inspect(host.id,"planet.surface");
                 if (!surface.value.is()) return surface;

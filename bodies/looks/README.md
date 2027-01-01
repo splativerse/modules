@@ -660,7 +660,20 @@ selects the legacy sky and reports why. The graph retains the full values.
 
 For the legacy sky, the registered `bodies.surface.air-column` adapter estimates the mass of air above a unit area from surface pressure divided by gravity. Relative to Earth's reference column this is `(pressureBar / 1.01325) × (9.80665 / gravityMps2)`. The adapter only accepts positive values in bar and m/s². Ray keeps an Earth-like vertical profile and scattering coefficients and caps the density at one Earth column. The session reports clipping and missing inputs. This approximation does not model gas-specific colors, aerosols or clouds.
 
-The cloud model separately supplies `cloud`. With `cover-zero` support Ray can skip clouds while keeping the sky. An explicit zero means clear sky. If the model has no coverage value, the adapter omits clouds and reports the unknown value as such. Positive coverage is limited to 0.05–0.95. Older renderers retain the terrain template's fallback when coverage is unknown.
+For a [native planet survey](../../planet/README.md), Looks asks
+`planet.conditions` which surface atmospheres it supports. A stated
+zero `cloud` retains the weather grid with clear optics. This preserves
+the physical radius, terrain and water state. If the provider declines
+an automatic request, `weatherFallback` records its reason. With
+`cover-zero`, Looks omits unsupported clouds and reports any positive
+climate fraction that the preview cannot represent. A vacuum keeps
+`air 0`. An explicit request for an unavailable survey fails.
+
+The compatibility path uses scalar `cloud` when a native survey is
+disabled or lacks renderer support. Positive coverage is limited to
+0.05–0.95. With `cover-zero`, a zero or unknown value suppresses clouds
+and the notice distinguishes the two. Older renderers retain the
+terrain template's fallback when coverage is unknown.
 
 Run `ctest --test-dir build -R '^looks-seeds$'` from the repository root to compare both systems at 23.5° north, 45.5° west, then regenerate the first one. The check also exercises a renderer without the air control.
 

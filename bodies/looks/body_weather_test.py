@@ -19,8 +19,8 @@ for key in ("SPLATIVERSE_REGION_WORKER", "SPLATIVERSE_PLANET_RELIEF", "SPLATIVER
     env.pop(key, None)
 
 
-def generated(seed):
-    return subprocess.check_output([system, str(seed), "--with", "climate"], env=env)
+def generated(seed, *args):
+    return subprocess.check_output([system, str(seed), "--with", "climate", *args], env=env)
 
 
 def query(rows, body="p2", tick=0, **profile):
@@ -196,6 +196,26 @@ for seed in (704, 17305):
     if seed == 704:
         assert any(f == 1 for f in ice) and any(0 < f < 1 for f in ice)
         assert all(not any(row[7:15]) for f,row in zip(ice,packet["rows"]) if f == 1)
+        clear = generated(seed, "--set", "p2.cloud=0")
+        sky = query(clear)["patch"]
+        assert sky["terrain"] == field["terrain"] and sky["revision"] != field["revision"]
+        assert "cloud" in sky["reads"] and sky["forcing"]["clear"]
+        parcel = sky["observation"]["parcel"]
+        assert parcel["lower"] is None and parcel["tau"] == parcel["upper"]["tau"] == parcel["veil"] == 0
+        assert sky["observation"]["water"] == field["observation"]["water"]
+        explicit = render(clear)
+        assert explicit["ground"] == doc["ground"] and explicit["weatherSource"] == sky["revision"]
+        blank = json.loads(explicit["files"]["planet.conditions"])
+        assert blank["seaIce"] == ice and not any(any(row) for row in blank["detail"])
+        assert any(row[0] for row in packet["rows"]) and any(row[3] for row in packet["rows"])
+        for a,b in zip(packet["rows"],blank["rows"],strict=True):
+            assert a[4:16] == b[4:16] and a[23:] == b[23:]
+            assert b[0] == b[3] == b[16] == b[22] == 0
+        del env["SPLATIVERSE_PLANET_PROFILE"]
+        env["SPLATIVERSE_HEIGHT_PROVIDER"] = "/declared/planet-height"
+        if not placement:
+            assert render(clear) == explicit
+        del env["SPLATIVERSE_HEIGHT_PROVIDER"]
     print(seed, "ice / wet sites", sum(ice), sum(wet))
     climate = field["forcing"]["climate"]
     seeds.add(climate["seed"])
@@ -242,9 +262,23 @@ for seed, body, status, reason in [
 ]:
     field = query(generated(seed), body)
     assert field["status"] == status and reason in field["none"] and field["value"] is None, field
+    if body == "p5":
+        continue
+    render(generated(seed), body=body, error=reason.encode())
+    del env["SPLATIVERSE_PLANET_PROFILE"]
+    env["SPLATIVERSE_HEIGHT_PROVIDER"] = "/declared/planet-height"
+    env["SPLATIVERSE_REGION_WORKER"] = looks
+    caps = forms.replace("planet ", "planet air cover-zero sea-full scatter-v1 scatter-layered "
+                         "scatter-prototypes scatter-stream scatter-solid-stream height-source-stream-v1 ")
+    preview = render(generated(seed), caps, body=body)
+    assert reason in preview["weatherFallback"] and "weatherSource" not in preview
+    assert "(weather " not in preview["scene"] and "planet.conditions" not in preview["files"]
+    assert ("(air 0)" if status == "inapplicable" else "(cover 0)") in preview["scene"]
+    if seed == 704:
+        assert any("4.68652e-06" in text for text in preview["said"])
+    del env["SPLATIVERSE_REGION_WORKER"], env["SPLATIVERSE_HEIGHT_PROVIDER"]
 
 if not placement:
-    env.pop("SPLATIVERSE_PLANET_PROFILE")
     env["SPLATIVERSE_HEIGHT_PROVIDER"] = "/declared/planet-height"
     unresolved = render(generated(1), body="p3")
     assert "denser air" in unresolved["weatherFallback"]

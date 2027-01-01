@@ -637,7 +637,7 @@ looks::Scene looks::scene(const QJsonArray& bodies, const QString& id, const QSt
     const auto gas = wish.weatherRevision.isEmpty() && atmosphere == "can stay" && wish.gas ? wish.gas(body, gasNotes) : QString{};
     const auto column = gas.isEmpty() && atmosphere == "can stay" && wish.airColumn ? wish.airColumn(body) : std::nullopt;
     const auto cloud = value(body, "cloud");
-    const bool clear = wish.zeroCover && (!cloud.isDouble() || cloud.toDouble() == 0.);
+    const bool clear = wish.zeroCover && (wish.omitUnsupportedClouds || !cloud.isDouble() || cloud.toDouble() == 0.);
     QString medium = gas;
     if (airless && wish.air) medium = " (air 0)";
     else if (column && *column < 1.) medium = " (air " + QString::number(*column, 'g', 8) + ")";
@@ -931,6 +931,9 @@ looks::Scene looks::scene(const QJsonArray& bodies, const QString& id, const QSt
             said << "Ray uses Earth-like air. The sky does not model this body's pressure or gas mixture.";
         }
         if (!wish.weatherRevision.isEmpty()) said << "Clouds follow the supplied atmospheric field.";
+        else if (wish.omitUnsupportedClouds && cloud.toDouble()>0.)
+            said << "No supported cloud field. Omitting clouds in this preview despite a climate fraction of " +
+                QString::number(cloud.toDouble(), 'g', 8) + ".";
         else if (clear) said << (cloud.isDouble() ? "The climate predicts clear skies." :
                             "Cloud cover is unavailable. Ray omits clouds in this view.");
         else if (cloud.isDouble()) said << (cloud.toDouble() < .05 ? "Its climate has hardly any clouds. Ray draws a few." : "Clouds cover " + percentOf(cloud.toDouble()) + " of it, as its climate says.");
