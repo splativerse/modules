@@ -222,6 +222,26 @@ void Selection::install(graph::Module& module, graph::Providers& providers, QJso
             answer.validity="Body-fixed plate elevation relative to liquid datum. Footprint diameter filters fine relief.";
             return answer;
         },true,true,"1","Planet Lab plate terrain on the selected body"});
+        if (profile.contains("forcing")) {
+            if (profile["forcing"].toString()!="mixed-coast-v1")
+                throw std::invalid_argument("Unknown planet forcing");
+            module.extend("planet.weather",{},[](auto& graph){
+                graph.registerCapabilities("planet.conditions",{{"weather-grid",{"1","body","128x65"}}});
+            });
+            providers.add({"planet.conditions","1",stars::Planet,[recipe](Sample& sample,Entry& host) {
+                const auto& surface=sample.inspect(host.id,"planet.surface");
+                if (!surface.value.is()) return surface;
+                const auto up=detail(surface.value)["up"];
+                auto result=invoke(host.seed,{{"op","conditions"},{"recipe",recipe},{"up",up},
+                                               {"seconds",sample.point.seconds}});
+                Observation answer(result.take("value").toDouble());
+                result["body"]=QString::fromStdString(host.id);
+                result["reads"]=QJsonArray{"planet.surface"};
+                answer.value.whole=std::make_shared<const QJsonObject>(result);
+                answer.validity="Parcel optical depth, point sample on the selected terrain. Weather starts at tick 64.";
+                return answer;
+            },true,true,"1","Planet Lab water and air on the selected body"});
+        }
     }
     if (names.contains("mineral-finish")) registerFinish(module,providers,finishProfile());
     const bool community=names.contains("community");
@@ -297,7 +317,7 @@ void Selection::install(graph::Module& module, graph::Providers& providers, QJso
 }
 
 void describe(QJsonObject& out, const std::string& name, const graph::Value& v) {
-    if (v.whole && (name=="planet.surface" || name=="lithos.granite" || name==stones || name==growth || name==roots || name==finish || name=="botanist.community" || name=="botanist.sward" || name=="ground.occupied" || name=="ground.layers"))
+    if (v.whole && (name=="planet.conditions" || name=="planet.surface" || name=="lithos.granite" || name==stones || name==growth || name==roots || name==finish || name=="botanist.community" || name=="botanist.sward" || name=="ground.occupied" || name=="ground.layers"))
         out["patch"] = detail(v);
 }
 } // namespace patch

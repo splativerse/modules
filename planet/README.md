@@ -7,8 +7,7 @@ the waterline. Elevations are signed metres above the liquid datum.
 Coordinates use +Y north, +Z at longitude zero and +X east.
 
 This version supports mixed land and water on solid plate worlds. It
-implements the controls in [Recipe](src/lib.rs). Other geology, weather,
-and ocean dynamics are separate work.
+implements the controls in [Recipe](src/lib.rs). Other geology is separate work.
 
 ## Reproduce the Mixed coast comparison
 
@@ -93,7 +92,28 @@ plate observations and the original footprint filters.
 
 The current Looks binding supports partial water coasts at the nominal
 Earth radius. It excludes placement tied to the legacy plate survey.
-Local weather and wave optics remain Ray's own. The hash in
+Without a forcing profile Ray supplies the local weather and waves. The hash in
 `whereami` identifies the loaded snapshot. With `RAY_LOG_LAND=1`,
 `terrain.heightPages` reports resident grids beneath the observer,
 their selection state and their surface hashes after inundation.
+
+## Mixed coast weather and water
+
+Add `"forcing":"mixed-coast-v1"` to the profile for the pinned recipe.
+Set `SPLATIVERSE_PLANET_FORCING` to a directory with the two signed-off
+wind inputs `wind-64.bin` and `wind-65.bin`. These carry Studies lower
+air, daily and historical velocities and storm parameters. The
+[loader](src/conditions/mod.rs) pins SHA-256 and layout. Elapsed time
+starts at tick 64. Each tick spans 10,800 seconds. Missing inputs,
+other ticks and an incompatible planet radius fail explicitly.
+
+The `planet.conditions` observation couples the signed survey to currents,
+swell and two-layer air. It uses the same placement identity on a seek
+back to the original tick. Looks writes a content-addressed weather
+resource for renderers advertising `planet weather-grid-v1`. The
+resource includes the full grid and a finer cloud inset at the requested
+site. Ray chooses visibility, lighting, shadows and level of detail.
+The provider tests use `PLANET_REFERENCE` for survey controls and
+`PLANET_FIELDS` for wind files and unpacked independent snapshots in
+`64/` and `65/`. Run `cargo test --release -p planet -- --ignored`
+with both variables set to run the reference comparisons.

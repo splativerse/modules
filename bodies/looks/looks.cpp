@@ -640,7 +640,9 @@ looks::Scene looks::scene(const QJsonArray& bodies, const QString& id, const QSt
     QString medium = gas;
     if (airless && wish.air) medium = " (air 0)";
     else if (column && *column < 1.) medium = " (air " + QString::number(*column, 'g', 8) + ")";
-    const QString weather = !gas.isEmpty() || (airless && wish.air) ? medium :
+    const QString weather = !wish.weatherRevision.isEmpty()
+        ? medium + QString(" (weather-grid \"planet.conditions\" \"%1\")").arg(wish.weatherRevision)
+        : !gas.isEmpty() || (airless && wish.air) ? medium :
         medium + (clear ? QString(" (cover 0)") : cloudsOf(body));
     const bool wet = ground == Ground::Sea || ground == Ground::Frozen, open = ground == Ground::Sea || !wish.bare; // open: water, for all that this Ray can do
     surface::HeightMap map;
@@ -877,7 +879,8 @@ looks::Scene looks::scene(const QJsonArray& bodies, const QString& id, const QSt
         : wish.place == "orbit" ? "in orbit, where the sun stands " + plain(over / degree, 0) + " degrees high over the ground below."
         : wish.place == "home" ? "a valley, at the hour when the sun stands low at the " + surface + "."
         : (wet ? "a coast in the morning, with the sun " : "a summit in the morning, with the sun ") + plain(sky::seen(now.sun, here).height / degree, 0) + " degrees high.")};
-    if (supplied) said[0] = "The terrain provider supplies the coast of " + id + ". Ray uses its local weather and wave models.";
+    if (!wish.weatherRevision.isEmpty()) said[0] = "The planet provider supplies terrain, water and weather for " + id + ".";
+    else if (supplied) said[0] = "The terrain provider supplies the coast of " + id + ". Ray uses its local weather and wave models.";
     if (continuous) {
         said[0] = "The sea covers all of " + id + (radius
             ? QString(". Ray applies a radius of %1 m and estimates the seabed.").arg(*radius)
@@ -922,7 +925,8 @@ looks::Scene looks::scene(const QJsonArray& bodies, const QString& id, const QSt
         } else if (gas.isEmpty() && atmosphere == "can stay") {
             said << "Ray uses Earth-like air. The sky does not model this body's pressure or gas mixture.";
         }
-        if (clear) said << (cloud.isDouble() ? "The climate predicts clear skies." :
+        if (!wish.weatherRevision.isEmpty()) said << "Clouds follow the supplied atmospheric field.";
+        else if (clear) said << (cloud.isDouble() ? "The climate predicts clear skies." :
                             "Cloud cover is unavailable. Ray omits clouds in this view.");
         else if (cloud.isDouble()) said << (cloud.toDouble() < .05 ? "Its climate has hardly any clouds. Ray draws a few." : "Clouds cover " + percentOf(cloud.toDouble()) + " of it, as its climate says.");
     }

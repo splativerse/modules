@@ -1,5 +1,6 @@
 //! Planet Lab plate terrain. Resolve the global survey once per physical
 //! terrain recipe, independently of the observer, atmosphere and page cache.
+pub mod conditions;
 mod cube;
 mod drainage;
 mod gorges;

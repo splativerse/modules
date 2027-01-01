@@ -1,7 +1,7 @@
 use super::*;
 use std::path::PathBuf;
 
-fn mixed() -> Recipe {
+pub(super) fn mixed() -> Recipe {
     Recipe {
         land_seed: 12,
         feature_seed: 0,
