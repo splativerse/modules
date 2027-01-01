@@ -98,6 +98,7 @@ def replay(args, root):
         assert route.pop("terrain") == target["planet.surface"]["patch"]["terrain"] == offers[i]["terrain"]
         assert event["status"] == "available" and event["unit"] == "m3/s", event
         flow = event["patch"]
+        assert flow["model"] == "water-event-v2" and flow["revision"].startswith(flow["model"] + "/")
         assert flow["terrain"] == offers[i]["terrain"] and flow["drainage"] == route["revision"]
         air = target["planet.conditions"]["patch"]
         assert flow["weather"] == air["revision"] and flow["tick"] == air["tick"]
@@ -164,6 +165,7 @@ def replay(args, root):
         assert local["reach"]["inflowM3"] == 0 and not local["upstream"]
         for link in (trapped, local):
             reach, pool = link["reach"], link["channelStorage"]
+            assert link["current"] is None and pool["samples"] > 16000
             assert link["terminal"] == "channel pool" and reach["receiver"] is None
             assert reach["dischargeM3S"] == 0
             assert 0 < pool["storedM3"] == reach["localM3"] < pool["capacityM3"]
@@ -181,6 +183,41 @@ def replay(args, root):
         assert math.isclose(excess, spill["reach"]["dischargeM3S"] * spill["seconds"])
         assert spill["path"] == head["path"] and delivery["upstream"] == [73728]
         print("Spilled across edge (m³)", excess)
+        # A wet pair farther down the same catchment. The water follows
+        # the ordered knots. Compare both sides of the shared junction.
+        def check_current(flow):
+            surface = flow["current"]
+            assert surface["from"] == flow["reach"]["cell"]
+            assert surface["to"] == flow["reach"]["receiver"]
+            assert surface["dischargeM3S"] == flow["reach"]["dischargeM3S"] > 0
+            assert surface["widthM"] == flow["channelStorage"]["widthM"]
+            levels = surface["levelM"]
+            assert all(a >= b for a, b in zip(levels, levels[1:]))
+            for k, (z, bed, v, ice) in enumerate(zip(
+                    levels, surface["bedM"], surface["speedMS"], surface["iceFraction"], strict=True)):
+                assert 0 <= ice <= 1 and z > bed and v > 0
+                assert math.isclose((z-bed)*surface["widthM"]*v, surface["dischargeM3S"])
+                assert math.isclose(math.hypot(*surface["directions"][k]), 1.)
+            print("Wet link", surface["from"], surface["to"], surface["dischargeM3S"],
+                  levels[0], levels[-1], min(surface["speedMS"]), max(surface["speedMS"]))
+            return surface
+        crossing = check_current(spill)
+        assert crossing["directions"] == first["directions"]
+        assert crossing["iceFraction"][0] == 1
+        next_site = second["directions"][-1]
+        start = sample(0, 0, cells, up=next_site)["channel"]["directions"][-1]
+        pair = {37250: 5., 37443: 9.}
+        left = sample(0, 0, cells, up=start, widths=pair)["flow"]
+        assert sample(2, 45, reverse, up=start, widths=pair)["flow"] == left
+        a = check_current(left)
+        right = sample(1, 7.5, cells, up=a["directions"][-1], widths=pair)["flow"]
+        b = check_current(right)
+        for key in ("directions", "bedM", "levelM", "iceFraction"):
+            assert a[key][-1] == b[key][0]
+        assert b["iceFraction"][-1] == 0 and a["from"] in right["upstream"]
+        assert right["reach"]["inflowM3"] >= left["seconds"]*a["dischargeM3S"] - 1.e-7
+        clear = sample(1, 0, cells, dict(expected["forcing"], clear=True), start, widths=pair)["flow"]
+        assert clear["current"] is None and clear["reach"]["dischargeM3S"] == 0
         print("Largest child peak RSS (KiB)", resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss)
         # Corrupt only a nonresident tributary. The map must refuse
         # the request even though the local surface itself is valid.

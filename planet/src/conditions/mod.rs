@@ -283,6 +283,9 @@ impl Conditions {
     pub fn sea_ice(&self) -> Vec<f32> {
         self.ground.iter().map(|row| row[1]).collect()
     }
+    pub(crate) fn gravity(&self) -> f64 {
+        self.wind.gravity
+    }
     pub fn tick(&self) -> u32 {
         self.wind.tick
     }

@@ -5,7 +5,7 @@ use std::collections::BinaryHeap;
 mod channel;
 pub use channel::Channel;
 mod runoff;
-pub use runoff::RunoffMap;
+pub use runoff::{Current, RunoffMap};
 
 pub const N: usize = 192;
 const CELLS: usize = 6 * N * N;
@@ -254,6 +254,7 @@ pub struct Watershed {
 }
 
 pub(super) struct SurfaceRoutes {
+    beds: std::sync::Mutex<std::collections::BTreeMap<u32, Arc<channel::Bed>>>,
     height: Vec<f32>,
     receiver: Vec<i32>,
     outlet: Vec<u32>,
@@ -321,7 +322,7 @@ impl Terrain {
             .as_ref()
             .ok_or(Invalid("missing terrain mosaic"))?;
         let centres: Vec<_> = (0..CELLS).map(center).collect();
-        let height = field.drainage_heights(self, cells, &centres)?;
+        let height = field.drainage_heights(self, cells, &centres, 90.)?;
         drop(centres);
         Ok(WatershedMap {
             revision,
@@ -358,6 +359,7 @@ impl SurfaceRoutes {
     fn new(radius_m: f64, height: Vec<f32>) -> Result<Self, Invalid> {
         let (routes, area) = body(radius_m, &height)?;
         Ok(SurfaceRoutes {
+            beds: Default::default(),
             height,
             outlet: routes.outlets(),
             receiver: routes.receiver,

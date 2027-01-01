@@ -309,7 +309,7 @@ fn attach_water(
         widths.insert(cell, width);
     }
     let mut id = format!(
-        "water-event-v1/{}/{}",
+        "water-event-v2/{}/{}",
         answer["drainageRevision"].as_str().unwrap(),
         weather.revision
     );

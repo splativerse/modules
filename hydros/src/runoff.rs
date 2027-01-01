@@ -193,3 +193,53 @@ fn channel_sills_use_nested_and_partially_wet_sections_once() {
     assert_eq!(capacity(&[4., 0., 1., 0., 2.]), 90.);
     assert!(channel_capacity([(1., 0.), (2., 0.)].into_iter(), 1.).is_none());
 }
+
+/// Steady reference depth for a rectangular channel. Equate downslope
+/// gravity g A S to drag C P v² with A = width * depth, wetted perimeter
+/// P = width + 2 depth and mean velocity v = discharge / A. This is an
+/// appearance estimate. It does not add volume to the event budget.
+pub fn normal_depth(discharge: f64, width: f64, grade: f64, gravity: f64) -> Option<f64> {
+    if [discharge, width, grade, gravity]
+        .into_iter()
+        .any(|v| !v.is_finite() || v <= 0.)
+    {
+        return None;
+    }
+    const DRAG: f64 = 0.01;
+    let a = DRAG * (discharge / width).powi(2) / (gravity * grade * width);
+    // At the upper bound, each term in a*(width+2*d) is at most d³/2.
+    let mut high = (2. * a * width).cbrt().max(2. * a.sqrt());
+    if !high.is_finite() || high <= 0. {
+        return None;
+    }
+    let mut low = 0.;
+    for _ in 0..48 {
+        let d = 0.5 * (low + high);
+        if d * d * d < a * (width + 2. * d) {
+            low = d;
+        } else {
+            high = d;
+        }
+    }
+    Some(high)
+}
+
+/// Use the same unresolved freshwater ice cover as the thermal reservoir.
+/// Covered channels can still transport water beneath the surface.
+pub fn ice_cover(air_c: f32) -> f32 {
+    super::reservoir(air_c)[0]
+}
+
+#[test]
+fn current_uses_gravity_and_wetted_perimeter() {
+    for q in [0.003, 1., 200.] {
+        let d = normal_depth(q, 3., 0.005, 9.81).unwrap();
+        let v = q / (3. * d);
+        assert!((9.81 * 3. * d * 0.005 / (0.01 * (3. + 2. * d) * v * v) - 1.).abs() < 1e-12);
+        assert!(normal_depth(q, 3., 0.005, 3.).unwrap() > d);
+    }
+    assert_eq!(normal_depth(0., 3., 0.005, 9.81), None);
+    assert_eq!(normal_depth(1., 3., 0., 9.81), None);
+    assert_eq!(ice_cover(-2.), 1.);
+    assert_eq!(ice_cover(2.), 0.);
+}

@@ -180,6 +180,34 @@ the next cell keeps its own local rain. This is a storage estimate.
 It does not predict bank width, the shape of a partially filled pool
 or travel time.
 
+### Inspect moving sections
+
+The `water-event-v2` result resamples each selected link on the
+final signed ground. It targets 2 m intervals, with a limit of 65536
+samples per bed. The ordered drainage mesh and the search for a path
+still use the 90 m footprint. Inspect `samples` and `riseM` under
+`channelStorage` for the finer check. The drainage map keeps the
+selected bed summaries across weather ticks. It drops unrequested
+links on the next event and retains no fine sample grids.
+
+For a selected, spilling, downhill link, `current` contains `from`,
+`to`, `widthM`, `dischargeM3S` and parallel arrays in flow order.
+`directions` are unit points in body axes. `bedM` and `levelM`
+are absolute heights in metres. Multiply their difference by width
+and `speedMS` to recover discharge. `iceFraction` estimates cover
+from the Hydros freshwater temperature band. Water may move under ice.
+Dry, unfilled, flat and unselected links have no current.
+
+Hydros estimates steady depth from gravity, mean grade and rectangular
+bed drag with a fixed coefficient of 0.01. Planet raises the reference
+surface to clear sampled intervening relief, shares the highest required
+level at a junction, then propagates downstream constraints upstream.
+This describes the cross section required to convey the flux. It does
+not check actual lateral banks or model water travelling during the
+interval. Narrow test slots can imply very deep water. Use
+`"channelWidthsM":{"37250":5,"37443":9}` for a pair of downstream
+sections on the 704/p2 crossing fixture.
+
 The [crossing test](#keep-a-catchment-fixed-during-travel) checks
 the water budget, traces a tributary across a rotated edge into
 a closed lake and repeats with clear weather. For synthetic spill,

@@ -218,6 +218,7 @@ impl Diffusion {
         terrain: &Terrain,
         cells: &[SurveyCell],
         centres: &[V],
+        footprint_m: f64,
     ) -> Result<Vec<f32>, Invalid> {
         let radius = terrain.recipe.radius_km * 1000.;
         let count = centres.len();
@@ -244,7 +245,7 @@ impl Diffusion {
                             up,
                             g.height_m,
                             radius,
-                            Some((&g.landforms, 90.)),
+                            Some((&g.landforms, footprint_m)),
                             || terrain.original(up, g.height_m),
                         )
                     });

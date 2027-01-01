@@ -414,7 +414,7 @@ void Selection::install(graph::Module& module, graph::Providers& providers, QJso
                 {R::Capability,"planet.watershed","potential-overflow",{},{"1","body","D8"}},
                 {R::Capability,"planet.conditions","weather-grid",{},{"2","body","128x65"}}
             },[](auto& graph){
-                graph.registerCapabilities("planet.runoff",{{"water-event",{"1","body","m3/s"}}});
+                graph.registerCapabilities("planet.runoff",{{"water-event",{"2","body","m3/s"}}});
             });
             providers.add({"planet.runoff","m3/s",stars::Planet,[drainage,widths](Sample& sample,Entry& host) {
                 const auto& route=sample.inspect(host.id,"planet.watershed");
@@ -449,7 +449,7 @@ void Selection::install(graph::Module& module, graph::Providers& providers, QJso
                 answer.value.whole=std::make_shared<const QJsonObject>(record);
                 answer.validity="Estimated event discharge for one weather interval on an initially dry catchment.";
                 return answer;
-            },true,true,"1","Catchment runoff from water precipitation"});
+            },true,true,"2","Catchment runoff from water precipitation"});
         }
     }
     if (names.contains("mineral-finish")) registerFinish(module,providers,finishProfile());

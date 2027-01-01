@@ -125,7 +125,7 @@ impl Terrain {
             self.diffusion
                 .as_ref()
                 .ok_or(Invalid("missing channel surveys"))?
-                .drainage_heights(self, members, &dirs)?
+                .drainage_heights(self, members, &dirs, 90.)?
         } else {
             dirs.iter()
                 .map(|p| self.observe(p.to_array(), 90.).map(|o| o.height_m as f32))
@@ -148,6 +148,80 @@ impl Terrain {
             bed_m,
             directions: route.into_iter().map(|k| dirs[k].to_array()).collect(),
         }))
+    }
+}
+
+/// Reuse one immutable survey for changes of weather and channel width.
+/// Keep only the coarse knots plus a bound on the sampled relief between
+/// them. Neither the fine traces nor the search grids stay resident.
+#[derive(Debug)]
+pub(super) struct Bed {
+    pub directions: Vec<[f64; 3]>,
+    pub heights: Vec<f32>,
+    pub clearance: Vec<f64>,
+    pub area_m2: f64,
+    pub rise_m: f32,
+    pub length_m: f64,
+    pub samples: usize,
+}
+
+impl Terrain {
+    pub(super) fn bed(
+        &self,
+        channel: Channel,
+        charts: Option<(&WatershedMap, &[SurveyCell])>,
+    ) -> Result<Bed, Invalid> {
+        let radius = self.recipe.radius_km * 1000.;
+        // Uniform subdivision per search step, bounded for large planets.
+        let pieces = ((channel.spacing_m * 2f64.sqrt() / 2.).ceil() as usize)
+            .clamp(1, 65535 / (channel.directions.len() - 1));
+        let mut points = vec![V::from_array(channel.directions[0])];
+        for pair in channel.directions.windows(2) {
+            let [a, b] = [V::from_array(pair[0]), V::from_array(pair[1])];
+            for i in 1..pieces {
+                points.push(a.lerp(b, i as f64 / pieces as f64).normalize());
+            }
+            points.push(b);
+        }
+        let fine = if let Some((_, members)) = charts {
+            self.diffusion
+                .as_ref()
+                .ok_or(Invalid("missing bed surveys"))?
+                .drainage_heights(self, members, &points, 0.)?
+        } else {
+            points
+                .iter()
+                .map(|p| self.ground(p.to_array()))
+                .collect::<Result<Vec<_>, _>>()?
+        };
+        let stations = fine.iter().enumerate().map(|(i, &z)| {
+            (
+                z as f64,
+                points[i].distance(points[i.saturating_sub(1)]) * radius,
+            )
+        });
+        let area_m2 =
+            hydros::runoff::channel_capacity(stations, 1.).ok_or(Invalid("channel capacity"))?;
+        let heights: Vec<_> = fine.iter().step_by(pieces).copied().collect();
+        let mut clearance = vec![0f64; heights.len()];
+        for (i, pair) in heights.windows(2).enumerate() {
+            let mut excess = 0f64;
+            for k in 1..pieces {
+                let line = mix(pair[0] as f64, pair[1] as f64, k as f64 / pieces as f64);
+                excess = excess.max(fine[i * pieces + k] as f64 - line);
+            }
+            clearance[i] = clearance[i].max(excess);
+            clearance[i + 1] = clearance[i + 1].max(excess);
+        }
+        Ok(Bed {
+            directions: channel.directions,
+            heights,
+            clearance,
+            area_m2,
+            rise_m: rise(fine.iter().copied()),
+            length_m: channel.length_m,
+            samples: fine.len(),
+        })
     }
 }
 

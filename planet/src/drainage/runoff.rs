@@ -59,9 +59,116 @@ struct Basin {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Impoundment {
+    #[serde(skip)]
+    bed: Arc<channel::Bed>,
+    #[serde(skip)]
+    surface: Option<Current>,
+    samples: usize,
+    rise_m: f32,
     width_m: f64,
     capacity_m3: f64,
     stored_m3: f64,
+}
+
+/// Ordered surface knots in body coordinates. The water level is a
+/// steady through-flow estimate on top of the event's filled depressions.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Current {
+    pub from: u32,
+    pub to: u32,
+    pub width_m: f64,
+    pub discharge_m3_s: f64,
+    pub directions: Vec<[f64; 3]>,
+    pub bed_m: Vec<f32>,
+    pub level_m: Vec<f64>,
+    pub speed_m_s: Vec<f64>,
+    pub ice_fraction: Vec<f32>,
+}
+
+// At a confluence take the highest required stage across *all* incident
+// links before walking upstream. This keeps levels independent of sibling
+// order and prevents a downstream sill from being drawn as an uphill flow.
+fn currents(
+    channels: &mut BTreeMap<u32, Impoundment>,
+    reaches: &[Reach],
+    sorted: &[usize],
+    gravity: f64,
+) -> Result<(), Invalid> {
+    let mut stage = BTreeMap::<u32, f64>::new();
+    let mut depths = BTreeMap::new();
+    for (&id, section) in channels.iter() {
+        let r = &reaches[id as usize];
+        let Some(to) = r.receiver else { continue };
+        let b = &section.bed;
+        let end = b.heights.len() - 1;
+        let grade = (b.heights[0] as f64 - b.heights[end] as f64) / b.length_m;
+        // No meaningful normal depth for dry or flat links.
+        if r.discharge_m3_s <= 0. || grade <= 0. {
+            continue;
+        }
+        let d = hydros::runoff::normal_depth(r.discharge_m3_s, section.width_m, grade, gravity)
+            .ok_or(Invalid("invalid channel depth"))?;
+        depths.insert(id, d);
+        for (cell, k) in [(id, 0), (to, end)] {
+            let z =
+                b.heights[k] as f64 + (b.clearance[k] + d).max(reaches[cell as usize].lake_depth_m);
+            stage.entry(cell).and_modify(|s| *s = s.max(z)).or_insert(z);
+        }
+    }
+    for &i in sorted.iter().rev() {
+        let r = &reaches[i];
+        let Some(&depth) = depths.get(&r.cell) else {
+            continue;
+        };
+        let to = r.receiver.unwrap();
+        let section = channels.get_mut(&r.cell).unwrap();
+        let b = &section.bed;
+        let mut level = stage[&to];
+        let mut levels = vec![level; b.heights.len()];
+        for k in (0..levels.len() - 1).rev() {
+            level = level.max(b.heights[k] as f64 + b.clearance[k] + depth);
+            levels[k] = level;
+        }
+        levels[0] = level.max(stage[&r.cell]);
+        stage.insert(r.cell, levels[0]);
+        let mut speed = Vec::new();
+        let mut ice = Vec::new();
+        let mut distance = 0.;
+        let direction = |k| V::from_array(b.directions[k]);
+        let length: f64 = (1..levels.len())
+            .map(|k| direction(k).distance(direction(k - 1)))
+            .sum();
+        for (k, &z) in levels.iter().enumerate() {
+            let h = z - b.heights[k] as f64;
+            let v = r.discharge_m3_s / (section.width_m * h);
+            if !v.is_finite() || v <= 0. {
+                return Err(Invalid("invalid channel speed"));
+            }
+            speed.push(v);
+            if k > 0 {
+                distance += direction(k).distance(direction(k - 1));
+            }
+            let air = mix(
+                r.air_c as f64,
+                reaches[to as usize].air_c as f64,
+                distance / length,
+            );
+            ice.push(hydros::runoff::ice_cover(air as f32));
+        }
+        section.surface = Some(Current {
+            from: r.cell,
+            to,
+            width_m: section.width_m,
+            discharge_m3_s: r.discharge_m3_s,
+            directions: b.directions.clone(),
+            bed_m: b.heights.clone(),
+            level_m: levels,
+            speed_m_s: speed,
+            ice_fraction: ice,
+        });
+    }
+    Ok(())
 }
 
 pub struct RunoffMap {
@@ -73,6 +180,9 @@ pub struct RunoffMap {
 }
 
 impl RunoffMap {
+    pub fn current(&self, id: u32) -> Option<&Current> {
+        self.impoundments.get(&id)?.surface.as_ref()
+    }
     pub fn reach(&self, id: u32) -> Option<&Reach> {
         self.reaches.get(id as usize)
     }
@@ -107,10 +217,11 @@ impl RunoffMap {
             "terminal":terminal,"path":path,"truncated":path.last()!=Some(&r.outlet),
             "outletCenter":center(r.outlet as usize).to_array(),
             "channelStorage": self.impoundments.get(&r.cell),
+            "current": self.current(r.cell),
             "reach": r, "upstream": upstream,
             "basin": r.basin.and_then(|id| self.basins.get(&id)),
             "seconds": self.seconds, "balance": self.balance,
-            "residualM3": self.balance.residual(), "model": "water-event-v1"
+            "residualM3": self.balance.residual(), "model": "water-event-v2"
         }))
     }
 }
@@ -147,6 +258,8 @@ impl Terrain {
             return Err(Invalid("too many channel profiles"));
         }
         let mut channels = BTreeMap::new();
+        let mut beds = network.beds.lock().map_err(|_| Invalid("channel cache"))?;
+        beds.retain(|id, _| widths_m.contains_key(id));
         for (&id, &width_m) in widths_m {
             let i = id as usize;
             if i >= CELLS
@@ -160,30 +273,39 @@ impl Terrain {
                     "expected a positive width for an open drainage link",
                 ));
             }
-            let c = self
-                .channel(center(i).to_array(), charts)?
-                .ok_or(Invalid("missing channel"))?;
-            let stations = c.bed_m.iter().enumerate().map(|(i, &z)| {
-                let a = V::from_array(c.directions[i.saturating_sub(1)]);
-                let b = V::from_array(c.directions[i]);
-                (z as f64, a.distance(b) * self.recipe.radius_km * 1000.)
-            });
-            let capacity_m3 = hydros::runoff::channel_capacity(stations, width_m)
-                .ok_or(Invalid("channel capacity"))?;
+            let bed = match beds.entry(id) {
+                std::collections::btree_map::Entry::Occupied(e) => e.into_mut(),
+                std::collections::btree_map::Entry::Vacant(e) => {
+                    let c = self
+                        .channel(center(i).to_array(), charts)?
+                        .ok_or(Invalid("missing channel"))?;
+                    e.insert(Arc::new(self.bed(c, charts)?))
+                }
+            };
+            let capacity_m3 = width_m * bed.area_m2;
+            if !capacity_m3.is_finite() {
+                return Err(Invalid("channel capacity"));
+            }
             channels.insert(
                 id,
                 Impoundment {
+                    bed: bed.clone(),
+                    surface: None,
+                    samples: bed.samples,
+                    rise_m: bed.rise_m,
                     width_m,
                     capacity_m3,
                     stored_m3: 0.,
                 },
             );
         }
+        drop(beds);
         let precipitation = weather.precipitation();
         network.event(
             |i| precipitation(center(i)),
             conditions::TICK_SECONDS,
             channels,
+            weather.gravity(),
         )
     }
 }
@@ -217,7 +339,7 @@ impl SurfaceRoutes {
         weather: impl Fn(usize) -> Weather,
         seconds: f64,
     ) -> Result<RunoffMap, Invalid> {
-        self.event(weather, seconds, BTreeMap::new())
+        self.event(weather, seconds, BTreeMap::new(), 9.81)
     }
 
     fn event(
@@ -225,6 +347,7 @@ impl SurfaceRoutes {
         weather: impl Fn(usize) -> Weather,
         seconds: f64,
         mut impoundments: BTreeMap<u32, Impoundment>,
+        gravity: f64,
     ) -> Result<RunoffMap, Invalid> {
         let days = seconds / 86400.;
         let mut down = self.receiver.clone();
@@ -367,6 +490,9 @@ impl SurfaceRoutes {
         {
             return Err(Invalid("unbalanced runoff"));
         }
+        if !impoundments.is_empty() {
+            currents(&mut impoundments, &reaches, &sorted, gravity)?;
+        }
         Ok(RunoffMap {
             impoundments,
             reaches,
@@ -386,6 +512,7 @@ mod tests {
         // Two 1000 m² tributaries drain into the floor of a two-cell basin.
         // The escape path crosses a higher cell before the sill and the sea.
         let net = SurfaceRoutes {
+            beds: Default::default(),
             height: vec![8., 9., 1., 2., 3., -1.],
             spill: vec![8., 9., 3., 3., 3., 0.],
             receiver: vec![2, 2, 3, 4, 5, -1],
@@ -458,6 +585,60 @@ mod tests {
     }
 
     #[test]
+    fn tributaries_share_stage_and_transfer_their_combined_volume() {
+        let net = SurfaceRoutes {
+            beds: Default::default(),
+            height: vec![8., 10., 3., -1.],
+            spill: vec![8., 10., 3., 0.],
+            receiver: vec![2, 2, 3, -1],
+            area: vec![1000., 1000., 3000., 3000.],
+            outlet: vec![3; 4],
+        };
+        let mut sections = BTreeMap::new();
+        for (i, width_m) in [2., 3., 5.].into_iter().enumerate() {
+            let to = net.receiver[i] as usize;
+            sections.insert(
+                i as u32,
+                Impoundment {
+                    bed: Arc::new(channel::Bed {
+                        directions: vec![center(i).to_array(), center(to).to_array()],
+                        heights: vec![net.height[i], net.height[to]],
+                        length_m: 500.,
+                        samples: 2,
+                        rise_m: 0.,
+                        area_m2: 0.,
+                        clearance: if i == 1 { vec![0.25; 2] } else { vec![0.; 2] },
+                    }),
+                    samples: 2,
+                    rise_m: 0.,
+                    width_m,
+                    capacity_m3: 0.,
+                    stored_m3: 0.,
+                    surface: None,
+                },
+            );
+        }
+        let result = net
+            .event(
+                |i| Weather {
+                    rain_kg_m2_day: if i < 2 { 50. } else { 0. },
+                    temp_c: 5.,
+                    ..Weather::default()
+                },
+                10800.,
+                sections,
+                9.81,
+            )
+            .unwrap();
+        let [a, b, c] = [0, 1, 2].map(|i| result.current(i).unwrap());
+        assert!(a.level_m[1] > 3.25);
+        assert_eq!(a.level_m[1], b.level_m[1]);
+        assert_eq!(b.level_m[1], c.level_m[0]);
+        assert_eq!(a.discharge_m3_s + b.discharge_m3_s, c.discharge_m3_s);
+        assert_eq!(result.balance.sea_m3, c.discharge_m3_s * result.seconds);
+    }
+
+    #[test]
     fn mixed_coast_weather_and_flow() {
         let recipe = Recipe {
             detail_pct: 0,
@@ -501,7 +682,19 @@ mod tests {
         }
         eprintln!("Mixed coast {crossings} wet cross-face links, {confluences} confluences, {:?}, residual {}",flow.balance,flow.balance.residual());
         assert!(crossings > 0 && confluences > 0 && flow.balance.sea_m3 > 0.);
-        let clear = terrain.runoff(&sky.without_clouds(), None).unwrap();
+        let r = flow
+            .reaches
+            .iter()
+            .find(|r| r.basin.is_none() && r.discharge_m3_s > 0.)
+            .unwrap();
+        let widths = BTreeMap::from([(r.cell, 4.)]);
+        let wet = terrain.refined_runoff(&sky, None, &widths).unwrap();
+        let bed = &wet.impoundments[&r.cell].bed;
+        let clear = terrain
+            .refined_runoff(&sky.without_clouds(), None, &widths)
+            .unwrap();
+        assert!(Arc::ptr_eq(bed, &clear.impoundments[&r.cell].bed));
+        assert!(clear.current(r.cell).is_none());
         assert_eq!(clear.balance.rain_m3, 0.);
         assert_eq!(clear.balance.sea_m3, 0.);
         assert!(clear.reaches.iter().all(|r| r.discharge_m3_s == 0.));
