@@ -133,12 +133,13 @@ impl Gorges {
         }
         g
     }
-    pub fn incision(&self, up: V, h: f64) -> f64 {
+    /// Incision and signed loose deposit from the same winning reach.
+    pub fn incision(&self, up: V, h: f64) -> (f64, f64) {
         if h <= 0. {
-            return 0.;
+            return (0., 0.);
         }
         let Some(ids) = self.bins.get(&cell(up)) else {
-            return 0.;
+            return (0., 0.);
         };
         let [x, y, z] = (up * (self.radius / self.pitch)).to_array();
         let offset = |k: f64| {
@@ -148,6 +149,7 @@ impl Gorges {
         let bend = V::new(offset(0.), offset(1.), offset(2.));
         let grain = self.noise.at(x * 28., y * 28., z * 28.);
         let mut cut: f64 = 0.;
+        let mut loose = 0.;
         for &id in ids {
             let p = &self.pieces[id];
             let delta = up - p.a;
@@ -160,8 +162,12 @@ impl Gorges {
             let s = p.start + t;
             let fade = smooth(s.min(p.end - s) / 6.);
             let shape = 0.69 * smooth((1. - d) / 0.78) + 0.31 * smooth((0.25 - d) / 0.19);
-            cut = cut.max((0.88 * h).min(p.depth) * fade * shape);
+            let depth = (0.88 * h).min(p.depth) * fade * shape;
+            if depth > cut {
+                cut = depth;
+                loose = cut * (0.38 * bell(d / 0.15) - 0.18);
+            }
         }
-        cut
+        (cut, loose)
     }
 }

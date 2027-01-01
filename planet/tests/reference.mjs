@@ -42,6 +42,12 @@ function sample(up, footprint = 0) {
     delta: g.delta,
     height: g.height,
     incision: g.incisionM,
+    uplift: g.upliftM,
+    orogen: g.orogenM,
+    subsidence: g.subsidenceM,
+    fill: g.fillM,
+    margin: g.marginM,
+    loose: g.looseM,
   })
   return g.height
 }

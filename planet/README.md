@@ -2,12 +2,34 @@
 
 The Rust `planet` provider resolves a per-body plate survey, erosion and
 gorge cuts. It samples the resulting field twice. The weather boundary
-uses the broad surface. Terrain pages add the local relief, which can move
-the waterline. Elevations are signed metres above the liquid datum.
+uses the broad surface. Terrain pages add local relief.
+Elevations are signed metres above the liquid datum.
 Coordinates use +Y north, +Z at longitude zero and +X east.
 
 This version supports mixed land and water on solid plate worlds. It
 implements the controls in [Recipe](src/lib.rs). Other geology is separate work.
+
+## Generated relief
+
+Body-derived recipes select `reliefModel: "geologic-v1"` and `detailPct: 0`.
+Inspect `observation.landforms` for the continuous Geologist layers
+(`upliftM`, `orogenM`, `subsidenceM`, `fillM`, `marginM`, `looseM`), depth
+below the drainage spill, and three dimensionless weights. The [weights](src/landforms.rs)
+are procedural estimates. The sediment weight reduces the amplitude,
+the ridge weight folds the noise toward sharp crests and the smooth floor
+weight suppresses displacement entirely at one. Filled floors can stay
+level at high elevation. These quantities describe landforms and cannot
+identify evaporites or prove that a surface is salt.
+
+Eight rotated, warped bands in body coordinates span pitches of 480 m
+down to about 1.9 m. A footprint filters the observation. Shared mesh
+vertices always use the same full field. The new model preserves the
+surveyed land/water sign at each sample and leaves submerged ground alone.
+Its suffix in the terrain ID separates cached heights from older offers.
+
+Recipes without `reliefModel` retain the earlier elevation-scaled detail
+at low `detailPct`. Positive `detailPct` selects the optional sampled
+relief, which can shift the shore. Combining it with `geologic-v1` is invalid.
 
 ## Reproduce the Mixed coast comparison
 
@@ -36,6 +58,7 @@ weights or JavaScript runtime are needed by the provider. A zero-detail
 recipe runs without this sample. Missing detail data for a nonzero
 request raises an error.
 
+Regenerate older reference data to include the six Geologist layers.
 The tests compare every drainage receiver on six 192 × 192 faces and
 every broad boundary sample on a 128 × 65 grid. Point and tile heights
 allow 0.1 mm error against Studies. Neighbouring Rust edges and

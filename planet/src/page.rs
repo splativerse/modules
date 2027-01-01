@@ -42,6 +42,9 @@ impl Recipe {
         if self.detail_pct > 0 {
             key.push_str(&format!("/relief-v1/{}", self.detail_pct));
         }
+        if self.relief_model == Some(ReliefModel::Geologic) {
+            key.push_str("/geologic-v1");
+        }
         key
     }
 }

@@ -4,6 +4,8 @@ pub mod conditions;
 mod cube;
 mod drainage;
 mod gorges;
+mod landforms;
+pub use landforms::Landforms;
 mod page;
 mod plates;
 pub use page::{Address, Page, SPAN};
@@ -68,6 +70,15 @@ pub struct Recipe {
     pub margin_pct: u8,
     pub gorge_pct: u8,
     pub detail_pct: u8,
+    /// Absent on Studies and on previously published height offers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relief_model: Option<ReliefModel>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub enum ReliefModel {
+    #[serde(rename = "geologic-v1")]
+    Geologic,
 }
 
 impl Recipe {
@@ -95,6 +106,7 @@ impl Recipe {
             margin_pct: (30. + 40. * rng.next()) as u8,
             gorge_pct: (30. + 45. * rng.next()) as u8,
             detail_pct: 0,
+            relief_model: Some(ReliefModel::Geologic),
         })
     }
 }
@@ -130,6 +142,7 @@ pub struct Terrain {
     detail: Option<relief::Detail>,
     erosion: cube::Grid,
     exposure: cube::Grid,
+    depression: cube::Grid,
     #[cfg(test)]
     survey: (Vec<f32>, Vec<i32>, Vec<f32>),
     hills: Noise,
@@ -142,6 +155,7 @@ pub struct Observation {
     pub erosion_m: f64,
     pub incision_m: f64,
     pub height_m: f64,
+    pub landforms: Landforms,
 }
 pub struct Planet;
 impl Provider for Planet {
@@ -151,6 +165,9 @@ impl Provider for Planet {
     type Output = Terrain;
     fn generate(owner: u64, source: Source) -> Result<Terrain, Invalid> {
         let p = source.recipe;
+        if p.relief_model.is_some() && p.detail_pct != 0 {
+            return Err(Invalid("select either procedural or sampled relief"));
+        }
         if !(1..100).contains(&p.coverage)
             || !(1.0..=100000.).contains(&p.radius_km)
             || !(0.01..=100.).contains(&p.peak_km)
@@ -194,6 +211,7 @@ impl Provider for Planet {
             detail,
             erosion: drainage.erosion,
             exposure: drainage.exposure,
+            depression: drainage.depression,
             #[cfg(test)]
             survey: (drainage.rock, drainage.receiver, drainage.change),
             hills: Noise::new(p.land_seed ^ 0x73df),
@@ -216,9 +234,16 @@ impl Terrain {
         {
             return Err(Invalid("terrain direction or footprint"));
         }
-        let (mut g, crust, fill) = self.broad(up);
+        let (mut g, crust) = self.broad(up);
         if let Some(detail) = &self.detail {
-            g.height_m = detail.height(up, g.height_m, &crust, fill, footprint_m);
+            g.height_m = detail.height(up, g.height_m, &crust, g.landforms.fill_m, footprint_m);
+        } else if self.recipe.relief_model == Some(ReliefModel::Geologic) && g.height_m > 0. {
+            g.height_m += g.landforms.displacement(
+                self.grit.as_ref().unwrap(),
+                up * (self.recipe.radius_km * 1000.),
+                g.height_m,
+                footprint_m,
+            );
         }
         Ok(g)
     }
@@ -242,7 +267,7 @@ impl Terrain {
             return Ok(h as f32);
         }
         let mut height = h.max(0.01);
-        if let Some(noise) = &self.grit {
+        if let (None, Some(noise)) = (self.recipe.relief_model, &self.grit) {
             let mut wavelength = 24000.;
             let mut grit = 0.;
             while wavelength >= 3. {
@@ -265,7 +290,7 @@ impl Terrain {
             (m <= 0., (m / 1000.).max(0.) as f32)
         })
     }
-    fn broad(&self, up: V) -> (Observation, plates::Crust, f64) {
+    fn broad(&self, up: V) -> (Observation, plates::Crust) {
         let p = &self.recipe;
         let [x, y, z] = up.to_array();
         let s = self.plates.crust(up);
@@ -309,7 +334,7 @@ impl Terrain {
             0.
         };
         let host = h + (uplift + orogen - subsidence + fill + margin);
-        let cut = self.gorges.incision(up, host);
+        let (cut, loose) = self.gorges.incision(up, host);
         (
             Observation {
                 plate: s.plate,
@@ -317,9 +342,19 @@ impl Terrain {
                 erosion_m: delta,
                 incision_m: cut,
                 height_m: host - cut,
+                landforms: Landforms {
+                    uplift_m: uplift,
+                    orogen_m: orogen,
+                    subsidence_m: subsidence,
+                    fill_m: fill,
+                    margin_m: margin,
+                    loose_m: fill + margin + loose,
+                    depression_m: self.depression.at(up),
+                    ..Landforms::default()
+                }
+                .classify(&s, host - cut, delta, cut),
             },
             s,
-            fill,
         )
     }
 }

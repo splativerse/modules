@@ -96,6 +96,8 @@ for seed in (704, 17305):
     assert f"(radius {radius})" in doc["scene"] and doc["ground"].endswith(f"-r{radius}")
     assert doc["terrain"]["referenceRadiusM"] == radius and doc["terrain"]["radiusExplicit"]
     assert recipe["coverage"] == round(host["sea"]["value"] * 100)
+    assert recipe["reliefModel"] == "geologic-v1" and recipe["detailPct"] == 0
+    assert field["terrain"].endswith("/geologic-v1")
     assert field["terrain"] == doc["heightSource"]["terrain"]
     grid = doc["files"]["planet.conditions"].encode()
     assert json.loads(grid)["revision"] == doc["weatherSource"] == field["revision"]

@@ -13,6 +13,7 @@ pub struct Drainage {
     pub change: Vec<f32>,
     pub erosion: cube::Grid,
     pub exposure: cube::Grid,
+    pub depression: cube::Grid,
 }
 pub fn center(i: usize) -> V {
     cube::direction(
@@ -94,7 +95,13 @@ impl Drainage {
             }
         }
         let change = transport(&rock, &spill, &receiver, &area, radius);
+        // Depth below the lowest outlet on emerged bedrock. This describes
+        // a closed basin independently of the presence of liquid or salts.
+        for (level, &bed) in spill.iter_mut().zip(&rock) {
+            *level = (*level - bed.max(0.)).max(0.);
+        }
         Ok(Self {
+            depression: cube::Grid::centered(N, &spill),
             erosion: cube::Grid::centered(N, &change),
             exposure: cube::Grid::centered(N, &exposure),
             rock,

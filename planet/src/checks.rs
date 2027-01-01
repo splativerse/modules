@@ -14,6 +14,7 @@ pub(super) fn mixed() -> Recipe {
         margin_pct: 50,
         gorge_pct: 65,
         detail_pct: 80,
+        relief_model: None,
     }
 }
 
@@ -86,7 +87,7 @@ fn compare_studies() {
         .filter(|(a, b)| **a != *b)
         .count();
     eprintln!("wet differences {different}");
-    let mut worst = [0.0f64; 4];
+    let mut worst = [0.0f64; 10];
     for s in reference["sites"].as_array().unwrap() {
         let up = serde_json::from_value(s["up"].clone()).unwrap();
         let g = terrain
@@ -98,13 +99,19 @@ fn compare_studies() {
             ("delta", g.erosion_m),
             ("incision", g.incision_m),
             ("height", g.height_m),
+            ("uplift", g.landforms.uplift_m),
+            ("orogen", g.landforms.orogen_m),
+            ("subsidence", g.landforms.subsidence_m),
+            ("fill", g.landforms.fill_m),
+            ("margin", g.landforms.margin_m),
+            ("loose", g.landforms.loose_m),
         ]) {
             let d = (value - s[key].as_f64().unwrap()).abs();
             assert!(d.is_finite());
             *err = err.max(d);
         }
     }
-    eprintln!("rock, delta, incision, height max m: {worst:?}");
+    eprintln!("rock, delta, incision, height and landform layers max m: {worst:?}");
     assert!(worst.iter().all(|&e| e < 1e-4));
     assert_eq!(different, 0);
     assert!(boundary < 1e-6);
@@ -258,4 +265,61 @@ fn every_cube_edge_and_corner_has_one_direction() {
     assert_eq!(counts.len(), 12 * 63 + 8);
     assert_eq!(counts.values().filter(|&&v| v == 3).count(), 8);
     assert_eq!(counts.values().filter(|&&v| v == 2).count(), 12 * 63);
+}
+
+#[test]
+fn regional_relief_respects_the_survey() {
+    let owner = 10964399009835241353;
+    let recipe = Recipe::from_body(owner, 3902.524, 0.66).unwrap();
+    let t = Planet::generate(owner, Source::local(recipe).unwrap()).unwrap();
+    let old = Recipe {
+        relief_model: None,
+        ..recipe
+    };
+    assert_ne!(old.terrain_id(), recipe.terrain_id());
+    assert!(!serde_json::to_string(&old).unwrap().contains("reliefModel"));
+    let conflict = Source {
+        recipe: Recipe {
+            detail_pct: 80,
+            ..recipe
+        },
+        relief: None,
+    };
+    assert!(matches!(
+        Planet::generate(owner, conflict),
+        Err(Invalid("select either procedural or sampled relief"))
+    ));
+    let mut counts = [0; 4];
+    let mut energy = [0.; 4];
+    for i in 0..16384 {
+        let y = 1. - (i as f64 + 0.5) / 8192.;
+        let r = (1. - y * y).sqrt();
+        let (s, c) = (i as f64 * 2.39996323).sin_cos();
+        let up = [s * r, y, c * r];
+        let g = t.observe(up, 0.).unwrap();
+        let h = t.observe(up, 1000.).unwrap().height_m;
+        assert_eq!(h, t.broad(V::from_array(up)).0.height_m);
+        assert_eq!(h > 0., g.height_m > 0.);
+        let done = t.ground(up).unwrap();
+        assert_eq!(done, if h <= 0. { h } else { g.height_m.max(0.01) } as f32);
+        let f = g.landforms;
+        let index = if h <= 0. || f.smooth_floor == 1. {
+            assert_eq!(g.height_m, h);
+            usize::from(h > 0.)
+        } else if f.ridge > 0.9 && f.smooth_floor < 0.1 {
+            2
+        } else {
+            3
+        };
+        energy[index] += (g.height_m - h).powi(2);
+        counts[index] += 1;
+    }
+    eprintln!("water, smooth floors, ridges, other {counts:?}");
+    assert!(counts.into_iter().all(|n| n > 0));
+    let mean_square = |i: usize| energy[i] / f64::from(counts[i]);
+    assert!(mean_square(2) > mean_square(3) && mean_square(3) > 0.);
+    for i in 0..=64 {
+        let k = i * 65536;
+        assert_eq!(t.vertex(0, 0, k, 4194304), t.vertex(4, 64, i, 64));
+    }
 }
