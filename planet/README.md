@@ -31,6 +31,225 @@ Recipes without `reliefModel` retain the earlier elevation-scaled detail
 at low `detailPct`. Positive `detailPct` selects the optional sampled
 relief, which can shift the shore. Combining it with `geologic-v1` is invalid.
 
+## Prepare terrain during an approach
+
+On Linux, select the Planet height provider and run the application with
+`--online-terrain "$STUDIES"`. Use the same Planet Lab installation as
+the offline recipe below. The producer runs at reduced CPU priority on
+at most six logical CPUs. For GPU inference add `--terrain-gpu "$PYTHON"`
+with a compatible ROCm or CUDA Torch environment and the Studies runners
+that accept a device argument. The Q8_0 file expands to float32 for
+inference. GPU jobs share the device with Ray.
+
+The first ordinary body survey queues a six-face guide. An explicit
+latitude and longitude also request a fixed 92.16 km prediction and
+then one neighbour across the closest edge. Selection uses the graph
+owner, Planet revision, body recipe and cube coordinates. The cube
+resolution scales with body radius to target 48 km cells. Subdivision
+for rendering and the weather tick leave those keys unchanged.
+A new destination supersedes speculative work. Closing the session
+stops the producer. This path currently serves eligible partial-sea
+bodies through Looks. It does not monitor free flight within Ray.
+
+The launcher reports the producer log. Set `SPLATIVERSE_TERRAIN_CACHE`
+to choose the parent directory. The default is `splativerse/planet`
+under the XDG cache directory. CPU and GPU have separate directories.
+Changing the installed scripts, model or interpreter can invalidate
+the index. Choose a fresh cache after an in-place driver or package
+upgrade. Cache generations share the storage limits below.
+
+On a new approach the provider tries the local survey, then the
+six-face guide, then ordinary geological ground. A scene pins the
+selected digest across height, placement and weather. Use
+`tool terrain-status` to see what the last approach selected and which
+fields are ready. Re-enter the location to adopt newly published terrain
+or retry after a failure. Polling the status never starts generation.
+
+The producer checks the packed digest, body recipe, shelf setting and
+guide. The guide uses Planet Lab’s snapped 8 × 6 review window. At exact
+page ties either adjacent rounding is valid. A bad index falls back even
+when it points to a valid survey of another cell on the same planet.
+Packing checks raw fields against their manifests and regenerates damaged
+inputs. Each visit has a separate request ID outside the scene recipe.
+Failed jobs stay stopped until a fresh approach.
+A missing or damaged pinned field fails replay. Adjacent predictions
+still need shared boundary ownership before live replacement is safe.
+
+Online local surveys use `fine-v2` over the same cached predictions.
+Five deterministic relief bands cover 60 m down to 2.56 m. The finer
+terms include slope-aligned grooves, elevation-dependent ledges on exposed
+beds, 72 cm grain or joints and 28 cm chips. The orientation and phase
+use the body coordinates and the local gradient of the signed field.
+The [controlled terrain patterns paper](https://doi.org/10.1111/cgf.14992)
+motivated the orientation test. The implementation uses a short directional
+filter on the existing noise field. The local grade and fan weight modulate the Geologist
+ridge, sediment and settled-floor response. Grade at or below 0.5%,
+settled floors, fan weights of at least 0.5 and signed heights at or
+below 2 m skip the bands. Those are conservative terrain heuristics.
+A mapped floodplain would need a hydrology mask. The independent
+`diffusion-v1` path below remains the unmodified reference.
+
+For prepared terrain, `planet.surface` queries up to 2 m across can
+also return `patch.siteRelief` on dry land. At the centre and eight
+directions each at 18 and 90 m, use the same full-detail ground sampler
+as the height binding. Opposite rises across a relatively open axis
+raise `shelter`. Steep local grades raise `bank` and reduce shelter.
+Both values are dimensionless in [0, 1]. This is a shape heuristic.
+A real drainage model must still establish catchment area, discharge
+and flooding. Vertex sampling never calls the placement stencil.
+
+The layered ground survey shares those observations across a fixed
+habitat cell. Lithos exposes 65–100% of its mineral-limited clast supply
+depending on bank slope. Botanist can establish a shrub on viable
+ground without an overstory. One stable root draw takes the stronger
+of terrain and crown shelter. Tree contact, other roots, debris,
+wet ground and authored clearings still constrain placement. Only
+actual crowns shed litter and deadwood. Plantae supplies the shrub
+height, stem contact and fruit variant. Inspect `wash_shelter` on
+terrain-backed shrub trials and `sheltered_by` on crown-backed trials.
+The detailed window carries these shrubs. The wider regional population
+still needs a representation of their cover.
+
+Run `python3 planet/tests/online.py` for publication, reuse, repair
+and priority tests. Run `node planet/tests/raw-cache.mjs` for raw field
+validation. The Bodies `looks-body-weather` test also checks
+the height, placement and weather bindings through both cache levels.
+
+## Manage the online terrain cache
+
+Splat and the background worker share one budget per cache root across
+all bodies, CPU and GPU runs and previous generator versions.
+`cache config` reports current values and sources. Use `get cache.limit`,
+`set cache.limit 16GiB` and `unset cache.limit` for one property.
+The same verbs work with `cache.reserve` and `cache.target`. From a shell,
+try `./splat cache get limit --json`. For a group of changes, try
+`cache set limit 16GiB reserve 24GiB target 75` or change one pair at
+a time. Whole sizes default to MiB. `cache reset limit` clears one
+setting and `cache reset` clears all three. Use `./splat cache config
+--json` from a shell for effective byte counts and saved MiB values.
+
+Each update atomically replaces `.limits.json` at the cache root.
+Workers read it at storage checks, including while deferred for space.
+Changes leave active jobs running. Use `cache prune` for immediate
+cleanup when idle. These integer environment overrides win over saved
+values in the process where they are set.
+
+| Variable | Default | Meaning |
+| --- | ---: | --- |
+| `SPLATIVERSE_TERRAIN_CACHE_MIB` | 8192 | Maximum managed storage in MiB |
+| `SPLATIVERSE_TERRAIN_FREE_MIB` | 20480 | Reserve free filesystem space in MiB |
+| `SPLATIVERSE_TERRAIN_LOW_PERCENT` | 80 | Cleanup target as a percentage of the maximum, 1–99 |
+
+Run `cache status`, `cache verify` or `cache prune` in a session. The
+shell equivalents start with `./splat cache` and also accept `--json`.
+Use the same cache root and limits in both shells. Verification reads
+packed surveys and raw field pairs. The next request repairs bad data.
+Geographic identity is checked when binding a requested cell. The
+persistent counters count detections, so repeated checks of an unchanged
+bad entry can increment damage again. The last 64 maintenance events
+are available in JSON. Pruning removes eligible data down to the target
+and can go lower to restore the free space reserve.
+
+Before a cold job the worker allows 12 MiB for a global prediction or
+32 MiB for a region, including temporary work. It checks again after
+publication. Temporary files and other applications can change free
+space during a job, so the limit can be exceeded briefly. Files
+within generator directories count toward usage. Only recognized cache
+artifacts can be evicted. Priority goes to speculative surveys, obsolete
+generations, then least recently used data. A speculative job can only
+displace other speculative surveys. If the job cannot fit, the worker
+reports `deferred` and leaves coarser or procedural terrain available.
+
+Surveys loaded in an online session stay protected until exit. New
+observer checkpoints protect their terrain across restarts. Replacing a
+checkpoint in that cache updates its pin. For an older save or an
+independently exported scene, run `./splat cache pin DIGEST` before
+pruning. Use the full 64 hexadecimal characters at the end of the
+`planet.height` terrain ID. `./splat cache unpin DIGEST` releases only
+the manual pin. Protection preserves the bytes. Replay still requires
+a compatible generator namespace, installation and scene revision.
+
+## Generate a Q8 survey
+
+The opt-in `diffusion-v1` path prepares a body-specific field before
+launch. It uses the independent [Planet Lab runner](https://github.com/splativerse/studies/tree/e282acb/planet/scripts/diffusion)
+and the [Q8_0 checkpoint conversion](https://github.com/splativerse/studies/blob/e282acb/planet/scripts/diffusion/MODELS.md).
+Supply a trusted Studies checkout with its local Python environment,
+terrain-diffusion fork and weights installed. The default model is
+`out/diffusion/terrain-q8.gguf` under that checkout. Override with
+`--model` and `--python` as needed. The loader reconstructs float32
+weights. No model, Node or Python runs inside a viewer tile job.
+
+From the modules checkout, set `BIN` to the installed Bodies bin directory
+and `STUDIES` to the reference checkout. Use a fresh output filename.
+The example reads an ordinary sterile planet with an atmosphere and a
+partial sea. The renderer and provider have no site-specific branches.
+
+```sh
+unset SPLATIVERSE_PLANET_PROFILE SPLATIVERSE_PLANET_DIFFUSION
+"$BIN/system" 9354 --with climate --with biosphere |
+  "$BIN/sample" --with=planet p6 0 0 1 0 0 p6 |
+  python3 -c 'import json,sys
+s=json.load(sys.stdin)["targets"][0]["planet.surface"]["patch"]
+print(json.dumps({k:s[k] for k in ("owner","recipe","revision","terrain")}))' > planet.height
+node planet/tools/diffusion.mjs --studies "$STUDIES" --height planet.height \
+  --site=-5.7,67.5 --shelf 20 --cache "$PWD/cache" --out coast.survey
+export SPLATIVERSE_PLANET_DIFFUSION="$PWD/coast.survey"
+export SPLATIVERSE_PLANET_PROFILE='{"body":"p6","forcing":"body","reliefModel":"diffusion-v1"}'
+```
+
+Launch the same system with the same installation and environment.
+Omit `--site` for six overlapping global faces alone. The full local
+prediction uses the centre of the Geologist review window nearest the
+requested latitude and longitude. One 1024 × 1024 field spans 92.16 km
+at 90 m spacing. Keep it fixed for all levels and views. A fresh crop can
+change a shared height. The host opens one immutable survey per profile.
+The terrain identity includes the guide frame, model digest, baked
+planes and shelf choice via the survey checksum. An incompatible recipe,
+missing file or damaged survey fails the binding.
+
+The global guide blends two predicted planes from six faces and adds
+procedural relief. The local prediction stores signed heights and
+protected fan weights. Studies routes drainage over the whole raw field.
+Planet reconstructs the residual and samples the same shore adjustment
+as the interactive lab. Zero selects the raw signed branch. The default
+20% permits up to 6 m of adjustment inside the patch, 100% up to 30 m.
+A 32-cell strip inside the field returns to the procedural reference.
+An additional 32-cell strip outside joins that reference to the global
+guide. The exterior join is an integration choice. The model's 90 m
+output has no additional subpixel landforms inside the patch.
+
+Changing the shelf percentage reuses both predictions. Keep the model,
+runtime, terrain and prediction footprint fixed for comparisons. The
+cache stores the inputs and output digest next to each float field.
+The predictions condition on plate elevations and the runner's fixed
+climate inputs. Live weather uses body forcing and the broad terrain
+boundary. Time and cloud settings cannot move the signed ground. This
+version handles one local area. Independent neighbouring predictions,
+regional hydrology reconciliation and physical sediment transport
+remain open.
+
+To compare against the independent algorithms, keep the two environment
+variables above and run the following from the modules checkout.
+
+```sh
+node planet/tests/diffusion.mjs "$STUDIES" planet.height coast.survey reference.json
+PLANET_DIFFUSION_REFERENCE="$PWD/reference.json" \
+  cargo test --locked --release -p planet compare_diffusion -- --ignored --nocapture
+```
+
+## Compare an excavated deposit
+
+A separate procedural control uses a prescribed ancient abrasion axis in
+body coordinates. For example, select
+`{"body":"p6","forcing":"body","reliefModel":{"excavated-v1":[168,29,-458]}}`
+in `SPLATIVERSE_PLANET_PROFILE`. The terrain ID includes the vector.
+Supply, uplift, erosion, closure and footprint gate a differential cut
+through existing fill. Inspect `landforms.excavation` for removed metres,
+locally retained talus metres and exposed fraction. This approximates a
+scarp and apron. Gravity, cohesion and friction still need to govern
+transfer and deposition between cells.
+
 ## Reproduce the Mixed coast comparison
 
 Use Node.js with the [Studies checkout](https://github.com/splativerse/studies/tree/e282acb91f6776d5a86b5d99fc41ed8848dd174c)
@@ -90,7 +309,7 @@ physical recipe and digest of the selected relief input.
 
 Query `planet.surface` for signed elevation. Its `patch` record carries
 the plate, bedrock, erosion, gorge incision, local wet state and terrain
-ID. The sample diameter filters the relief bands. The sampler reports
+ID. The sample diameter filters the geologic relief bands. Fixed diffusion surveys use the same signed point at every footprint. The sampler reports
 an incompatible radius separately from a different host or an
 unresolved radial direction. The standalone provider can return a 65 × 65
 page for levels 0 through 16. Observing the field in the sampler does
@@ -118,7 +337,7 @@ process launch or JSON decoding. The executable path comes from the host.
 
 Ray requests unit directions for its own tile layouts. The sampler gives
 the same final elevation at each coincident point, independent of LOD.
-At the coast, the finished surface preserves negative bed heights and
+For the procedural control, the finished surface preserves negative bed heights and
 applies the Studies 1 cm minimum on dry ground. Compare point probes with
 `probes.json` from the reference generator. Use `reference.json` for raw
 plate observations and the original footprint filters.
