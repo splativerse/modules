@@ -224,9 +224,17 @@ reverse pass keeps the proposed water level from climbing downstream.
 
 `bank.contained` counts stations with a wet centre and two dry
 shoulders. Check it against `bank.stations` before using the result.
+For a wet reach `section.span` checks the centre and both shoulders
+from this station to the next. `minBankM` measures shoulder clearance
+above water and `minDepthM` measures water above the centre bed.
+`maxSpacingM` reports the largest interval used over the reach. The
+target is 2 m, bounded by 65536 height queries including the stations.
+Inspect `containedSpans` against `checkedSpans`. Dry reaches and the
+last station have no outgoing span.
+
 A dry event leaves the same ground in place. This test leaves
 `planet.surface` unchanged. It does not prove containment between
-samples or update the regional budget for a changed channel shape.
+probes or update the regional budget for a changed channel shape.
 
 The [crossing test](#keep-a-catchment-fixed-during-travel) checks
 the water budget, traces a tributary across a rotated edge into

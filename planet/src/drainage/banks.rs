@@ -14,6 +14,7 @@ pub struct Section {
     pub cut_m: f64,
     pub level_m: Option<f64>,
     pub contained: bool,
+    pub span: Option<Span>,
     pub points: Vec<BankPoint>,
 }
 
@@ -25,6 +26,27 @@ pub struct BankPoint {
     pub original_m: f32,
     pub ground_m: f64,
     pub depth_m: f64,
+}
+
+/// Sampled evidence for the segment up to the next station. Negative
+/// bank clearance means that the proposed surface escaped a shoulder.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Span {
+    pub contained: bool,
+    pub intervals: usize,
+    pub spacing_m: f64,
+    pub min_depth_m: f64,
+    pub min_bank_m: f64,
+}
+
+fn floor(h: f32, cut: f64) -> f64 {
+    let z = h as f64;
+    if z > 0. {
+        (z - cut).max(0.01).min(z)
+    } else {
+        z
+    }
 }
 
 pub(super) struct SectionInput<'a> {
@@ -144,7 +166,7 @@ impl Terrain {
             .ok_or(Invalid("missing channel profile"))?;
         let bed = input.bed;
         let n = bed.heights.len();
-        if !(0.01..=100.).contains(&cut_m) || input.width_m > 1000. || n > 65536 / 33 {
+        if !(0.01..=100.).contains(&cut_m) || input.width_m > 1000. || n > 65536 / 36 {
             return Err(Invalid("bank section dimensions"));
         }
         let at = |i: usize| V::from_array(bed.directions[i]);
@@ -174,6 +196,26 @@ impl Terrain {
                 }
             }));
         }
+        // Batch the stations and intermediate probes in one survey walk.
+        // Limit scratch space even on large planets. Include the spacing
+        // in the report so a coarse test cannot imply metre-scale contact.
+        let profile = profiles(&inputs, cut_m).remove(&id).unwrap();
+        let mut ranges = Vec::with_capacity(n - 1);
+        let max_steps = 1 + (65536 - points.len()) / (3 * (n - 1));
+        if profile.levels.is_some() {
+            for i in 0..n - 1 {
+                let a = at(i);
+                let b = at(i + 1);
+                let length = a.distance(b) * radius;
+                let steps = ((length / 2.).ceil() as usize).clamp(2, max_steps);
+                let side = a.cross(b).normalize() * ((half + ramp) / radius);
+                ranges.push((points.len(), steps, length / steps as f64));
+                for k in 1..steps {
+                    let p = a.lerp(b, k as f64 / steps as f64).normalize();
+                    points.extend([(p - side).normalize(), p, (p + side).normalize()]);
+                }
+            }
+        }
         let heights = if let Some((_, cells)) = charts {
             self.diffusion
                 .as_ref()
@@ -186,7 +228,6 @@ impl Terrain {
                 .collect::<Result<Vec<_>, _>>()?
         };
         let mut sections = Vec::with_capacity(n);
-        let profile = profiles(&inputs, cut_m).remove(&id).unwrap();
         for station in 0..n {
             let first = station * 33;
             if heights[first + 16] != bed.heights[station] {
@@ -200,11 +241,7 @@ impl Terrain {
                 .map(|(j, &offset_m)| {
                     let h = heights[first + j];
                     let weight = 1. - smooth((offset_m.abs() - half) / ramp);
-                    let ground_m = if h > 0. {
-                        (h as f64 - cut * weight).max(0.01).min(h as f64)
-                    } else {
-                        h as f64
-                    };
+                    let ground_m = floor(h, cut * weight);
                     BankPoint {
                         up: points[first + j].to_array(),
                         original_m: h,
@@ -224,8 +261,35 @@ impl Terrain {
                 cut_m: cut,
                 level_m: level,
                 contained,
+                span: None,
                 points,
             });
+        }
+        if let Some(levels) = profile.levels {
+            for (i, (first, intervals, spacing_m)) in ranges.into_iter().enumerate() {
+                let mut min_depth_m = f64::INFINITY;
+                let mut min_bank_m = f64::INFINITY;
+                for k in 0..=intervals {
+                    let t = k as f64 / intervals as f64;
+                    let z = mix(levels[i], levels[i + 1], t);
+                    let cut = mix(profile.cuts[i], profile.cuts[i + 1], t);
+                    let [left, bed, right] = if k == 0 || k == intervals {
+                        let offset = (i + usize::from(k > 0)) * 33;
+                        [4, 16, 28].map(|j| heights[offset + j])
+                    } else {
+                        [0, 1, 2].map(|j| heights[first + 3 * (k - 1) + j])
+                    };
+                    min_depth_m = min_depth_m.min(z - floor(bed, cut));
+                    min_bank_m = min_bank_m.min(left.min(right) as f64 - z);
+                }
+                sections[i].span = Some(Span {
+                    intervals,
+                    spacing_m,
+                    min_depth_m,
+                    min_bank_m,
+                    contained: min_depth_m > 0. && min_bank_m >= 0.,
+                });
+            }
         }
         Ok(sections)
     }

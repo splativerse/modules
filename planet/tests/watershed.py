@@ -229,12 +229,20 @@ def replay(args, root):
             points = section["points"]
             print("Bank stations contained", section["from"], report["contained"], "/", report["stations"])
             assert 0 < report["contained"] < report["stations"]
+            print("Between stations", report["containedSpans"], "/", report["checkedSpans"],
+                  report["maxSpacingM"], section["span"])
+            assert report["checkedSpans"] == report["stations"]-1
+            assert 0 < report["containedSpans"] < report["checkedSpans"]
+            assert report["maxSpacingM"] <= 3.
+            span = section["span"]
+            assert span["contained"] and span["minDepthM"] > 0 and span["minBankM"] > 0
             assert section["contained"] and section["cutM"] == 3
             assert points[16]["depthM"] > 0 and points[16]["up"] == wet["current"]["directions"][170]
             assert points[16]["groundM"] == points[16]["originalM"] - 3
             assert all(p["depthM"] == 0 and p["groundM"] == p["originalM"] for p in (points[4], points[28]))
         assert left["bank"]["revision"] == clear["bank"]["revision"]
-        assert clear["bank"]["contained"] == 0
+        assert clear["bank"]["contained"] == clear["bank"]["checkedSpans"] == 0
+        assert clear["bank"]["section"]["span"] is None
         for p, q in zip(left["bank"]["section"]["points"], clear["bank"]["section"]["points"], strict=True):
             assert p["up"] == q["up"] and p["groundM"] == q["groundM"]
             assert q["depthM"] == 0

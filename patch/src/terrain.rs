@@ -353,7 +353,11 @@ fn attach_water(
             use std::fmt::Write;
             write!(&mut revision, "/{id}@{width}").unwrap();
         }
+        let spans: Vec<_> = sections.iter().filter_map(|s| s.span.as_ref()).collect();
         record["bank"] = json!({
+            "containedSpans": spans.iter().filter(|s|s.contained).count(),
+            "checkedSpans": spans.len(),
+            "maxSpacingM":spans.iter().map(|s|s.spacing_m).reduce(f64::max),
             "revision": revision, "section": section, "stations": sections.len(),
             "contained": sections.iter().filter(|s|s.contained).count(),
         });
