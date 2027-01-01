@@ -58,9 +58,10 @@ Changing the installed scripts, model or interpreter can invalidate
 the index. Choose a fresh cache after an in-place driver or package
 upgrade. Cache generations share the storage limits below.
 
-On a new approach the provider tries the local survey, then the
-six-face guide, then ordinary geological ground. A scene pins the
-selected digest across height, placement and weather. Use
+On a new approach the provider tries the local survey joined with its
+nearest neighbour, then the local survey alone, the six-face guide and
+finally ordinary geological ground. A scene pins the selected surveys
+across height, placement and weather. Use
 `tool terrain-status` to see what the last approach selected and which
 fields are ready. Re-enter the location to adopt newly published terrain
 or retry after a failure. Polling the status never starts generation.
@@ -72,8 +73,23 @@ when it points to a valid survey of another cell on the same planet.
 Packing checks raw fields against their manifests and regenerates damaged
 inputs. Each visit has a separate request ID outside the scene recipe.
 Failed jobs stay stopped until a fresh approach.
-A missing or damaged pinned field fails replay. Adjacent predictions
-still need shared boundary ownership before live replacement is safe.
+A missing or damaged pinned field fails explicit recipe replay.
+
+A `joined-v1` recipe carries both SHA-256 digests in sorted order. Each
+index must match its requested window. The two local charts must share
+the terrain recipe, model, shelf setting and global guide. Planet uses
+a smooth weight per chart axis, rising from zero at the outer taper
+to full weight 384 samples inward. Normalize the weights at the same
+body position. Combine the signed beds first and limit filtered detail
+to keep the shoreline fixed. This joins one pair. Changing the selected
+pair near a corner can still change the field. Live replacement remains
+a separate gate.
+
+To compare warm fir, wash and coast pairs from both directions, point
+`SPLATIVERSE_TERRAIN_CACHE` directly at the producer's populated
+`gpu-…` or `cpu-…` subdirectory for the test process alone. Run
+`cargo test --release -p planet cached_boundary_replay -- --ignored --nocapture`.
+This reads the existing surveys without starting the producer.
 
 Online local surveys use `fine-v2` over the same cached predictions.
 Five deterministic relief bands cover 60 m down to 2.56 m. The finer
@@ -164,8 +180,9 @@ Surveys loaded in an online session stay protected until exit. New
 observer checkpoints protect their terrain across restarts. Replacing a
 checkpoint in that cache updates its pin. For an older save or an
 independently exported scene, run `./splat cache pin DIGEST` before
-pruning. Use the full 64 hexadecimal characters at the end of the
-`planet.height` terrain ID. `./splat cache unpin DIGEST` releases only
+pruning. Use the full 64 hexadecimal characters of each digest at the end
+of the `planet.height` terrain ID. Pin both digests following `joined-v1/`
+individually for an exported pair. `./splat cache unpin DIGEST` releases only
 the manual pin. Protection preserves the bytes. Replay still requires
 a compatible generator namespace, installation and scene revision.
 

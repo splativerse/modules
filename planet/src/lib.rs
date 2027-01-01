@@ -87,6 +87,9 @@ pub enum ReliefModel {
     Diffusion,
     #[serde(rename = "prepared-v1")]
     Prepared([u8; 32]),
+    /// Sorted immutable survey digests in the same cache generation.
+    #[serde(rename = "joined-v1")]
+    Joined([[u8; 32]; 2]),
     /// Prescribed ancient abrasion axis in body coordinates, independent of the live wind.
     #[serde(rename = "excavated-v1")]
     Excavated([i16; 3]),
@@ -148,6 +151,13 @@ impl Source {
             Some(Arc::new(Diffusion::load(path)?))
         } else if let Some(ReliefModel::Prepared(digest)) = recipe.relief_model {
             Some(Arc::new(approach::prepared(digest)?))
+        } else if let Some(ReliefModel::Joined([a, b])) = recipe.relief_model {
+            if a >= b {
+                return Err(Invalid("unordered terrain join"));
+            }
+            Some(Arc::new(
+                approach::prepared(a)?.join(approach::prepared(b)?)?,
+            ))
         } else {
             None
         };
@@ -221,7 +231,7 @@ impl Provider for Planet {
         );
         if matches!(
             p.relief_model,
-            Some(ReliefModel::Diffusion | ReliefModel::Prepared(_))
+            Some(ReliefModel::Diffusion | ReliefModel::Prepared(_) | ReliefModel::Joined(_))
         ) != source.diffusion.is_some()
         {
             return Err(Invalid("diffusion survey selection"));
@@ -277,8 +287,11 @@ impl Terrain {
         let (mut g, crust) = self.broad(up);
         if let Some(field) = &self.diffusion {
             // Explicit diffusion profiles remain the exact Planet Lab control.
-            let fine = matches!(self.recipe.relief_model, Some(ReliefModel::Prepared(_)))
-                .then_some((&g.landforms, footprint_m));
+            let fine = matches!(
+                self.recipe.relief_model,
+                Some(ReliefModel::Prepared(_) | ReliefModel::Joined(_))
+            )
+            .then_some((&g.landforms, footprint_m));
             g.height_m = field.height(up, g.height_m, self.recipe.radius_km * 1000., fine, || {
                 self.original(up, g.height_m)
             });

@@ -108,20 +108,37 @@ impl Recipe {
         let Some(cache) = std::env::var_os("SPLATIVERSE_TERRAIN_CACHE") else {
             return vec![];
         };
-        ["local", "global"]
-            .into_iter()
-            .filter_map(|stage| {
-                let name = request[stage].as_str()?;
-                let digest = read_index(Path::new(&cache), name)?;
-                Some((
-                    stage,
-                    Recipe {
-                        relief_model: Some(ReliefModel::Prepared(digest)),
-                        ..self
+        let read = |stage: &str| read_index(Path::new(&cache), request[stage].as_str()?);
+        let mut candidates = vec![];
+        let mut add = |stage, model| {
+            candidates.push((
+                stage,
+                Recipe {
+                    relief_model: Some(model),
+                    ..self
+                },
+            ))
+        };
+        if let Some(local) = read("local") {
+            if let Some(neighbor) = read("neighbor").filter(|&d| d != local) {
+                // Keep the exact same recipe when approaching from either side.
+                let mut pair = [local, neighbor];
+                pair.sort();
+                add(
+                    if local < neighbor {
+                        "joined"
+                    } else {
+                        "reversed"
                     },
-                ))
-            })
-            .collect()
+                    ReliefModel::Joined(pair),
+                );
+            }
+            add("local", ReliefModel::Prepared(local));
+        }
+        if let Some(global) = read("global") {
+            add("global", ReliefModel::Prepared(global));
+        }
+        candidates
     }
 }
 
@@ -204,5 +221,89 @@ mod tests {
         assert_ne!(a["global"], p.approach(18, None)["global"]);
         assert_eq!(a["local"], at(20., 44.99998)["local"]);
         assert_eq!(at(89., 179.99)["local"], at(89., 179.98)["local"]);
+    }
+
+    #[test]
+    #[ignore = "requires a warm SPLATIVERSE_TERRAIN_CACHE namespace with both surveys at each site"]
+    fn cached_boundary_replay() {
+        for (name, owner, radius, sea, site) in [
+            ("fir", 10964399009835241353, 3902.524, 0.66, [30., -68.]),
+            (
+                "wash",
+                10964399009835241353,
+                3902.524,
+                0.66,
+                [35.75657858, -68.01558495],
+            ),
+            (
+                "coast",
+                5137668740606745166,
+                7366.724,
+                0.12,
+                [-5.6371012, 67.4764364],
+            ),
+        ] {
+            let recipe = Recipe::from_body(owner, radius, sea).unwrap();
+            let request = recipe.approach(owner, Some(site));
+            let direction = |key: &str| {
+                let [lat, lon] = serde_json::from_value::<[f64; 2]>(request[key].clone())
+                    .unwrap()
+                    .map(f64::to_radians);
+                V::new(lat.cos() * lon.sin(), lat.sin(), lat.cos() * lon.cos())
+            };
+            let at = |v: V| {
+                recipe.approach(
+                    owner,
+                    Some([v.y.asin().to_degrees(), v.x.atan2(v.z).to_degrees()]),
+                )
+            };
+            let (mut left, mut right) = (direction("site"), direction("nextSite"));
+            let across = (right - left).normalize();
+            for _ in 0..24 {
+                let mid = (left + right).normalize();
+                if at(mid)["local"] == request["local"] {
+                    left = mid;
+                } else {
+                    right = mid;
+                }
+            }
+            let (a, b) = (recipe.prepared(&at(left)), recipe.prepared(&at(right)));
+            assert!(matches!(a[0].1.relief_model, Some(ReliefModel::Joined(_))));
+            assert_eq!(a[0].1, b[0].1);
+            assert_ne!(a[1].1, b[1].1);
+            let center = (left + right).normalize();
+            let along = center.cross(across).normalize();
+            let sample = |p| {
+                let field = Planet::generate(owner, Source::local(p).unwrap()).unwrap();
+                let mut result = vec![];
+                for i in -200..=200 {
+                    for j in -1..=1 {
+                        let offset = along * (i as f64 * 90.) + across * (j as f64);
+                        let up = (center + offset / (radius * 1000.)).normalize().to_array();
+                        let h = [0., 15., 90.].map(|m| field.observe(up, m).unwrap().height_m);
+                        assert!(h
+                            .iter()
+                            .all(|x| x.is_finite() && (*x <= 0.) == (h[2] <= 0.)));
+                        result.push(h);
+                    }
+                }
+                result
+            };
+            let first = sample(a[1].1);
+            let second = sample(b[1].1);
+            let mut max_delta = 0f64;
+            let mut changed = 0;
+            for (x, y) in first.iter().zip(&second).skip(1).step_by(3) {
+                max_delta = max_delta.max((x[2] - y[2]).abs());
+                changed += usize::from((x[2] <= 0.) != (y[2] <= 0.));
+            }
+            let joined = sample(a[0].1);
+            assert_eq!(joined, sample(b[0].1));
+            let step = joined
+                .chunks_exact(3)
+                .map(|h| (h[0][2] - h[2][2]).abs())
+                .fold(0f64, f64::max);
+            eprintln!("{name}: original max delta {max_delta:.3} m, wet disagreements {changed}/401, replay exact, max joined 2 m step {step:.3} m");
+        }
     }
 }

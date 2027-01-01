@@ -220,6 +220,24 @@ class Predictions(unittest.TestCase):
             api(root, "unpin", other)
             self.assertGreater(api(root, "prune")["details"]["releasedBytes"], 0)
 
+    def test_joined_checkpoint_protects_both_members(self):
+        self.serve()
+        root = self.folder.parent
+        pair = [(self.folder / self.request[k]).read_text() for k in ("local", "neighbor")]
+        saved = root / ".saved" / ("4"*64)
+        saved.parent.mkdir()
+        saved.write_text("/".join(pair))
+        with patch.dict(os.environ, SPLATIVERSE_TERRAIN_CACHE_MIB="2"):
+            producer.store.command(root, "prune")
+            self.assertTrue(all((self.folder / (d + ".survey")).exists() for d in pair))
+            saved.write_text(pair[0] + "/bad")
+            with self.assertRaisesRegex(ValueError, "Eviction suspended"):
+                producer.store.command(root, "prune")
+            saved.write_text(pair[1])
+            producer.store.command(root, "prune")
+            self.assertFalse((self.folder / (pair[0] + ".survey")).exists())
+            self.assertTrue((self.folder / (pair[1] + ".survey")).exists())
+
     def test_eviction_order_across_generations(self):
         root = self.folder.parent
         old = root / ("cpu-" + "b"*20)

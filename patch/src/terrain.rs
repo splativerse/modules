@@ -78,14 +78,19 @@ pub fn sample(owner: u64, q: Query) -> Result<Value, Invalid> {
             .prepared(request)
             .into_iter()
             .find_map(|(stage, candidate)| {
-                let guides: Vec<[f64; 3]> = if stage == "local" {
-                    serde_json::from_value(request["localGuides"].clone()).ok()?
-                } else {
-                    vec![]
-                };
+                let guides =
+                    |key: &str| serde_json::from_value::<Vec<[f64; 3]>>(request[key].clone()).ok();
                 let t = resolve(owner, candidate).ok()?;
-                t.matches_footprint(&guides)
-                    .then_some((stage, candidate, t))
+                let valid = match stage {
+                    "joined" => t.matches_join(&guides("localGuides")?, &guides("neighborGuides")?),
+                    "reversed" => {
+                        t.matches_join(&guides("neighborGuides")?, &guides("localGuides")?)
+                    }
+                    "local" => t.matches_footprint(&guides("localGuides")?),
+                    "global" => t.matches_footprint(&[]),
+                    _ => false,
+                };
+                valid.then_some((stage, candidate, t))
             })
     });
     let (selected, terrain) = if let Some((stage, candidate, t)) = prepared {
@@ -103,9 +108,22 @@ pub fn sample(owner: u64, q: Query) -> Result<Value, Invalid> {
             .as_nanos();
         let visit = format!("{}-{stamp}", std::process::id());
         request["requestId"] = json!(visit);
-        request["selected"] = json!(selected);
-        if selected != "procedural" {
-            request["selectedDigest"] = json!(terrain.id().rsplit('/').next());
+        if matches!(selected, "joined" | "reversed") {
+            let (first, second) = terrain.id().rsplit_once('/').unwrap();
+            let first = first.rsplit('/').next().unwrap();
+            let (local, neighbor) = if selected == "joined" {
+                (first, second)
+            } else {
+                (second, first)
+            };
+            request["selected"] = json!("joined");
+            request["selectedDigest"] = json!(local);
+            request["neighborDigest"] = json!(neighbor);
+        } else {
+            request["selected"] = json!(selected);
+            if selected != "procedural" {
+                request["selectedDigest"] = json!(terrain.id().rsplit('/').next());
+            }
         }
         let tmp = root.join(format!("request-{visit}"));
         if let Err(error) = std::fs::write(&tmp, request.to_string())

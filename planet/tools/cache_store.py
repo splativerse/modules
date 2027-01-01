@@ -169,10 +169,11 @@ def pins(root, clean=False):
     for path in children(root / '.saved'):
         if KEY.fullmatch(path.name) and path.is_file():
             with path.open('rb') as f:
-                value = f.read(65)
-            if len(value) != 64 or not KEY.fullmatch(value.decode('ascii')):
+                # A checkpoint atomically pins one field or both joined fields.
+                value = f.read(130)
+            if not re.fullmatch(rb'[0-9a-f]{64}(?:/[0-9a-f]{64})?', value):
                 raise ValueError('Invalid saved terrain pin. Eviction suspended.')
-            protected.add(value.decode('ascii'))
+            protected.update(value.decode('ascii').split('/'))
     for folder in children(root / '.live'):
         if not re.fullmatch('[0-9a-f]{32}', folder.name) or not folder.is_dir():
             continue

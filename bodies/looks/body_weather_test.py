@@ -200,10 +200,10 @@ def check_approach(rows, control, caps=forms):
 
         def publish(stage):
             height = request["height"]
-            x, y, z = request["localGuides"][0]
+            x, y, z = request["neighborGuides" if stage == "neighbor" else "localGuides"][0]
             a, b = math.asin(y), math.atan2(x, z)
             sa, ca, sb, cb = math.sin(a), math.cos(a), math.sin(b), math.cos(b)
-            axes = [[cb,0,-sb], [-sa*sb,ca,-sa*cb], [ca*sb,sa,ca*cb]] if stage == "local" else None
+            axes = [[cb,0,-sb], [-sa*sb,ca,-sa*cb], [ca*sb,sa,ca*cb]] if stage != "global" else None
             meta = dict(version=1, terrainId=height["terrain"].split("/", 3)[3].removesuffix("/geologic-v1"),
                         seed=height["recipe"]["landSeed"], axes=axes, modelSha256="a"*64, shelfPct=20 if axes else 0)
             data = json.dumps(meta).encode() + b"\n" + bytes(4*(12*128**2 + (2*1024**2 if axes else 0)))
@@ -213,8 +213,13 @@ def check_approach(rows, control, caps=forms):
             (cache / request[stage]).write_text(digest.hexdigest())
             result = render(rows, caps)
             offer = json.loads(result["files"]["planet.height"])
-            assert offer["terrain"].endswith("/diffusion-v1/fine-v2/" + digest.hexdigest())
-            assert bytes(offer["recipe"]["reliefModel"]["prepared-v1"]) == digest.digest()
+            if stage == "neighbor":
+                pair = sorted([local.stem, path.stem])
+                assert offer["terrain"].endswith("/joined-v1/" + "/".join(pair))
+                assert [bytes(d).hex() for d in offer["recipe"]["reliefModel"]["joined-v1"]] == pair
+            else:
+                assert offer["terrain"].endswith("/diffusion-v1/fine-v2/" + digest.hexdigest())
+                assert bytes(offer["recipe"]["reliefModel"]["prepared-v1"]) == digest.digest()
             assert "planet.conditions" in result["files"]
             replay = dict(env, SPLATIVERSE_PLANET_PROFILE=json.dumps(dict(body="p2", recipe=offer["recipe"])))
             inspected = json.loads(subprocess.check_output(
@@ -234,6 +239,11 @@ def check_approach(rows, control, caps=forms):
         assert request["selected"] == "procedural"
         assert selection()["requestId"] != request["requestId"]
         assert selection()["selected"] == "local" and selection()["selectedDigest"] == local.stem
+        other, joined = publish("neighbor")
+        assert selection()["selected"] == "joined" and selection()["neighborDigest"] == other.stem
+        assert selection()["selectedDigest"] == local.stem and render(rows, caps) == joined
+        other.write_bytes(b"damaged")
+        assert render(rows, caps) == detailed
         (cache / request["local"]).write_text(globe.stem)
         assert render(rows, caps) == coarse and selection()["selected"] == "global"
         (cache / request["global"]).write_text(local.stem)

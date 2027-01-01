@@ -24,6 +24,7 @@ pub struct Diffusion {
     pub(super) digest: String,
     planes: Vec<f32>,
     noise: Noise,
+    neighbor: Option<Box<Diffusion>>,
 }
 
 impl Terrain {
@@ -33,19 +34,49 @@ impl Terrain {
         let Some(field) = &self.diffusion else {
             return false;
         };
-        match field.header.axes {
-            None => guides.is_empty() && field.header.shelf_pct == 0,
+        field.matches(guides)
+    }
+
+    pub fn matches_join(&self, guides: &[[f64; 3]], neighbor: &[[f64; 3]]) -> bool {
+        self.diffusion.as_ref().is_some_and(|field| {
+            field.matches(guides) && field.neighbor.as_ref().is_some_and(|b| b.matches(neighbor))
+        })
+    }
+}
+
+impl Diffusion {
+    fn matches(&self, guides: &[[f64; 3]]) -> bool {
+        match self.header.axes {
+            None => guides.is_empty() && self.header.shelf_pct == 0,
             Some(axes) => {
-                field.header.shelf_pct == 20
+                self.header.shelf_pct == 20
                     && guides
                         .iter()
                         .any(|up| axes[2].iter().zip(up).all(|(x, y)| (x - y).abs() < 1e-9))
             }
         }
     }
-}
 
-impl Diffusion {
+    // A pair must agree everywhere outside its two local footprints.
+    pub(super) fn join(mut self, other: Self) -> Result<Self, Invalid> {
+        if self.digest >= other.digest
+            || self.neighbor.is_some()
+            || other.neighbor.is_some()
+            || self.header.axes.is_none()
+            || other.header.axes.is_none()
+            || self.header.axes == other.header.axes
+            || self.header.seed != other.header.seed
+            || self.header.terrain_id != other.header.terrain_id
+            || self.header.model_sha256 != other.header.model_sha256
+            || self.header.shelf_pct != other.header.shelf_pct
+            || self.planes[..CUBE] != other.planes[..CUBE]
+        {
+            return Err(Invalid("incompatible diffusion surveys"));
+        }
+        self.neighbor = Some(Box::new(other));
+        Ok(self)
+    }
+
     pub fn load(path: impl AsRef<std::path::Path>) -> Result<Self, Invalid> {
         let mut bytes = Vec::new();
         let limit = 4 * (CUBE + 2 * LOCAL) + 4096 + 32;
@@ -105,9 +136,11 @@ impl Diffusion {
             let raw = &planes[CUBE..CUBE + LOCAL];
             let base = blur(&blur(&blur(&blur(raw))));
             let residual: Vec<_> = raw.iter().zip(base).map(|(a, b)| a - b).collect();
+            planes.reserve_exact(LOCAL);
             planes.extend(residual);
         }
         Ok(Self {
+            neighbor: None,
             noise: Noise::new(header.seed ^ 0x74c1ab),
             header,
             digest: format!("{digest:x}"),
@@ -122,6 +155,10 @@ impl Diffusion {
         }
         id.push('/');
         id.push_str(&self.digest);
+        if let Some(other) = &self.neighbor {
+            id.push('/');
+            id.push_str(&other.digest);
+        }
         Ok(())
     }
 
@@ -179,14 +216,59 @@ impl Diffusion {
         fine: Option<(&Landforms, f64)>,
         procedural: impl FnOnce() -> f64,
     ) -> f64 {
+        let Some(other) = &self.neighbor else {
+            return self.single_height(up, broad, radius, fine, procedural).1;
+        };
+        // Each chart tapers back to the same guide at -32 pixels. Ease
+        // each axis independently so the diagonal carries no crease.
+        let weight = |field: &Self| {
+            let [x, y, z] = field.header.axes.unwrap().map(|a| up.dot(V::from_array(a)));
+            if z <= 0. {
+                return 0.;
+            }
+            let along = |t: f64| smooth((543.5 - t.abs().atan2(z) * (radius / 90.)) / 384.);
+            along(x) * along(y)
+        };
+        let (a, b) = (weight(self), weight(other));
+        if b == 0. {
+            return self.single_height(up, broad, radius, fine, procedural).1;
+        }
+        if a == 0. {
+            return other.single_height(up, broad, radius, fine, procedural).1;
+        }
+        let original = std::cell::LazyCell::new(procedural);
+        let sample = |field: &Self| field.single_height(up, broad, radius, fine, || *original);
+        let (bed_a, height_a) = sample(self);
+        let (bed_b, height_b) = sample(other);
+        let t = b / (a + b);
+        let bed = mix(bed_a, bed_b, t);
+        // When the two predictions disagree about the shore, fine dry
+        // detail must never emerge through the submerged joined bed.
+        if bed <= 2. {
+            return bed;
+        }
+        let detail = mix(height_a - bed_a, height_b - bed_b, t);
+        bed + detail.clamp(-0.5 * (bed - 2.), 0.5 * (bed - 2.))
+    }
+
+    // Return the signed bed and its filtered height from one chart lookup.
+    fn single_height(
+        &self,
+        up: V,
+        broad: f64,
+        radius: f64,
+        fine: Option<(&Landforms, f64)>,
+        procedural: impl FnOnce() -> f64,
+    ) -> (f64, f64) {
+        let flat = |h| (h, h);
         let roughness = fine.map_or(1., |(forms, _)| 1. - forms.smooth_floor);
         let original = || self.regional(up, broad, radius, roughness) as f32 as f64;
         let Some(axes) = self.header.axes else {
-            return original();
+            return flat(original());
         };
         let [x, y, z] = axes.map(|a| up.dot(V::from_array(a)));
         if z <= 0. {
-            return original();
+            return flat(original());
         }
         let u = x.atan2(z) * (radius / 90.) + 511.5;
         let v = (-y).atan2(z) * (radius / 90.) + 511.5;
@@ -194,7 +276,7 @@ impl Diffusion {
         // Outside the prediction, return smoothly from the Lab's procedural
         // reference to the shared six-face guide over a second 32-cell strip.
         if edge <= -32. {
-            return original();
+            return flat(original());
         }
         if edge <= 0. {
             let reference = if broad <= 0. {
@@ -202,7 +284,11 @@ impl Diffusion {
             } else {
                 procedural().max(0.01)
             };
-            return mix(reference as f32 as f64, original(), smooth(-edge / 32.));
+            return flat(mix(
+                reference as f32 as f64,
+                original(),
+                smooth(-edge / 32.),
+            ));
         }
         let k = CUBE + u as usize + 1024 * v as usize;
         let sample = |i: usize| {
@@ -217,16 +303,16 @@ impl Diffusion {
         // sample boundaries. The edge taper leaves room for both neighbours.
         let finish = |h: f64| {
             let Some((forms, footprint)) = fine else {
-                return h;
+                return flat(h);
             };
             if h <= 2. || edge <= 1. || weight >= 0.5 || footprint >= 90. || roughness <= 0. {
-                return h;
+                return flat(h);
             }
             let dx = sample(k + 1) - sample(k - 1);
             let dy = sample(k + 1024) - sample(k - 1024);
             let grade = dx.hypot(dy) / 180.;
             if grade <= 0.005 {
-                return h;
+                return flat(h);
             }
             let gain = smooth((grade - 0.005) / 0.045)
                 * smooth((edge - 1.) / 31.)
@@ -238,7 +324,10 @@ impl Diffusion {
             let fall = ((centre * x - east * z) * (dx / (x * x + z * z))
                 + (north * z - centre * y) * (dy / (y * y + z * z)))
                 .normalize();
-            h + gain * forms.fine(&self.noise, up * radius, h, footprint, grade, fall)
+            (
+                h,
+                h + gain * forms.fine(&self.noise, up * radius, h, footprint, grade, fall),
+            )
         };
         if edge >= 32. && (weight == 0. || pct == 0.) {
             return finish(raw);
@@ -336,6 +425,61 @@ mod tests {
         }
         field.planes[CUBE + LOCAL..CUBE + 2 * LOCAL].fill(1.);
         assert_eq!(at(&field, 0., 0., 0.), reference);
+    }
+
+    #[test]
+    fn conflicting_shores_and_chart_edges() {
+        let bytes = fixture(crate::checks::mixed());
+        let radius = 6371000.;
+        let chart = |offset: f64, level: f32, id: &str| {
+            let mut field = Diffusion::decode(&bytes).unwrap();
+            field.digest = id.to_string();
+            let (s, c) = (offset / radius).sin_cos();
+            field.header.axes = Some([[c, 0., -s], [0., 1., 0.], [s, 0., c]]);
+            field.planes[CUBE + LOCAL..CUBE + 2 * LOCAL].fill(0.);
+            for row in field.planes[CUBE..CUBE + LOCAL].chunks_exact_mut(1024) {
+                for (i, h) in row.iter_mut().enumerate() {
+                    *h = level + (i as f32 - 511.5);
+                }
+            }
+            field
+        };
+        let left = chart(-24000., -300., "a");
+        let right = chart(24000., 300., "b");
+        let pair = left.join(right).unwrap();
+        let forms = Landforms {
+            ridge: 1.,
+            ..Landforms::default()
+        };
+        let height = |x: f64, width| {
+            let (s, c) = (x / radius).sin_cos();
+            pair.height(
+                V::new(s, 0., c),
+                100.,
+                radius,
+                Some((&forms, width)),
+                || 100.,
+            )
+        };
+        assert!(height(-1000., 0.) < 0. && height(1000., 0.) > 0.);
+        for x in -1000..=1000 {
+            let h = height(x as f64, 90.);
+            let fine = height(x as f64, 0.);
+            assert_eq!(h <= 0., fine <= 0.);
+            if h <= 2. {
+                assert_eq!(h, fine);
+            }
+        }
+        for x in [0., 543.5 * 90. - 24000., 543.5 * 90. + 24000.] {
+            for sign in [-1., 1.] {
+                let at = |dx| height(sign * x + dx, 90.);
+                assert!((at(0.001) - at(-0.001)).abs() < 0.001);
+                assert!((at(0.1) + at(-0.1) - 2. * at(0.)).abs() < 0.001);
+            }
+        }
+        let mut wrong = chart(24000., 300., "b");
+        wrong.planes[0] += 1.;
+        assert!(chart(-24000., -300., "a").join(wrong).is_err());
     }
 
     #[test]

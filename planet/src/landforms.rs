@@ -201,7 +201,10 @@ impl Terrain {
     /// One fixed stencil per habitat survey, independent of the view filter.
     /// Use body directions so adjacent charts agree on support across edges.
     pub fn site_relief(&self, direction: [f64; 3]) -> Result<Option<SiteRelief>, Invalid> {
-        if !matches!(self.recipe.relief_model, Some(ReliefModel::Prepared(_))) {
+        if !matches!(
+            self.recipe.relief_model,
+            Some(ReliefModel::Prepared(_) | ReliefModel::Joined(_))
+        ) {
             return Ok(None);
         }
         let h = f64::from(self.ground(direction)?);
