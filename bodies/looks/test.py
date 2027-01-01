@@ -232,7 +232,9 @@ for body, place in (("p12", "globe"), ("p4", "moons"), ("p4", "orbit")):
 with tempfile.TemporaryDirectory() as folder:
     planet_dir = Path(folder) / "planet"
     planet_dir.mkdir()
-    (planet_dir / "continents.scene").write_text((Path(SCENES) / "planet/continents.scene").read_text())
+    base = Path(SCENES) / "planet/continents.inc"
+    stock = planet_dir / "continents.scene"
+    stock.write_bytes((base if base.exists() else base.with_suffix(".scene")).read_bytes())
     def resource(body, place, capabilities=spatial):
         result, = looks("--scenes", folder, "--ray-forms", capabilities, "--place", place, body)
         return result["scene"]
@@ -260,6 +262,13 @@ with tempfile.TemporaryDirectory() as folder:
         return looks("--scenes", folder, "--ray-forms", capabilities, "--place", place,
                      "p12", given="\n".join(map(json.dumps, catalog)))[0]
 
+    # A climate scalar is not an Atmos field. Partial builds must remain
+    # usable, with an explicit clear preview on field-aware renderers.
+    wet = {"cloud": {"value": .43}}
+    preview = profiled(wet, "planet sea cloud-field-v1 cover-zero")
+    assert "(cover 0)" in preview["scene"] and "(weather " not in preview["scene"]
+    assert "No supported cloud field" in " ".join(preview["said"])
+    assert "(weather fair) (cover 0.43)" in profiled(wet, "planet sea cover-zero")["scene"]
     original = profiled({})
     inhabited = profiled({"biosphere": {"value": "established"}})
     assert original["scene"] == inhabited["scene"] and "(bare " not in original["scene"]
@@ -273,7 +282,13 @@ with tempfile.TemporaryDirectory() as folder:
         assert ("sterile" if properties == sterile else "unknown") in " ".join(result["said"])
     assert "exclude preview vegetation" in profiled(sterile, "planet sea")["refused"]
     assert "(ground off)" in profiled(sterile, "planet ground\ndistant light\nfar-lights", "globe")["scene"]
-    stock = planet_dir / "continents.scene"
+    # The standalone example can prescribe an entirely unrelated sky.
+    orbit = resource("p4", "orbit")
+    standalone = stock
+    stock = standalone.rename(planet_dir / "continents.inc")
+    standalone.write_text('(include "continents.inc")\n(include "example-sky.inc")\n')
+    assert profiled({})["scene"] == original["scene"]
+    assert resource("p4", "orbit") == orbit
     stock.write_text(stock.read_text().replace(' (snow "earth.snow")', ''))
     assert "(bare " in profiled(sterile)["scene"]
 

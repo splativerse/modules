@@ -94,6 +94,8 @@ with tempfile.TemporaryDirectory() as cache:
         fallback = visit(data="\n".join(map(json.dumps, rows)).encode())
         assert not fallback["terrain"]["radiusExplicit"] and fallback["terrain"]["referenceRadiusM"] == earth
     scene = Path("planet/continents.scene")
+    if (Path(scenes)/scene.with_suffix(".inc")).exists():
+        scene = scene.with_suffix(".inc")
     (Path(cache)/scene.parent).mkdir()
     (Path(cache)/scene).write_text((Path(scenes)/scene).read_text() + "\n(clear (box 0 0 1 1))\n")
     assert not visit(folder=cache)["terrain"]["radiusExplicit"]

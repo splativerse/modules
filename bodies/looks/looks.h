@@ -11,6 +11,9 @@
 #include <vector>
 namespace sky { struct Snapshot; }
 namespace looks {
+// Generated bodies use the neutral template even when a standalone sky is installed.
+QString planetTemplate(const QString& scenes);
+
 // Where the camera stands for a place that somebody chose, in degrees. No scene
 // knows how high the ground is there, only Ray does.
 struct Stand {
@@ -47,7 +50,7 @@ Survey heightSource(const QJsonArray& bodies, const QJsonObject& kept, const QJs
 struct Wish {
     int surveyRadiusM = 0;
     bool surveyStream = false; // worker uses measurements of this signed surface
-    bool omitUnsupportedClouds = false; // provider declined the atmosphere
+    bool omitUnsupportedClouds = false; // use a clear preview when no field is bound
     int surveySeaPercent = 0;
     QString weatherRevision;
     QString heightRevision; // SHA-256 of the signed height provider snapshot

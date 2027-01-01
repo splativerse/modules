@@ -85,7 +85,7 @@ int main(int, char** argv) {
     const auto earth = looks::scene(system(5772, 109.1, 1, 1), "p1", scenes);
     const auto e = read(earth.text);
     check(earth.refused.isEmpty(), "the Earth gets a scene");
-    QFile own(scenes + "/planet/continents.scene");
+    QFile own(looks::planetTemplate(scenes));
     check(own.open(QIODevice::ReadOnly), "the scene of Ray");
     const auto its = QString::fromUtf8(own.readAll());
     check(alike(aboveAir(earth.text), aboveAir(its)) && near(e.strength, 3.6) && near(e.size, .27), "the Earth's light is that of continents.scene");
@@ -535,7 +535,7 @@ int main(int, char** argv) {
     // A Ray that reads such tables has one in its own scene.
     QTemporaryDir other;
     QDir(other.path()).mkdir("planet");
-    QFile from(scenes + "/planet/continents.scene"), to(other.filePath("planet/continents.scene"));
+    QFile from(looks::planetTemplate(scenes)), to(other.filePath("planet/continents.scene"));
     check(from.open(QIODevice::ReadOnly) && to.open(QIODevice::WriteOnly), "a folder of scenes");
     auto text = QString::fromUtf8(from.readAll()).remove(QRegularExpression(R"re( \(snow "[^"]+"\))re"));
     to.write(text.toUtf8()), to.close();

@@ -30,7 +30,7 @@ the best view. Use the supplied `focusFrame.reference.axes` to compare
 directions across scenes. The displayed meridian alone includes the
 viewpoint's rotation.
 
-`--scenes` names the folder `scenes` shipped with the selected Ray. The adapter starts from `planet/continents.scene`. When the scene explicitly sets `(ground off)`, the adapter uses `planet/frame.inc` if available to load the same camera and flight settings without reading terrain meshes. When the adapter emits `(bare …)`, it selects `planet/bare.inc` only if the renderer advertises that include and the file exists. This keeps terrain and ground materials while leaving out plant meshes. Vegetated scenes and older resource sets continue to use `planet/plants.inc`.
+`--scenes` names the folder `scenes` shipped with the selected Ray. The adapter starts from `planet/continents.inc`. The standalone `planet/continents.scene` adds its own sky. Older resource sets without the include use their original `continents.scene` template. When the scene explicitly sets `(ground off)`, the adapter uses `planet/frame.inc` if available to load the same camera and flight settings without reading terrain meshes. When the adapter emits `(bare …)`, it selects `planet/bare.inc` only if the renderer advertises that include and the file exists. This keeps terrain and ground materials while leaving out plant meshes. Vegetated scenes and older resource sets continue to use `planet/plants.inc`.
 
 - **`--ray-forms FORMS`** takes the output of `ray --forms`. Use it with `--schema` to inspect the [registered adapters](../modules/README.md) without loading a system. For a local surface, `said` reports when Ray uses default gravity or cannot apply a stated wind observation. A speed of zero requests calm conditions. An absent observation requests no wind change.
 - **`--can sky,bare,air,toward`** is the older alternative. It selects other bodies and stars, ground of one color with a frozen sea, a planet without air, and a sun that stands along the axes of the planet. `ray --forms` tells.
@@ -38,11 +38,11 @@ viewpoint's rotation.
 - **`--at LATITUDE,LONGITUDE`** wishes for any place on the ground, or with `,orbit` high above it. The answer then has a **`stand`**: the planet as Ray names it in its addresses, the place, the heading and the pitch in degrees, and the height in meters, or none for on the ground. The scene has a viewpoint `there` near it.
 - **`--plate PROGRAM --maps FOLDER`** draws maps of the bodies in the sky into that folder. A map that is there is not drawn again.
 
-**Snow:** the climate of the body is worked out again from the values that were read, and gives the share of the year under snow by latitude and height as a table of plain numbers, `body.snow`. This happens only with a Ray whose own `continents.scene` names such a table. Snow cover and sea phase are separate. The forest gives way where snow lies all year.
+**Snow:** the climate of the body is worked out again from the values that were read, and gives the share of the year under snow by latitude and height as a table of plain numbers, `body.snow`. This happens only with a Ray whose planet template names such a table. Snow cover and sea phase are separate. The forest gives way where snow lies all year.
 
 - **Color and strength** follow from the temperature of the star after Planck, at three wavelengths, and from the light that reaches the body. A cool star sends much of its light as infrared, so less of it can be seen.
 - **Size** follows from the radius of the star and the distance.
-- At the Earth's values color, strength and size are those of the sun in `planet/continents.scene`, which is low and a little warm.
+- At the Earth's values color, strength and size are those of the sun in the planet template, which is low and a little warm.
 - **Where it stands** follows from the orbit, the lean of the axis, and what the orbits tab makes up ([places.h](../system/places.h)). That fixes the latitude over which it stands. No data say how far the body has turned, so the hour is chosen: the morning when the sun stands 10.4 degrees high at the coast, or a little later or earlier, see [below](#one-star-at-every-hour). The view there turns so that the sun is in it. The place in orbit moves along its latitude until the ground below has light. For any other place in the wish (`at`) the hour is the morning there by the same heights, and `stand` says where the camera belongs and where it looks. A scene does not know the height of the ground, so `stand` leaves that to Ray.
 - Light below .02 and above 4 times that of the Earth is drawn at these limits, and the disc at most 5 degrees in radius. They are chosen by eye.
 
@@ -669,8 +669,12 @@ an automatic request, `weatherFallback` records its reason. With
 climate fraction that the preview cannot represent. A vacuum keeps
 `air 0`. An explicit request for an unavailable survey fails.
 
-The compatibility path uses scalar `cloud` when a native survey is
-disabled or lacks renderer support. Positive coverage is limited to
+When Ray advertises both `cloud-field-v1` and `cover-zero`, a partial
+installation or terrain-only survey without a cloud field also gives
+a clear preview. Inspect `said` for any omitted positive fraction.
+
+The compatibility path for earlier renderers uses scalar `cloud` when
+the survey is disabled or lacks renderer support. Positive coverage is limited to
 0.05–0.95. With `cover-zero`, a zero or unknown value suppresses clouds
 and the notice distinguishes the two. Older renderers retain the
 terrain template's fallback when coverage is unknown.
@@ -1076,7 +1080,7 @@ only when Ray confirms both slots on a completed frame. The graph's
 
 ## One star at every hour
 
-Ray reads the color, the strength and the `ambient` of a sun as the light on the ground where the scene starts, at the height that the sun has there, and works out from that what is above the air and elsewhere. The numbers of `continents.scene` hold for a sun 31 degrees high. With the same numbers and a sun 8 degrees high the clouds were lavender from orbit. So [air.h](air.h) carries them to the height of the hour, with the numbers of Ray's own air.
+Ray reads the color, the strength and the `ambient` of a sun as the light on the ground where the scene starts, at the height that the sun has there, and works out from that what is above the air and elsewhere. The numbers of the planet template hold for a sun 31 degrees high. With the same numbers and a sun 8 degrees high the clouds were lavender from orbit. So [air.h](air.h) carries them to the height of the hour, with the numbers of Ray's own air.
 
 That is exact for the sun. The sky has one number and no color, so below a low sun it would come out much too blue, or a forest much too dark. The hour therefore stays away from those at which the sun stands between 1 and 15 degrees high at the start: it moves to the nearest other one, and the words say how high the sun is then. The night keeps its hour. A Ray whose `--forms` name `toward` for `sun` takes the way to the sun along the axes of its planet, and counts the numbers for a sun 30 degrees high wherever the scene starts. It needs neither, and gets the hour that was meant.
 

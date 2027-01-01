@@ -48,7 +48,7 @@ struct Frame {
     places::Vec fromMiddle(const places::Vec& scene) const { return back({scene[0], scene[1] + radius, scene[2]}); }
     places::Vec inScene(const places::Vec& middle) const { const auto v = of(middle); return {v[0], v[1] - radius, v[2]}; }
 };
-// Where continents.scene starts, by Planet::home() for seed 1 with plates and its usual sea,
+// Where the planet template starts, by Planet::home() for seed 1 with plates and its usual sea,
 // and where a planet without a sea does, which is the same for all of them.
 const Frame coasts({0.40937784221710832, 0.48944256043099349, 0.76997127371118057}), mountains({-803315, 4401634, 4535646});
 sky::Spot spotOf(const places::Vec& middle) { const auto u = places::unit(middle); return {std::asin(u[1]), std::atan2(u[0], u[2])}; }
@@ -369,9 +369,9 @@ bool stellarOptics(const QJsonObject& star) {
     };
     return valid("temperature","K") && valid("radius","earth") && valid("luminosity","sun");
 }
-// The sun of continents.scene is the Sun at the Earth, low and a little warm. This makes it
+// The sun of the planet template is the Sun at the Earth, low and a little warm. This makes it
 // the star, which stands `toward` there, along the axes of the planet.
-const char* const noSun = "The sun in continents.scene is written in another way than looks knows.";
+const char* const noSun = "The sun in the planet template is written in another way than looks knows.";
 struct SunBinding {
     air::Light reference;
     QJsonArray color;
@@ -534,6 +534,12 @@ QStringList looks::places(const QString& text) {
     return names << "home";
 }
 
+QString looks::planetTemplate(const QString& scenes) {
+    const auto base = scenes + "/planet/continents";
+    // Earlier resource sets used the standalone scene as the template.
+    return base + (QFile::exists(base + ".inc") ? ".inc" : ".scene");
+}
+
 looks::Scene looks::scene(const QJsonArray& bodies, const QString& id, const QString& scenes, const Wish& wish) {
     const auto body = find(bodies, id);
     if (body.isEmpty()) return {{}, {}, {}, {}, {}, "There is no " + id + "."};
@@ -573,7 +579,7 @@ looks::Scene looks::scene(const QJsonArray& bodies, const QString& id, const QSt
     }
     if (!light.known) return {{}, {}, {}, {}, {}, "Nothing says how much light reaches " + id + "."};
 
-    QFile file(scenes + "/planet/continents.scene");
+    QFile file(planetTemplate(scenes));
     if (!file.open(QIODevice::ReadOnly)) return {{}, {}, {}, {}, {}, "Cannot read " + file.fileName() + "."};
     auto text = QString::fromUtf8(file.readAll());
     // Older Ray resource sets supply frame defaults and all meshes together.
@@ -594,7 +600,7 @@ looks::Scene looks::scene(const QJsonArray& bodies, const QString& id, const QSt
         if (wish.space) {
             static const QRegularExpression planetForm(R"(^\s*\(planet\s+)", QRegularExpression::MultilineOption);
             const auto start = planetForm.match(text);
-            if (!start.hasMatch()) return {{}, {}, {}, {}, {}, "Missing planet form in continents.scene."};
+            if (!start.hasMatch()) return {{}, {}, {}, {}, {}, "Missing planet form in the planet template."};
             text.insert(start.capturedEnd(), "(ground off) ");
         }
         const QString name = family ? "moons" : globe ? "globe" : "orbit";
@@ -625,7 +631,7 @@ looks::Scene looks::scene(const QJsonArray& bodies, const QString& id, const QSt
     // Another coast than in that scene, where few clouds stand before a low sun
     // over the sea, so that its color and strength show at a glance.
     static const QRegularExpression coast(R"(\(viewpoint coast .*\))");
-    if (!coast.match(text).hasMatch()) return {{}, {}, {}, {}, {}, "continents.scene has no coast any more."};
+    if (!coast.match(text).hasMatch()) return {{}, {}, {}, {}, {}, "Missing coast in the planet template."};
     // Generated dry terrain uses the equator at longitude zero as origin.
     const auto ground = groundOf(body);
     // Atmospheric freeze-out and frozen surface water are independent.
@@ -814,7 +820,7 @@ looks::Scene looks::scene(const QJsonArray& bodies, const QString& id, const QSt
     if (wet) {
         if (continuous) {
             static const QRegularExpression home(R"(\(camera .*\))");
-            if (!home.match(text).hasMatch()) return {{}, {}, {}, {}, {}, "Missing initial camera in continents.scene."};
+            if (!home.match(text).hasMatch()) return {{}, {}, {}, {}, {}, "Missing initial camera in the planet template."};
             text.replace(home, "(camera (at 0 3 0) (target 0 3 -1000))");
         }
         // A Ray that reads tables of snow has one in this scene, by a name that counts from its folder.
@@ -824,7 +830,7 @@ looks::Scene looks::scene(const QJsonArray& bodies, const QString& id, const QSt
         if (open && !waterCycle) table = none;
         if (table.isEmpty() && !open) table = white;
         static const QRegularExpression sea(R"(\(sea 0\.71 water\))");
-        if (!sea.match(text).hasMatch()) return {{}, {}, {}, {}, {}, "The sea in continents.scene is written in another way than looks knows."};
+        if (!sea.match(text).hasMatch()) return {{}, {}, {}, {}, {}, "The sea in the planet template is written in another way than looks knows."};
         if (material) {
             // Only validated numeric values cross into scene instructions.
             text.prepend(QString("(material sea-medium (type liquid) (density %1) (tension %2) (ior %3))\n")
@@ -857,7 +863,7 @@ looks::Scene looks::scene(const QJsonArray& bodies, const QString& id, const QSt
         }
     } else {
         static const QRegularExpression planet(R"(\(planet .*\))"), home(R"(\(camera .*\))");
-        if (!planet.match(text).hasMatch()) return {{}, {}, {}, {}, {}, "continents.scene has no planet any more."};
+        if (!planet.match(text).hasMatch()) return {{}, {}, {}, {}, {}, "Missing planet in the planet template."};
         table = ground == Ground::Ice ? white : none;
         // An older Ray has no word for bare ground. There it is at least a clearing, though not everywhere.
         bareSurface = wish.bare || radius.has_value();

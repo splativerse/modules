@@ -211,7 +211,7 @@ int main(int argc, char** argv) {
     bool beltView = false;
     looks::Layers layers;
     auto fragments = looks::Fragments::Unsupported;
-    bool stream = false, signedHeights = false;
+    bool stream = false, signedHeights = false, fieldSky = false;
 #ifdef BODIES_HAS_HEIGHT_SOURCE
     bool scaledHeights = false, weatherGrid = false, regionalIce = false;
 #ifdef BODIES_HAS_PLACEMENT
@@ -229,6 +229,7 @@ int main(int argc, char** argv) {
         auto module = stars::systems();
         try {
             configure(module, options.value("ray-forms"), wish);
+            fieldSky = module.supports("ray","planet",{"cloud-field-v1","cover-zero"});
             layers = looks::registerLayers(module);
             beltView = looks::registerDebris(module);
             fragments = looks::registerFragments(module);
@@ -375,7 +376,9 @@ int main(int argc, char** argv) {
         }
         wish.surveyRadiusM = wish.surveySeaPercent = 0;
         wish.surveyStream = false;
-        wish.omitUnsupportedClouds = false;
+        // Field-aware renderers should never invent local clouds when a
+        // partial installation or a terrain-only survey supplies no sky.
+        wish.omitUnsupportedClouds = fieldSky;
         wish.heightRevision.clear();
         wish.weatherRevision.clear();
         QJsonObject files;
