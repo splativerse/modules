@@ -344,13 +344,15 @@ fn attach_water(
         let section = sections
             .get(request.station)
             .ok_or(Invalid("bank station outside channel"))?;
-        let revision = format!(
-            "bank-v1/{}/{}@{}/{}",
+        let mut revision = format!(
+            "bank-v2/{}/{}",
             answer["drainageRevision"].as_str().unwrap(),
-            cell,
-            section.width_m,
             request.cut_m
         );
+        for (id, width) in &widths {
+            use std::fmt::Write;
+            write!(&mut revision, "/{id}@{width}").unwrap();
+        }
         record["bank"] = json!({
             "revision": revision, "section": section, "stations": sections.len(),
             "contained": sections.iter().filter(|s|s.contained).count(),

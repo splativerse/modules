@@ -238,6 +238,19 @@ def replay(args, root):
         for p, q in zip(left["bank"]["section"]["points"], clear["bank"]["section"]["points"], strict=True):
             assert p["up"] == q["up"] and p["groundM"] == q["groundM"]
             assert q["depthM"] == 0
+        # The outer endpoints remain uncut. Inside the chain, sample
+        # both sides of the join from different resident survey sets.
+        last = sample(1, 0, cells, up=start, widths=pair,
+                      bank=dict(station=len(a["levelM"])-1, cutM=3.))["flow"]["bank"]
+        first = sample(2, 0, reverse, up=a["directions"][-1], widths=pair,
+                       bank=dict(station=0, cutM=3.))["flow"]["bank"]
+        assert first["revision"] == last["revision"] == left["bank"]["revision"]
+        inlet, outlet = first["section"], last["section"]
+        assert inlet["contained"] and outlet["contained"]
+        assert inlet["cutM"] == outlet["cutM"] == 3.
+        assert inlet["levelM"] == outlet["levelM"] == a["levelM"][-1] - 3.
+        assert inlet["points"][16] == outlet["points"][16]
+        print("Joined bank level (m)", inlet["levelM"])
         print("Largest child peak RSS (KiB)", resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss)
         # Corrupt only a nonresident tributary. The map must refuse
         # the request even though the local surface itself is valid.

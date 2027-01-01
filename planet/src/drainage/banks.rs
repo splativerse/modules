@@ -2,6 +2,7 @@
 //! geometry, independent of discharge, ice and the current weather tick.
 //! The original terrain and the regional routing network stay immutable.
 use super::*;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -34,11 +35,88 @@ pub(super) struct SectionInput<'a> {
     pub current: Option<&'a Current>,
 }
 
-/// Preserve both regional endpoints. On a descending link the floor
-/// z - cut(z) stays descending because |d cut/d z| is at most 0.75.
-/// The resulting height cannot cross the sea datum.
-fn incision(z: f64, start: f64, end: f64, limit: f64) -> f64 {
-    limit * smooth((start - z).min(z - end.max(0.)) / (2. * limit))
+// Distance in vertical metres to the closest end of the declared
+// network. Use both directions so a neighbouring short link limits
+// incision on either side of a junction, including on tributaries.
+fn margins(links: &[(u32, u32, f64)]) -> BTreeMap<u32, f64> {
+    let mut heads = BTreeSet::new();
+    let mut tails = BTreeSet::new();
+    let mut edges = BTreeMap::<u32, Vec<(u32, f64)>>::new();
+    for &(a, b, drop) in links {
+        heads.insert(a);
+        tails.insert(b);
+        edges.entry(a).or_default().push((b, drop));
+        edges.entry(b).or_default().push((a, drop));
+    }
+    let mut queue: BinaryHeap<_> = heads
+        .symmetric_difference(&tails)
+        .map(|&i| Reverse((0u64, i)))
+        .collect();
+    let mut result = BTreeMap::new();
+    while let Some(Reverse((bits, i))) = queue.pop() {
+        if result.contains_key(&i) {
+            continue;
+        }
+        let d = f64::from_bits(bits);
+        result.insert(i, d);
+        for &(j, h) in &edges[&i] {
+            queue.push(Reverse(((d + h).to_bits(), j)));
+        }
+    }
+    result
+}
+
+// Along each link the distance changes by at most a metre per metre
+// of relief. Subtracting this taper preserves the sign of the grade.
+fn incision(z: f64, start: (f64, f64), end: (f64, f64), limit: f64) -> f64 {
+    let margin = (start.1 + (start.0 - z).abs()).min(end.1 + (end.0 - z).abs());
+    limit * smooth(margin.min(z) / (2. * limit))
+}
+
+struct Profile {
+    cuts: Vec<f64>,
+    levels: Option<Vec<f64>>,
+}
+
+fn profiles(inputs: &[SectionInput<'_>], limit: f64) -> BTreeMap<u32, Profile> {
+    let links: Vec<_> = inputs
+        .iter()
+        .map(|x| {
+            let h = &x.bed.heights;
+            (x.from, x.to, (h[0] as f64 - h[h.len() - 1] as f64).abs())
+        })
+        .collect();
+    let distance = margins(&links);
+    // At most 64 declared links on an acyclic potential network.
+    // Always solve the receiver before a donor. A raised tail controls
+    // the upstream waterline even if its bed falls faster than the stage.
+    let mut result = BTreeMap::<u32, Profile>::new();
+    let mut pending: BTreeSet<_> = inputs.iter().map(|x| x.from).collect();
+    while !pending.is_empty() {
+        for x in inputs {
+            if pending.contains(&x.to) || !pending.remove(&x.from) {
+                continue;
+            }
+            let h = &x.bed.heights;
+            let a = (h[0] as f64, distance[&x.from]);
+            let b = (h[h.len() - 1] as f64, distance[&x.to]);
+            let cuts: Vec<_> = h.iter().map(|&z| incision(z as f64, a, b, limit)).collect();
+            let levels = x.current.map(|c| {
+                let mut next = result
+                    .get(&x.to)
+                    .and_then(|p| p.levels.as_ref())
+                    .map_or(f64::NEG_INFINITY, |v| v[0]);
+                let mut v = c.level_m.clone();
+                for (z, cut) in v.iter_mut().zip(&cuts).rev() {
+                    next = next.max(*z - cut);
+                    *z = next;
+                }
+                v
+            });
+            result.insert(x.from, Profile { cuts, levels });
+        }
+    }
+    result
 }
 
 impl Terrain {
@@ -59,7 +137,11 @@ impl Terrain {
         } else {
             (self.surface_network()?, self.id())
         };
-        let input = flow.section_input(id, network, revision)?;
+        let inputs = flow.section_inputs(network, revision)?;
+        let input = inputs
+            .iter()
+            .find(|x| x.from == id)
+            .ok_or(Invalid("missing channel profile"))?;
         let bed = input.bed;
         let n = bed.heights.len();
         if !(0.01..=100.).contains(&cut_m) || input.width_m > 1000. || n > 65536 / 33 {
@@ -104,20 +186,14 @@ impl Terrain {
                 .collect::<Result<Vec<_>, _>>()?
         };
         let mut sections = Vec::with_capacity(n);
-        // The same reverse pass as the current keeps the shifted surface
-        // nonincreasing, even over a long pool interrupted by a local rise.
-        let mut next = f64::NEG_INFINITY;
-        for station in (0..n).rev() {
+        let profile = profiles(&inputs, cut_m).remove(&id).unwrap();
+        for station in 0..n {
             let first = station * 33;
             if heights[first + 16] != bed.heights[station] {
                 return Err(Invalid("bank and channel bed differ"));
             }
-            let z = bed.heights[station] as f64;
-            let cut = incision(z, bed.heights[0] as f64, bed.heights[n - 1] as f64, cut_m);
-            let level = input.current.map(|c| {
-                next = next.max(c.level_m[station] - cut);
-                next
-            });
+            let cut = profile.cuts[station];
+            let level = profile.levels.as_ref().map(|v| v[station]);
             let points: Vec<_> = offsets
                 .iter()
                 .enumerate()
@@ -151,7 +227,6 @@ impl Terrain {
                 points,
             });
         }
-        sections.reverse();
         Ok(sections)
     }
 }
@@ -159,7 +234,7 @@ impl Terrain {
 #[test]
 fn taper_preserves_grade_and_junctions() {
     for cut in [0.1, 3., 7., 80.] {
-        let bed = |z| z - incision(z, 100., 20., cut);
+        let bed = |z| z - incision(z, (100., 0.), (20., 0.), cut);
         assert_eq!(bed(100.), 100.);
         assert_eq!(bed(20.), 20.);
         for i in 0..8000 {
@@ -167,4 +242,16 @@ fn taper_preserves_grade_and_junctions() {
             assert!(bed(z + 0.01) > bed(z));
         }
     }
+}
+
+#[test]
+fn short_tributary_constrains_both_sides_of_a_junction() {
+    let mut links = [(1, 3, 100.), (2, 3, 1.), (3, 4, 8.), (4, 5, 50.)];
+    let d = margins(&links);
+    assert_eq!([d[&1], d[&2], d[&3], d[&4], d[&5]], [0., 0., 1., 9., 0.]);
+    links.reverse();
+    assert_eq!(margins(&links), d);
+    let cut = incision(60., (61., 0.), (60., d[&3]), 3.);
+    assert!(cut > 0. && cut < 1.);
+    assert_eq!(cut, incision(60., (60., d[&3]), (52., d[&4]), 3.));
 }

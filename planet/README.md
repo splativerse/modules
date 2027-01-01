@@ -217,8 +217,10 @@ incision on that link. Count stations from zero in downstream order.
 `bank.section` for the selected cross section. The section contains
 33 body-fixed points with offsets, original and proposed ground and
 water depth in metres. The maximum cut is independent of weather. It
-tapers to zero at both endpoints to preserve the regional elevations.
-A reverse pass keeps the proposed water level from climbing downstream.
+tapers to zero at the outer ends of the selected network. The shortest
+vertical distance to any end limits the cut on both sides of a junction.
+The sorted width set and cut limit are part of the bank revision. A
+reverse pass keeps the proposed water level from climbing downstream.
 
 `bank.contained` counts stations with a wet centre and two dry
 shoulders. Check it against `bank.stations` before using the result.

@@ -182,26 +182,26 @@ pub struct RunoffMap {
 }
 
 impl RunoffMap {
-    pub(super) fn section_input(
+    pub(super) fn section_inputs(
         &self,
-        id: u32,
         network: &SurfaceRoutes,
         drainage: &str,
-    ) -> Result<banks::SectionInput<'_>, Invalid> {
-        let s = self
-            .impoundments
-            .get(&id)
-            .ok_or(Invalid("missing channel profile"))?;
-        if s.drainage != drainage {
-            return Err(Invalid("bank and runoff revisions differ"));
-        }
-        Ok(banks::SectionInput {
-            from: id,
-            to: network.receiver[id as usize] as u32,
-            bed: &s.bed,
-            width_m: s.width_m,
-            current: s.surface.as_ref(),
-        })
+    ) -> Result<Vec<banks::SectionInput<'_>>, Invalid> {
+        self.impoundments
+            .iter()
+            .map(|(&id, s)| {
+                if s.drainage != drainage {
+                    return Err(Invalid("bank and runoff revisions differ"));
+                }
+                Ok(banks::SectionInput {
+                    from: id,
+                    to: network.receiver[id as usize] as u32,
+                    bed: &s.bed,
+                    width_m: s.width_m,
+                    current: s.surface.as_ref(),
+                })
+            })
+            .collect()
     }
 
     pub fn current(&self, id: u32) -> Option<&Current> {
