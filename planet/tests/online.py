@@ -226,6 +226,20 @@ class Predictions(unittest.TestCase):
         gpu_budget.configure(cuda, 8192, 1024, 4096)
         cuda.set_per_process_memory_fraction.assert_called_with(0.5, 0)
 
+    def test_departure_retires_active_job(self):
+        script = self.folder / "runner.mjs"
+        script.write_text("setInterval(() => {}, 1000)")
+        (self.folder / "request.json").unlink()
+        with patch.object(producer, "GENERATOR", script):
+            calls = []
+            def stopped(_):
+                calls.append(1)
+                return len(calls) > 1
+            result = producer.produce(self.folder, self.folder, self.folder, self.request, "global", stopped)
+        self.assertIsNone(result)
+        self.assertEqual(len(calls), 1)
+        self.assertFalse((self.folder / self.request["global"]).exists())
+
     def test_running_job_over_budget_leaves_no_survey(self):
         # Exercise the process group cleanup and exit-code handling with a
         # real Node child. No model or GPU is needed.

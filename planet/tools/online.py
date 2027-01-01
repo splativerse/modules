@@ -176,7 +176,7 @@ def produce(root, session, cache, request, stage, stopped):
                     if stopped(0.25):
                         return
                     current = latest(session)
-                    if current and not wanted(current, request, stage):
+                    if not current or not wanted(current, request, stage):
                         print('Superseded', key, flush=True)
                         return
                 if proc.returncode == 75:
