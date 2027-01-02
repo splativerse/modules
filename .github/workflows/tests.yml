@@ -13,7 +13,8 @@ jobs:
   test:
     name: ${{ matrix.compiler }}
     runs-on: ubuntu-26.04
-    timeout-minutes: 10
+    # The live build runs Rust replay and the full terrain and weather suite.
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
