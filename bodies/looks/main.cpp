@@ -1,6 +1,7 @@
 // looks as a program: reads bodies as `system` prints them, and says for each one
 // that was asked about what Ray needs to show it. One JSON object on a line.
 #include "looks.h"
+#include "attachments.h"
 #include "ground.h"
 #include "../modules/surface/plates.h"
 #include "sheet.h"
@@ -400,6 +401,18 @@ int main(int argc, char** argv) {
             && !qEnvironmentVariableIsEmpty("SPLATIVERSE_SURFACE_PROFILE");
         automatic = local && (profile.isEmpty() || bodyRelief || banks) && !qEnvironmentVariableIsEmpty("SPLATIVERSE_HEIGHT_PROVIDER")
             && body["kind"] == "planet" && body["ground"].toObject()["value"] == "yes";
+        // A named assembly is surveyed against a particular plate surface.
+        // Changing that datum would drop the anchor advertised by --quick.
+        if (automatic && profile.isEmpty() && !wish.at && !place.isEmpty()) {
+            const auto seed = catalogue.value(body["parent"].toString())["seed"].toInteger(-1);
+            const auto terrain = surface::plateSea(looks::seaFraction(body)).terrain();
+            for (const auto& anchor : looks::attachments(seed, terrain, id)) {
+                if (anchor.id == place) {
+                    automatic = false;
+                    break;
+                }
+            }
+        }
 #ifdef BODIES_HAS_PLACEMENT
         if (automatic && !surveyStream) {
             out["weatherFallback"] = "Placement requires a worker and height-source-stream-v1";

@@ -380,6 +380,29 @@ def check_clear_survey():
     assert doc["heightSource"]["terrain"] == surface["terrain"]
     assert doc["heightSource"]["recipe"] == surface["recipe"]
     assert doc["surfaceStream"]["heightSource"] == doc["terrain"]["heightSource"]
+    # A named assembly needs the same surveyed terrain that advertised it.
+    # A coordinate on that body must still take the generated height source.
+    with tempfile.TemporaryDirectory() as folder:
+        root = Path(folder)
+        assets = root/"assemblies"
+        assets.mkdir()
+        (assets/"room.inc").write_text("; local geometry\n")
+        (assets/"catalog.json").write_text(json.dumps({
+            "room": dict(file="room.inc", eye=[0, 1.8, 0], target=[2, 1, 0], focalLength=20)
+        }))
+        sites = root/"placements"/"190"
+        sites.mkdir(parents=True)
+        (sites/"1-plates-sea0.11.jsonl").write_text(json.dumps(dict(
+            id="hut", kind="scene", parent="p12", asset="room",
+            latitude=30.42337962631, longitude=-21.49019635010, height=628.41295)))
+        local = dict(env, SPLATIVERSE_RESOURCES=folder)
+        def visit(*args):
+            return json.loads(subprocess.check_output(
+                [looks, "p12", "--scenes", scenes, "--ray-forms", caps, *args], input=rows, env=local))
+        assert "hut" in visit("--quick")["places"]
+        room = visit("--place", "hut")
+        assert "room.inc" in room["scene"] and "heightSource" not in room
+        assert visit("--at", "7.7,45")["heightSource"] == doc["heightSource"]
     env["SPLATIVERSE_PLANET_PROFILE"] = json.dumps(dict(body="p12", forcing="body"))
     render(rows, caps, b"unsupported water atmosphere", body="p12")
     del env["SPLATIVERSE_PLANET_PROFILE"], env["SPLATIVERSE_REGION_WORKER"], env["SPLATIVERSE_HEIGHT_PROVIDER"]
