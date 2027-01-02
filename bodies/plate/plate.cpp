@@ -8,6 +8,12 @@
 // always looks the same and nothing is set by hand for one of them.
 #include "../modules/surface/relief.h"
 #include "../system/jet_scale.h"
+#include "../looks/preview.h"
+#ifdef BODIES_PLANET_PREVIEW
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#endif
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -144,11 +150,12 @@ struct Look {
     std::vector<double> warm;
     double white = 0, cloud = 0, freezes = 271, thins = 9, haze = 0, meters = 1, lapse = 0;
     bool known = false, loose = false; // loose: its years do not repeat
+    looks::Preview survey;
     surface::relief::Shape shape;
     std::vector<V> cracks; // the axes of the great circles that they follow
     V pale{}, dark{};
 
-    Look(const Body& b, const Body& star, uint64_t seed) : body(b), odds{seed}, grain(stir(seed)), made(b.word("class")) {
+    Look(const Body& b, const Body& star, uint64_t seed, looks::Preview preview = {}) : body(b), odds{seed}, grain(stir(seed)), made(b.word("class")), survey(std::move(preview)) {
         warmth = b.number("balance", 250), tilt = b.number("tilt", 0) * M_PI / 180, age = star.number("age", 4.5);
         air = b.word("air") == "can stay", hot = std::abs(b.number("day", 0) / 24 / b.number("period", 1e9) - 1) < .01;
         // Ice is light and rises. A few parts in a hundred cover a cold body of
@@ -263,7 +270,11 @@ struct Look {
         state = body.word("water");
         if (state.empty() && warmth + fromAir > 373) state = "boils away";
         std::vector<double> heights;
-        if (air && !veiled) {
+        if (survey) {
+            level = 0;
+            meters = 1000; // rock is in km, heights are relative to the liquid datum
+            water = 2;
+        } else if (air && !veiled) {
             for (int k = 0; k < 3000; ++k) heights.push_back(shape.land(odds.way("sound", k)));
             std::sort(heights.begin(), heights.end());
             // From the lowest to the highest ground of the ball there are about 12 km.
@@ -288,7 +299,7 @@ struct Look {
             std::sort(all.begin(), all.end());
             return share <= 0 ? all.front() - 1 : share >= 1 ? all.back() + 1 : all[size_t(share * 2999)];
         };
-        if (known) freezes = limit(white, [&](const V& p) { return cold(p, shape.land(p)); });
+        if (known) freezes = limit(white, [&](const V& p) { return cold(p, land(p)); });
         if (cloud > 0) thins = -limit(cloud, [&](const V& p) { return -sky(p); });
     }
     // How warm a place is for ice: lower on heights, and water freezes later.
@@ -304,9 +315,13 @@ struct Look {
     }
     double clouded(const V& p) const { return cloud > 0 ? .95 * ramp(thins - .10, thins + .14, sky(p)) : 0; }
 
-    // The portrait and the exported map use the same illustrative relief.
+    double land(const V& p) const {
+        if (!survey) return shape.land(p);
+        return survey.metres(std::asin(std::clamp(p[1], -1., 1.)) * 180 / M_PI,
+                             std::atan2(p[0], p[2]) * 180 / M_PI) / 1000;
+    }
     static constexpr double reliefGain = 2.2;
-    double height(const V& p) const { return shape.height(p, level); }
+    double height(const V& p) const { return survey ? std::max(0., land(p)) * 1000 / survey.radiusM : shape.height(p, level); }
 
     // What a place sends back of the light. The axis of the ball is its y.
     V color(const V& p, double toStar, double& smooth) const {
@@ -356,14 +371,14 @@ struct Look {
             const double raft = std::abs(noise(p * 6, grain + 81) + .5 * noise(p * 13, grain + 82));
             c = mix(c, V{.075, .062, .057} * (.5 + ramp(.02, .3, raft)), smooth);
         }
-        if (!air) return c;
+        if (!air && !survey) return c;
         const double sunny = std::pow(std::max(.02, yearly(p[1], tilt)), .25);
         const V ice{.72, .75, .78};
         // Frost of the air itself, where the climate has it or the year is darkest.
-        if (icy) return mix(c, ice * 1.1, .75 * (known ? 1 - ramp(269.5, 272.5, 271 + cold(p, shape.land(p)) - freezes) : 1 - ramp(.94, 1.02, sunny + .08 * rough(p * 3, 4, grain + 51))));
+        if (icy && !survey) return mix(c, ice * 1.1, .75 * (known ? 1 - ramp(269.5, 272.5, 271 + cold(p, land(p)) - freezes) : 1 - ramp(.94, 1.02, sunny + .08 * rough(p * 3, 4, grain + 51))));
         // Without a climate in the data: air carries warmth to the poles.
-        const double rock = shape.land(p), here = known ? 271 + cold(p, rock) - freezes : (warmth + fromAir) * (1 + .6 * (sunny - 1)) + 9 * rough(p * 4, 4, grain + 50);
-        if (rock < level) {
+        const double rock = land(p), here = known ? 271 + cold(p, rock) - freezes : (warmth + fromAir) * (1 + .6 * (sunny - 1)) + 9 * rough(p * 4, 4, grain + 50);
+        if (rock < level || (survey && rock == level)) {
             smooth = 1;
             const double shelf = ramp(.12, 0, level - rock); // paler where the ground is near
             if (here > 271 && (known ? cold(p, rock) > 250 : state != "frozen")) return mix(V{.022, .045, .08}, V{.05, .11, .13}, shelf);
@@ -457,7 +472,7 @@ struct Ring {
 };
 
 // ---- PNG, not packed, so that no library is needed
-static std::string picture(const std::vector<unsigned char>& pixels, int size, int high, const std::string& guessed, const std::string& ball, double heightRange = 0, double bands = -1) {
+static std::string picture(const std::vector<unsigned char>& pixels, int size, int high, const std::string& guessed, const std::string& ball, double heightRange = 0, double bands = -1, const std::string& terrain = {}) {
     std::string out("\x89PNG\r\n\x1a\n", 8);
     std::array<uint32_t, 256> table;
     for (uint32_t n = 0; n < 256; ++n) {
@@ -474,6 +489,7 @@ static std::string picture(const std::vector<unsigned char>& pixels, int size, i
     };
     chunk("IHDR", big(uint32_t(size)) + big(uint32_t(high)) + std::string("\x08\x06\0\0\0", 5));
     if (!guessed.empty()) chunk("tEXt", std::string("guessed") + '\0' + guessed);
+    if (!terrain.empty()) chunk("tEXt", std::string("planetTerrain") + '\0' + terrain);
     if (bands >= 0) chunk("tEXt", std::string("bandFrequency") + '\0' + std::to_string(bands));
     if (heightRange > 0) chunk("tEXt", std::string("radiusHeightRange") + '\0' + std::to_string(heightRange));
     if (!ball.empty()) chunk("tEXt", std::string("ball") + '\0' + ball);
@@ -571,7 +587,7 @@ static std::string unrolled(const std::vector<Body>& all, const std::string& wan
 
 // Draws one body of the data. Without a picture `said` gives the reason, else
 // what is guessed.
-static std::string draw(const std::vector<Body>& all, const std::string& wanted, int size, std::string& said) {
+static std::string draw(const std::vector<Body>& all, const std::string& wanted, int size, std::string& said, looks::Preview survey) {
     Body star, body;
     std::vector<Body> others;
     bool found = false;
@@ -590,7 +606,7 @@ static std::string draw(const std::vector<Body>& all, const std::string& wanted,
     // a red star would look like a desert.
     V glow = fromHex(shines ? body.word("color") : star.word("color"));
     if (!shines) for (double& c : glow) c = std::pow(c, .4);
-    const Look look(body, star, seed);
+    const Look look(body, star, seed, std::move(survey));
     const bool air = !shines && look.air;
 
     // Seen from nearly where the star stands, 20 degrees beside it: a wide night
@@ -726,7 +742,7 @@ static std::string draw(const std::vector<Body>& all, const std::string& wanted,
     said = guessed;
     char ball[16] = "";
     if (!rings.empty()) std::snprintf(ball, sizeof ball, "%.3f", edge);
-    return picture(pixels, size, size, guessed, ball, 0, look.envelope && !look.legacyWind ? look.bands : -1);
+    return picture(pixels, size, size, guessed, ball, 0, look.envelope && !look.legacyWind ? look.bands : -1, look.survey.terrain);
 }
 
 int main(int count, char** words) {
@@ -740,10 +756,36 @@ int main(int count, char** words) {
         return 2;
     }
     std::vector<Body> all;
-    for (std::string line; std::getline(std::cin, line);) all.push_back(read(line));
+#ifdef BODIES_PLANET_PREVIEW
+    QJsonArray rows;
+    QJsonObject kept;
+#endif
+    for (std::string line; std::getline(std::cin, line);) {
+        all.push_back(read(line));
+#ifdef BODIES_PLANET_PREVIEW
+        if (!map && !qEnvironmentVariableIsEmpty("SPLATIVERSE_HEIGHT_PROVIDER")) {
+            const auto row = QJsonDocument::fromJson(QByteArray::fromStdString(line)).object();
+            if (row.contains("kept")) kept = row;
+            else if (row.contains("id")) rows.append(row);
+        }
+#endif
+    }
+    const auto preview = [&](const std::string& id) -> looks::Preview {
+#ifdef BODIES_PLANET_PREVIEW
+        const auto wantedId = QString::fromStdString(id);
+        for (auto it = rows.constEnd(); it != rows.constBegin(); ) {
+            const auto row = (*--it).toObject();
+            if (row["kind"] != "ring" && (wantedId.isEmpty() || row["id"] == wantedId))
+                return looks::preview(rows, kept, row);
+        }
+#else
+        (void)id;
+#endif
+        return {};
+    };
     std::string said;
     if (!fill) {
-        const std::string png = map ? unrolled(all, wanted, size, said, surface) : draw(all, wanted, size, said);
+        const std::string png = map ? unrolled(all, wanted, size, said, surface) : draw(all, wanted, size, said, preview(wanted));
         if (png.empty()) return std::fprintf(stderr, "plate: %s\n", said.c_str()), 1;
         if (!said.empty()) std::fprintf(stderr, "guessed: %s\n", said.c_str());
         return std::fwrite(png.data(), 1, png.size(), stdout) != png.size();
@@ -751,7 +793,7 @@ int main(int count, char** words) {
     int failed = 0;
     for (int k = 3; k < count; ++k) {
         const std::string id = words[k], to = std::string(words[2]) + "/" + id + ".png", part = to + ".part";
-        const std::string png = id.find('/') == std::string::npos ? draw(all, id, size, said) : (said = "an id has no /", "");
+        const std::string png = id.find('/') == std::string::npos ? draw(all, id, size, said, preview(id)) : (said = "an id has no /", "");
         // Nobody sees half a file: it gets its name when it is whole.
         bool good = false;
         if (!png.empty()) {

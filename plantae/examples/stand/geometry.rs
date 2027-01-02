@@ -3,42 +3,10 @@ use glam::{Quat, Vec3};
 use plantae::organ::Blade;
 use std::f32::consts::TAU;
 
+pub use plantae::expansion::{green, record};
+use plantae::expansion::{linear, pigment};
 fn v(a: [f64; 3]) -> Vec3 {
     Vec3::from(a.map(|f| f as f32))
-}
-
-fn linear(rgb: u32) -> Vec3 {
-    let channel = |n: u32| {
-        let c = ((rgb >> n) & 255) as f32 / 255.;
-        if c < 0.04045 {
-            c / 12.92
-        } else {
-            ((c + 0.055) / 1.055).powf(2.4)
-        }
-    };
-    Vec3::new(channel(16), channel(8), channel(0))
-}
-
-pub fn green(water: f64) -> Vec3 {
-    let height = (1.1_f32.log10() + 1.6) / 3.6;
-    linear(0x53812c)
-        .lerp(linear(0x185744), 0.6)
-        .lerp(linear(0x879c76), (1. - height) * 0.35)
-        .lerp(linear(0xbd8435), (1. - water as f32).powi(3) * 0.68)
-}
-fn pigment(blade: &Blade, green: Vec3) -> Vec3 {
-    (green * blade.brightness as f32).lerp(linear(0xb7d934), blade.tint as f32)
-}
-
-// Same fields as the upright BLADE Record in Studies vulkan/emit.glsl,
-// before applying the instance pose. One record per founder blade.
-pub fn record(b: &Blade, green: Vec3) -> [[f32; 4]; 4] {
-    [
-        v(b.origin).extend(b.len as f32).to_array(),
-        v(b.dir).extend(b.half as f32).to_array(),
-        v(b.side).extend(b.bend as f32).to_array(),
-        pigment(b, green).extend(b.twist as f32).to_array(),
-    ]
 }
 
 #[derive(Default)]

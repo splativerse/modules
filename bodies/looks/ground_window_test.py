@@ -154,11 +154,14 @@ with TemporaryDirectory() as tmp:
         assert trace["evaluations"] and trace["cacheHits"] and not trace["changed"]
     assert audited == one and len(omitted) + len(lo) == one["detail"]["admitted"]
     assert not lo.keys() & {key for key, _ in omitted}
-    if b'plantae.compute' in subprocess.run([sample, '--with=shaders', '--schema'], capture_output=True).stdout:
+    shaders = subprocess.run([sample, '--with=shaders', '--schema'], capture_output=True)
+    if b'plantae.compute' in shaders.stdout:
+        providers = [p["provider"] for p in json.loads(shaders.stdout)["capabilities"]
+                     if p["provider"].endswith(".compute")]
         enabled = json.loads(subprocess.check_output([looks, 'p3', '--scenes', scenes, '--ray-forms', offer],
                              input=catalogue, env=dict(env, SPLATIVERSE_SURFACE_SHADERS='1')))
         active, = run(json.loads(enabled["files"]["surface.json"]), lower)
-        assert len(active["detail"].pop("registeredCompute")) == 10
+        assert sorted(active["detail"].pop("registeredCompute")) == sorted(providers)
         assert active == one
     assert lo and hi and not lo.keys() & hi.keys()
     assert {k:v for k,v in lo.items() if v[2]>=40} == {k:v for k,v in moved.items() if v[2]<46}
@@ -234,6 +237,61 @@ with TemporaryDirectory() as tmp:
         assert set(mix) == {"pole", "compact", "branching"} and math.isclose(sum(mix.values()), 1)
     canopy = {k:v for k,_,v in records(trees)}
     assert canopy and canopy == {k:v for k,_,v in records(full) if k.startswith("stand-") and v[0]!="ground-tuft"}
+    # A closed canopy can shed material and shelter shrubs even though
+    # the field produced no meadow roots. Check across the page boundary.
+    other, opposite, repeated = run(native, north, upper, south)
+    assert repeated == disk
+    page_roots = {k for reply in (full, opposite) for k, _, _ in records(reply) if k.startswith("stand-")}
+    draws = placements(full) | placements(opposite)
+    floor = disk["groundWindow"]["patch"]
+    assert all(s["inputs"]["community"]["cover"]["density"] == 0 for s in floor["surveys"])
+    assert {"botanist.forest-floor", "plantae.shedding"} <= floor["generators"].keys()
+    assert "botanist.trials" not in floor["generators"]
+    overlap = other["groundWindow"]["patch"]
+    shared = [r for r in floor["decisions"] if math.dist(r["body_m"], overlap["centre_m"]) <= 2]
+    assert shared == [r for r in overlap["decisions"] if math.dist(r["body_m"],floor["centre_m"]) <= 2]
+    admitted = set()
+    for row in shared:
+        if row["kind"] == "stone":
+            continue
+        if row["kind"] in ("shrub","fern"):
+            assert 0 <= row["shade"] <= 1
+            assert row["sheltered_by"] in page_roots and "parent_id" not in row
+        else:
+            assert row["parent_id"] in page_roots
+            assert native["foliage"][row["parent_lineage"]] == row["parent_foliage"]
+            assert row["parent_stage"] == ("Mature" if row["parent_development"] < 57 else "Decline")
+            if row["kind"] == "litter":
+                assert row["variant"] == int(row["parent_foliage"] in
+                    ("Fir","Pine","Larch","Sequoia","Douglas fir"))
+        if row["admitted"]:
+            admitted.add(row["kind"])
+            assert draws[row["id"]][:2] == ("ground-"+row["kind"],row["variant"])
+    assert admitted == {"shrub","fern","litter","deadwood"}
+    # Partial cover lets the two layers compete. Every displaced root
+    # must touch an admitted deposit with a traceable parent tree.
+    edge = dict(south, **{k: [row[:5]+[.17,0.] for row in south[k]] for k in ("cells","halo")})
+    edge_reply, = run(native, edge)
+    claims = {r["id"]:r for r in edge_reply["groundWindow"]["patch"]["decisions"]}
+    displaced = [r for r in claims.values() if r["reason"] == "surface_deposit"]
+    assert {"tuft","short"} <= {r["kind"] for r in displaced}
+    for root in displaced:
+        drop = claims[root["blocked_by"]]
+        assert not root["admitted"] and drop["admitted"] and drop["kind"] in ("litter","deadwood")
+        assert root["blocked_by_parent"] == drop["parent_id"]
+        assert math.dist(root["body_m"],drop["body_m"]) <= root["radius_m"]+drop["radius_m"]
+    gap = dict(south, **{k: [row[:5]+[.3,0.] for row in south[k]] for k in ("cells","halo")})
+    opening, = run(native,gap)
+    opening = opening["groundWindow"]["patch"]
+    assert all(s["inputs"]["canopy"] == 0 for s in opening["surveys"])
+    assert {r["kind"] for r in opening["decisions"]} == {"stone","tuft","short","flower"}
+    cleared, = run(dict(native, catalogue=native["catalogue"]+[reserved]), south)
+    assert not cleared["groundWindow"]["patch"]["decisions"]
+    assert cleared["groundWindow"]["patch"]["skipped"] > 0
+    old = dict(native, detailModels={k:v for k,v in native["detailModels"].items()
+                                   if not k.startswith(("ground-shrub","ground-fern","ground-deadwood","ground-litter"))})
+    legacy, = run(old, south)
+    assert legacy["groundWindow"]["patch"]["decisions"] == [r for r in floor["decisions"] if r["kind"]=="stone"]
     # Reducing penetrable soil leaves part of a closed canopy open to grass.
     mixed = dict(plain, **{k: [row[:-1]+[0.45] for row in lower[k]] for k in ("cells", "halo")})
     mixed_page, = run(native, mixed)
@@ -241,8 +299,52 @@ with TemporaryDirectory() as tmp:
     assert all(not k.startswith("growth-") for k,_,_ in records(full))
     dry = dict(plain, **{k: [row[:3]+[660.,14.,.1,0.] for row in lower[k]] for k in ("cells","halo")})
     dry_page, = run(native, dry)
+    # The sward can batch secondary grass while keeping every root,
+    # the wider survey and the original canopy palette.
+    shoots = community(version='sward-stands')
+    assert shoots["palette"] == surface["palette"] and shoots["groundProfile"] == surface["groundProfile"]
+    assert "canopyPalette" not in shoots and shoots["standRevision"] == 1
+    survey = dict(dry, woodyOnly=True, facts=False, coverV1=True)
+    control, distant = run(surface, dry, survey)
+    batched, focus, remote, repeated = run(shoots, dict(dry, placementAudit=True),
+        dict(dry, placementAudit=True, detail=[32,0,48,16]), survey, dry)
+    assert remote == distant and batched["facts"]["population"] == control["facts"]["population"]
+    assert batched["standGroups"] == focus["standGroups"] and focus["detail"]["tapered"] > 0
+    assert batched["records"] == repeated["records"] and "standGroups" not in repeated
+    links = batched["standGroups"]
+    assert links and set(links) == {k for k,s,v in records(batched) if s and v[0]=="ground-stand"}
+    members = [k for ids in links.values() for k in ids]
+    originals = {k:(s,v) for k,s,v in records(control)}
+    assert len(members) == len(set(members)) and all(originals[k][0] for k in members)
+    for k in members:
+        del originals[k]
+    assert originals == {k:(s,v) for k,s,v in records(batched) if k not in links}
+    brush = community(version='sward-brush')
+    assert brush["standRevision"] == 3
+    left, right, far = run(brush, dict(dry, placementAudit=True, detail=[32,0,48,16]),
+                           dict(dry, placementAudit=True, detail=[36,0,52,16]), survey)
+    assert far == distant
+    def stands(page):
+        return {k:v for k,_,v in records(page) if v[0]=="ground-stand"}
+    assert stands(left) == stands(right) and left["standGroups"] == right["standGroups"] == links
+    covered = {(int(x//4), int(z//4)) for _,_,x,z,_,_ in stands(left).values()}
+    for page in (left, right):
+        assert page["facts"]["population"] == control["facts"]["population"]
+        detail = page["detail"]
+        by_form = detail["forms"]
+        assert {"botanist.trials","lithos.trials","plantae.meadow"} <= detail["generators"].keys()
+        assert detail["clearedPlots"] == 0
+        assert sum(f["representedByStand"] for f in by_form.values()) == detail["representedByStand"] > 0
+        assert sum(f["supplied"] for f in by_form.values()) == detail["supplied"]
+        assert sum(sum(f["decisions"].values()) for f in by_form.values()) <= detail["examined"]
+        for f in by_form.values():
+            assert f["decisions"].get("admitted",0) == sum(f[k] for k in
+                ("supplied","representedByStand","tapered","budgetOmitted"))
+        for _,_,(name,_,x,z,_,_) in records(page):
+            if name in ("ground-tuft", "ground-flower"):
+                assert (int(x//4), int(z//4)) not in covered
     grouped = community(version='community-v2')
-    assert grouped["standRevision"] == 1 and len(grouped["detailModels"]) == 10
+    assert grouped["standRevision"] == 1 and len(grouped["detailModels"]) == 18
     stand_page, detailed, coarse = run(grouped, dict(dry, placementAudit=True),
                                      dict(dry, detail=[32,0,48,16], placementAudit=True),
                                      dict(dry, woodyOnly=True, facts=False))
@@ -266,6 +368,15 @@ with TemporaryDirectory() as tmp:
     # The fitted palette requires complete optical support. A renderer
     # without the new hint still gets the ordinary tall stand.
     pieces_caps = offer.replace("scatter-stream", "scatter-stream scatter-pieces-v1")
+    plain_shoots = community_files(version='sward-stands')
+    optical_shoots = community_files(version='sward-stands', caps=pieces_caps)
+    for variant in range(2):
+        name = f"ground-stand{variant}.obj"
+        mesh = optical_shoots[name]
+        assert "# ray-piece-v1" in mesh
+        assert "".join(line for line in mesh.splitlines(True)
+                       if not line.startswith("# ray-piece-v1")) == plain_shoots[name]
+        assert optical_shoots[f"ground-tuft{variant}.obj"] == plain_shoots[f"ground-tuft{variant}.obj"]
     aggregate_caps = pieces_caps.replace("scatter-stream", "scatter-stream scatter-aggregate-v1")
     assert community_files(version='community-v4', caps=pieces_caps) == grouped_assets
     assert community_files(version='community-v3', caps=aggregate_caps) == grouped_assets
@@ -282,11 +393,15 @@ with TemporaryDirectory() as tmp:
             assert fitted_assets[obj].count("# ray-piece-v1") == old.count("# ray-piece-v1")
         else:
             assert fitted_assets[obj] == old
-    # Both sides must opt in. The offer changes only the mesh comments.
-    env["RAY_SHAPE_DETAIL"] = "1"
+    # A capable renderer gets the same hints by default as with explicit opt-in.
+    spectrum_caps = offer.replace("scatter-stream", "scatter-stream scatter-spectrum-v1")
+    env.pop("RAY_SHAPE_DETAIL", None)
     assert community_files(version='community-v3') == plain_assets
-    profiled = community_files(version='community-v3',
-        caps=offer.replace("scatter-stream", "scatter-stream scatter-spectrum-v1"))
+    profiled = community_files(version='community-v3', caps=spectrum_caps)
+    env["RAY_SHAPE_DETAIL"] = "1"
+    assert community_files(version='community-v3', caps=spectrum_caps) == profiled
+    env["RAY_SHAPE_DETAIL"] = "0"
+    assert community_files(version='community-v3', caps=spectrum_caps) == plain_assets
     env.pop("RAY_SHAPE_DETAIL")
     assert profiled["surface.json"] == plain_assets["surface.json"]
     profiles = set()
@@ -350,9 +465,17 @@ with TemporaryDirectory() as tmp:
                                  dict(remote, cells=[row[:-1]+[1.] for row in dry["cells"]]))
     assert any(fractions(layer)) and not any(fractions(ocean))
     assert {k:v for k,v in layer.items() if k != "coverV1"} == old_style
-    assert "coverV1" not in run(grouped, remote)[0]
+    assert "coverV1" not in run(manifest, remote)[0]
     high = dict(remote, surveyLevel=3, home=[4,54613//8,remote["home"][2]//8])
     del high["halo"]
+    for resource in (surface, native, grouped):
+        for request in (remote, high):
+            empty = dict(request, cells=[row[:-1]+[1.] for row in dry["cells"]])
+            control, estimate, submerged, repeat = run(resource, dict(request,coverV1=False),
+                                                        request, empty, request)
+            assert estimate == repeat and estimate["coverV1"]["name"] == "ground-tuft"
+            assert any(fractions(estimate)) and not any(fractions(submerged))
+            assert {k:v for k,v in estimate.items() if k!="coverV1"} == control
     far, again = run(tall, high, remote)
     assert any(fractions(far)) and layer == again
     shore = dict(mixed, placementAudit=True)
@@ -363,8 +486,14 @@ with TemporaryDirectory() as tmp:
     reserved_tall = community(b"\n"+json.dumps(reserved).encode(), version='community-v3')
     clear_layer, = run(reserved_tall, remote)
     assert 0 < sum(fractions(clear_layer)) < sum(fractions(layer))
+    short_layer, = run(surface, remote)
+    short_clear, = run(dict(surface, catalogue=surface["catalogue"]+[reserved]), remote)
+    assert 0 < sum(fractions(short_clear)) < sum(fractions(short_layer))
     protected = community(b"\n"+json.dumps(reserved).encode(), version='community-v2')
     clear, = run(protected, dict(dry, detail=[36,0,52,8]))
+    assert not inside(clear, dry)
+    protected_shoots = community(b"\n"+json.dumps(reserved).encode(), version='sward-stands')
+    clear, = run(protected_shoots, dict(dry, detail=[36,0,52,8]))
     assert not inside(clear, dry)
     near_water, = run(grouped, dict(mixed, placementAudit=True))
     assert "standGroups" not in near_water
@@ -376,6 +505,7 @@ with TemporaryDirectory() as tmp:
     assert mask["catalogue"][-1] == reserved
     empty, opposite, coarse = run(mask, lower, upper, plain)
     assert not placements(empty) and not placements(opposite)
+    assert empty["detail"]["clearedPlots"] > 0 and not empty["detail"]["forms"]
     assert {"plant", "detail", "mineral"} <= inside(one, lower) | inside(two, upper)
     assert not inside(empty, lower) and not inside(opposite, upper) and not inside(coarse, plain)
     assert not inside(run(with_disk(forms), plain)[0], plain)

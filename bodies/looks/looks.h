@@ -11,6 +11,9 @@
 #include <vector>
 namespace sky { struct Snapshot; }
 namespace looks {
+// Generated bodies use the neutral template even when a standalone sky is installed.
+QString planetTemplate(const QString& scenes);
+
 // Where the camera stands for a place that somebody chose, in degrees. No scene
 // knows how high the ground is there, only Ray does.
 struct Stand {
@@ -32,14 +35,27 @@ struct Scene {
     QJsonObject terrain = {}; // local metric source actually installed in this scene
     QJsonArray directionalLights = {}; // expected scene inputs, distinct from physical illumination
     QJsonObject previewLights = {}; // a candidate on quick queries, confirmed by the full scene
-    int populationSeaPercent = 0; // established profile on the standard partial water plates only
+    int populationSeaPercent = 0; // established profile on a partial liquid coast
 };
 struct Map {
     QString file, reason;
     QJsonObject metadata;
     Map(QString path, QString why = {}) : file(path), reason(why) {}
 };
+struct Survey {
+    QJsonObject height, grid;
+    QString unavailable;
+    QString weatherFallback = {};
+    QJsonObject course = {};
+};
+Survey heightSource(const QJsonArray& bodies, const QJsonObject& kept, const QJsonObject& body, double seconds, const QJsonArray& anchor, bool targeted, bool preview = false, bool allowClear = false, bool course = false);
 struct Wish {
+    int surveyRadiusM = 0;
+    bool surveyStream = false; // worker uses measurements of this signed surface
+    bool omitUnsupportedClouds = false; // use a clear preview when no field is bound
+    int surveySeaPercent = 0;
+    QString weatherRevision;
+    QString heightRevision; // SHA-256 of the signed height provider snapshot
     bool names = false; // quick, and good only to know which places there are
     bool summary = false; // quick epoch row without renderer preview bindings
     bool pairPreview = false;

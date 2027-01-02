@@ -1,6 +1,7 @@
 //! Illustrative geometry in metres. Y is up, X east and -Z north.
 //! These are open, thin surfaces for inspection, without wind or LOD.
 
+pub mod forest;
 use super::{Growth, Stream, Vector};
 use std::f64::consts::{PI, TAU};
 use std::fmt::Write;
@@ -282,7 +283,18 @@ pub fn stand(seed: u64, organs: &super::organ::Organs, dense: bool) -> (String, 
 }
 
 pub fn stand_pieces(seed: u64, organs: &super::organ::Organs, dense: bool) -> GroupedMesh {
-    stand_mesh(seed, organs, dense, None)
+    stand_mesh(seed, organs, dense, None, None)
+}
+
+/// Keep the upper shoots in the regional mesh even at walking distance.
+/// Blade fans and ears are separate optical pieces for distant projection.
+pub fn brush_stand(
+    seed: u64,
+    organs: &super::organ::Organs,
+    dense: bool,
+    blooms: &[([f64; 2], Growth)],
+) -> GroupedMesh {
+    stand_mesh(seed, organs, dense, None, Some(blooms))
 }
 
 fn ribbon_points(blade: &super::organ::Blade) -> [Vector; 6] {
@@ -328,7 +340,7 @@ impl Projection {
 /// Keep two upright tips and the seed head per tuft. The remaining seven
 /// faces carry the lower spray and its projected area into the optical fit.
 pub fn fitted_stand(seed: u64, organs: &super::organ::Organs) -> GroupedMesh {
-    stand_mesh(seed, organs, true, Some(Projection::blades(organs)))
+    stand_mesh(seed, organs, true, Some(Projection::blades(organs)), None)
 }
 
 fn stand_mesh(
@@ -336,7 +348,9 @@ fn stand_mesh(
     organs: &super::organ::Organs,
     dense: bool,
     projected: Option<Projection>,
+    blooms: Option<&[([f64; 2], Growth)]>,
 ) -> GroupedMesh {
+    let brush = blooms.is_some();
     let mut rng = Stream(seed as u32 ^ (seed >> 32) as u32);
     let mut obj = Obj::default();
     let (count, radius) = if dense { (108, 4.45) } else { (58, 3.7) };
@@ -345,7 +359,7 @@ fn stand_mesh(
         let r = radius * ((i as f64 + rng.draw()) / count as f64).sqrt();
         let root = offset([0.; 3], angle, r, -0.06, 0.);
         let turn = rng.draw() * TAU;
-        let scale = 0.77 + 0.35 * rng.draw();
+        let scale = (0.77 + 0.35 * rng.draw()) * if brush { 0.86 } else { 1. };
         let local = |[x, y, z]: Vector| offset(root, turn, x * scale, y * scale, -z * scale);
         // Keep one tapered face for each bundle. At this scale a conventional
         // blade mesh spends most of its vertices on subpixel curvature.
@@ -367,7 +381,18 @@ fn stand_mesh(
             };
             let yaw = turn + j as f64 * 2.4;
             let half = 0.021 + rng.draw() * 0.021;
-            let tip = local(b.point(1., 0.));
+            let mut tip = local(b.point(1., 0.));
+            // Reserve half of the fan for the upper envelope. Sample
+            // several actual tips so the tallest stratum survives thinning.
+            if brush && j % 2 == 0 {
+                for _ in 0..4 {
+                    let other = &organs.blades[(rng.draw() * organs.blades.len() as f64) as usize];
+                    let candidate = local(other.point(1., 0.));
+                    if candidate[1] > tip[1] {
+                        tip = candidate;
+                    }
+                }
+            }
             if tip[1] > tallest[1] {
                 tallest = tip;
             }
@@ -388,18 +413,23 @@ fn stand_mesh(
                 } else {
                     tip
                 };
-                bundle(root, tip, yaw, half);
+                bundle(root, tip, yaw, if brush { half * 0.72 } else { half });
             }
         }
         if let Some(h) = organs.heads.get(i % organs.heads.len().max(1)) {
             let p = organs.shoots[h.parent][18];
             let tip = local(std::array::from_fn(|k| p[k] + h.size * h.dir[k]));
+            if brush {
+                bundle(root, local(p), turn, 0.009);
+            }
             obj.material("straw");
             // For a uniform strip the fitted sigma is length / sqrt(12).
             // Fit the upper half to shorten the visible tail above the
             // head. Double the width to retain its area and keep the tip.
             obj.grid(1, 1, |t, u| {
-                let base = if projected.is_some() {
+                let base = if brush {
+                    local(p)
+                } else if projected.is_some() {
                     std::array::from_fn(|k| 0.5 * (root[k] + tip[k]))
                 } else {
                     root
@@ -408,6 +438,48 @@ fn stand_mesh(
                 let width = if projected.is_some() { 0.024 } else { 0.012 };
                 offset(point, turn, 0., 0., (u - 0.5) * width)
             });
+        }
+    }
+    if let Some(flowers) = blooms {
+        // Separate stalk and corolla moments keep small highlights localized.
+        for ([x, z], growth) in flowers {
+            let root = [x * radius, -0.06, z * radius];
+            let [east, north, h] = growth.flower_tip_m;
+            let tip = [
+                root[0] + east,
+                h * (0.79 + 0.15 * rng.draw()),
+                root[2] - north,
+            ];
+            let turn = TAU * rng.draw();
+            obj.material("stalk");
+            for angle in [turn, turn + PI * 0.5] {
+                obj.grid(2, 1, |t, u| {
+                    offset(
+                        std::array::from_fn(|k| root[k] + (tip[k] - root[k]) * t),
+                        angle,
+                        0.,
+                        0.,
+                        (u - 0.5) * 0.006,
+                    )
+                });
+            }
+            let r = growth.bloom_size_m;
+            obj.material("ivory");
+            for i in 0..15 {
+                let angle = turn + TAU * i as f64 / 15.;
+                let lift = (rng.draw() - 0.4) * r * 0.48;
+                obj.grid(1, 1, |t, u| {
+                    offset(
+                        tip,
+                        angle,
+                        r * (0.18 + 0.86 * t),
+                        lift * t,
+                        (u - 0.5) * r * (0.14 + 0.16 * t),
+                    )
+                });
+            }
+            obj.material("amber");
+            obj.dome(tip, 0.31 * r, 0.17 * r, 8);
         }
     }
     obj.finish()

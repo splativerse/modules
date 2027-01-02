@@ -3,6 +3,7 @@
 //! crown spread and height. The mesh module illustrates leaves and petals.
 
 use serde::Serialize;
+pub mod expansion;
 pub mod foliage;
 pub mod grass;
 pub mod mesh;

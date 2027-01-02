@@ -239,3 +239,65 @@ impl Bed {
         }
     }
 }
+
+/// Quantized prototype selection for observed sediment. Placement and
+/// clearance remain in the receiving chart. The fine fraction is a stock,
+/// not a probability of a new rock in every visible cell.
+pub fn clast_scale(gravel: f64, fines: f64, abrasion: f64) -> [f64; 3] {
+    let mobile = (gravel + fines).clamp(0., 1.);
+    let coarse = if mobile > 0. { gravel / mobile } else { 0. };
+    let intact = (1. - 0.60 * abrasion) * (0.5 + 0.5 * coarse);
+    let block = 0.46 + 0.84 * intact;
+    let chip = 0.050 + 0.13 * intact;
+    let buried = if abrasion > 0.4 { 0.40 } else { 0.23 };
+    [block, chip, buried]
+}
+
+#[test]
+fn abrasion_reduces_size_without_a_water_input() {
+    let source = clast_scale(0.8, 0.1, 0.);
+    let bed = clast_scale(0.8, 0.1, 0.8);
+    let silt = clast_scale(0.1, 0.8, 0.8);
+    assert!(source[0] > bed[0] && bed[0] > silt[0] && source[2] < bed[2]);
+    for d in [source, bed, silt] {
+        assert!(d[0] * 0.3f64.sqrt() > 2. * d[1]);
+    }
+}
+
+#[test]
+fn parent_rock_alone_preserves_dry_disk_geometry() {
+    let trial = |basalt_share| {
+        RiverBed::generate(
+            9354,
+            Habitat {
+                side_m: 8.,
+                available_m2: 40.,
+                wet_share: 0.25,
+                source_mm: 800.,
+                counts: [12, 32, 64],
+                sorting: 0.5,
+                form: 0.6,
+                basalt_share,
+                exposure: 0.4,
+                transport: 0.7,
+            },
+        )
+        .unwrap()
+    };
+    let light = trial(0.);
+    let dark = trial(1.);
+    assert_eq!(light.trials.len(), 108);
+    assert_eq!(light.occupied_m2, dark.occupied_m2);
+    let mut admitted = 0;
+    for (a, b) in light.trials.iter().zip(&dark.trials) {
+        assert_eq!((a.id, a.x, a.y, a.radius_m), (b.id, b.x, b.y, b.radius_m));
+        assert_eq!(a.decision, b.decision);
+        assert_eq!(
+            (a.material, b.material),
+            (Material::Granite, Material::Basalt)
+        );
+        admitted += usize::from(a.decision == Decision::Admitted);
+    }
+    assert!(admitted > 0);
+    eprintln!("{admitted} admitted disks, granite -> basalt at fixed position and radius");
+}

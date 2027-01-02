@@ -1,6 +1,9 @@
 // looks as a program: reads bodies as `system` prints them, and says for each one
 // that was asked about what Ray needs to show it. One JSON object on a line.
 #include "looks.h"
+#include "attachments.h"
+#include "ground.h"
+#include "../modules/surface/plates.h"
 #include "sheet.h"
 #include "debris.h"
 #include "fragments.h"
@@ -209,7 +212,14 @@ int main(int argc, char** argv) {
     bool beltView = false;
     looks::Layers layers;
     auto fragments = looks::Fragments::Unsupported;
-    bool stream = false;
+    bool stream = false, signedHeights = false, fieldSky = false;
+#ifdef BODIES_HAS_HEIGHT_SOURCE
+    bool scaledHeights = false, weatherGrid = false, regionalIce = false, currents = false;
+    bool surveyStream = false, clearHeights = false, groundFinish = false;
+#ifdef BODIES_HAS_PLACEMENT
+    bool surveyDetail = false;
+#endif
+#endif
     looks::StreamFeatures features;
 #ifdef BODIES_HAS_PLACEMENT
     auto scatter = looks::Scatter::Unsupported;
@@ -221,15 +231,32 @@ int main(int argc, char** argv) {
         auto module = stars::systems();
         try {
             configure(module, options.value("ray-forms"), wish);
+            fieldSky = module.supports("ray","planet",{"cloud-field-v1","cover-zero"});
             layers = looks::registerLayers(module);
             beltView = looks::registerDebris(module);
             fragments = looks::registerFragments(module);
             stream = module.supports("ray","planet",{"scatter-v1","scatter-layered","scatter-prototypes","scatter-stream"})
                 && !qEnvironmentVariableIsEmpty("SPLATIVERSE_REGION_WORKER");
+#ifdef BODIES_HAS_HEIGHT_SOURCE
+            weatherGrid = module.supports("ray","planet",{"weather-grid-v2"});
+            currents = module.supports("ray","planet",{"weather-currents-v1"});
+            regionalIce = module.supports("ray","planet",{"weather-sea-ice-v1"});
+            scaledHeights = module.supports("ray","planet",{"height-source-radius-v1"});
+            groundFinish = module.supports("ray","planet",{"height-source-finish-v1"});
+            clearHeights = module.supports("ray","planet",{"height-source-clear-v1"});
+            surveyStream = stream && module.supports("ray","planet",{"height-source-stream-v1"});
+#ifdef BODIES_HAS_PLACEMENT
+#ifdef BODIES_HAS_PATCH
+            surveyDetail = module.supports("ray","planet",{"height-source-detail-v1"});
+#endif
+#endif
+#endif
+            signedHeights = module.supports("ray","planet",{"height-source-v1"});
+            features.finish = stream && module.supports("ray","planet",{"ground-finish-v1"});
             features.solid = stream && module.supports("ray","planet",{"scatter-solid-stream"});
             features.detail = stream && module.supports("ray","planet",{"scatter-detail-v1"});
             features.spectrum = stream && module.supports("ray","planet",{"scatter-spectrum-v1"}) &&
-                qEnvironmentVariableIntValue("RAY_SHAPE_DETAIL")==1;
+                qEnvironmentVariable("RAY_SHAPE_DETAIL","1").toInt()==1;
             features.pieces = stream && module.supports("ray","planet",{"scatter-pieces-v1"});
             features.aggregate = features.pieces && module.supports("ray","planet",{"scatter-aggregate-v1"});
 #ifdef BODIES_HAS_PLACEMENT
@@ -339,6 +366,10 @@ int main(int argc, char** argv) {
     }
     QHash<QString,QJsonObject> catalogue;
     for (const auto v : bodies) catalogue.insert(v.toObject()["id"].toString(),v.toObject());
+    const auto profile = qgetenv("SPLATIVERSE_PLANET_PROFILE");
+    const auto selection = QJsonDocument::fromJson(profile).object();
+    const auto host = selection["body"].toString();
+    if (!profile.isEmpty() && host.isEmpty()) return fail("Planet profile needs a body");
     const auto asked = options.positionalArguments();
     for (const auto& id : asked.isEmpty() ? all : asked) {
         wish.summary = !preview.isEmpty() && preview != id;
@@ -349,6 +380,123 @@ int main(int argc, char** argv) {
                 return looks::layers(bodies, kept, body, radiusM, epoch, layers, wish.maps, record, notices);
             };
         }
+        wish.surveyRadiusM = wish.surveySeaPercent = 0;
+        wish.surveyStream = false;
+        // Field-aware renderers should never invent local clouds when a
+        // partial installation or a terrain-only survey supplies no sky.
+        wish.omitUnsupportedClouds = fieldSky;
+        wish.heightRevision.clear();
+        wish.weatherRevision.clear();
+        QJsonObject files;
+        const bool local = !wish.names && !wish.summary && wish.place != "globe" && wish.place != "moons";
+        const bool selected = !host.isEmpty() && host == id;
+        bool automatic = false;
+#ifdef BODIES_HAS_HEIGHT_SOURCE
+        // The live stream must use the same terrain as the renderer.
+        // A surveyed river carries both its signed bed and the water mask to the worker.
+        const bool bodyRelief = selected && selection["forcing"] == "body"
+            && selection.contains("reliefModel") && !selection.contains("recipe");
+        const bool banks = selected && selection["forcing"]=="body" && selection.contains("recipe")
+            && selection["bankSection"].toObject()["export"].toBool()
+            && !qEnvironmentVariableIsEmpty("SPLATIVERSE_SURFACE_PROFILE");
+        automatic = local && (profile.isEmpty() || bodyRelief || banks) && !qEnvironmentVariableIsEmpty("SPLATIVERSE_HEIGHT_PROVIDER")
+            && body["kind"] == "planet" && body["ground"].toObject()["value"] == "yes";
+        // A named assembly is surveyed against a particular plate surface.
+        // Changing that datum would drop the anchor advertised by --quick.
+        if (automatic && profile.isEmpty() && !wish.at && !place.isEmpty()) {
+            const auto seed = catalogue.value(body["parent"].toString())["seed"].toInteger(-1);
+            const auto terrain = surface::plateSea(looks::seaFraction(body)).terrain();
+            for (const auto& anchor : looks::attachments(seed, terrain, id)) {
+                if (anchor.id == place) {
+                    automatic = false;
+                    break;
+                }
+            }
+        }
+#ifdef BODIES_HAS_PLACEMENT
+        if (automatic && !surveyStream) {
+            out["weatherFallback"] = "Placement requires a worker and height-source-stream-v1";
+            automatic = false;
+        }
+        if (automatic && !qEnvironmentVariableIsEmpty("SPLATIVERSE_SURFACE_PROFILE")
+            && !(surveyDetail && features.detail)) {
+            out["weatherFallback"] = "The requested surface profile needs height-source-detail-v1 and scatter-detail-v1";
+            automatic = false;
+        }
+#endif
+        if (automatic && !(signedHeights && scaledHeights && weatherGrid && regionalIce && wish.bare)) {
+            out["weatherFallback"] = "Renderer lacks layered body survey support";
+            automatic = false;
+        }
+#endif
+        if (local && (selected || automatic)) {
+            if (!signedHeights) return fail("Planet profile requires Ray height-source-v1");
+#ifdef BODIES_HAS_HEIGHT_SOURCE
+            try {
+                const auto anchor=QJsonArray{wish.at ? wish.at->latitude : 0.,wish.at ? wish.at->longitude : 0.};
+                const bool allowClear = automatic && !selected && clearHeights && wish.zeroCover;
+                const bool finish = automatic && !selected && groundFinish && surveyStream &&
+                    body["biosphere"].toObject()["value"]!="established" && looks::groundOf(body)==looks::Ground::Sea &&
+                    body["sea-of"].toObject()["value"]=="water" && qEnvironmentVariableIsEmpty("SPLATIVERSE_SURFACE_PROFILE");
+                const bool course = finish && currents && wish.at;
+                const auto survey = looks::heightSource(bodies,kept,body,epoch.value_or(0),anchor,bool(wish.at),false,allowClear,course);
+                if (!survey.course.isEmpty()) out["course"]=survey.course;
+                if (!survey.unavailable.isEmpty()) {
+                    if (selected) return fail(survey.unavailable);
+                    out["weatherFallback"] = survey.unavailable;
+                    // A global climate fraction alone cannot supply a cloud
+                    // field or identify its condensate on another world.
+                    wish.omitUnsupportedClouds = wish.zeroCover;
+                } else {
+                    auto offer = survey.height;
+                    if (finish && offer["recipe"].toObject()["reliefModel"]=="geologic-v1")
+                        offer["finish"]="regolith-v1";
+                    const auto& grid = survey.grid;
+                    if (!survey.weatherFallback.isEmpty()) {
+                        out["weatherFallback"] = survey.weatherFallback;
+                        wish.omitUnsupportedClouds = true;
+                    }
+                    const auto recipe = offer["recipe"].toObject();
+                    const double metres = recipe["radiusKm"].toDouble() * 1000.;
+#ifdef BODIES_HAS_PLACEMENT
+                    wish.surveyStream = automatic;
+#else
+                    // A mineral worker needs no population provider. Never
+                    // enable stock plants for an established but unsupported host.
+                    wish.surveyStream = automatic && surveyStream && features.solid &&
+                        body["biosphere"].toObject()["value"] != "established";
+#endif
+                    wish.surveySeaPercent = recipe["coverage"].toInt();
+                    if (metres != surface::terrainRadiusM) {
+                        if (!scaledHeights || (grid.isEmpty() && !allowClear))
+                            return fail("Scaled planet survey requires Ray height-source-radius-v1 and layered weather");
+                        if (!(metres >= 100000 && metres <= 20000000 && std::abs(metres - std::round(metres)) <= 1e-6))
+                            return fail("Planet survey needs a radius in whole metres between 100000 and 20000000");
+                        wish.surveyRadiusM = int(std::round(metres));
+                    }
+                    if (!grid.isEmpty()) {
+                        if (!weatherGrid) return fail("Planet weather requires Ray weather-grid-v2");
+                        if (grid.contains("currents") && !currents)
+                            return fail("Planet currents require Ray weather-currents-v1");
+                        if (grid.contains("seaIce") && !regionalIce)
+                            return fail("Planet reservoir requires Ray weather-sea-ice-v1");
+                        const auto bytes=QJsonDocument(grid).toJson(QJsonDocument::Compact);
+                        wish.weatherRevision=QString::fromLatin1(QCryptographicHash::hash(bytes,QCryptographicHash::Sha256).toHex());
+                        files["planet.conditions"]=QString::fromUtf8(bytes);
+                        out["weatherSource"]=grid["revision"];
+                    }
+                    const auto bytes = QJsonDocument(offer).toJson(QJsonDocument::Compact);
+                    wish.heightRevision = QString::fromLatin1(QCryptographicHash::hash(bytes,QCryptographicHash::Sha256).toHex());
+                    files["planet.height"] = QString::fromUtf8(bytes);
+                    out["heightSource"] = offer;
+                }
+            } catch (const std::exception& error) {
+                return fail(QString::fromUtf8(error.what()));
+            }
+#else
+            return fail("Planet profile requires the Rust terrain provider");
+#endif
+        }
         auto made = [&] {
             if (body["kind"] != "belt") return looks::scene(bodies, id, options.value("scenes"), wish);
             const auto star = catalogue.value(body["parent"].toString());
@@ -356,8 +504,12 @@ int main(int argc, char** argv) {
             out["debris"] = distribution;
             return looks::debrisView(body,star,distribution,wish,beltView);
         }();
-        QJsonObject files;
-        if (made.refused.isEmpty() && !wish.names && stream) {
+        if (!qgetenv("SPLATIVERSE_MINERAL_FINISH").isEmpty())
+            out["groundFinish"] = QJsonObject{{"status","fallback"},{"reason",
+                qgetenv("SPLATIVERSE_MINERAL_FINISH")=="off" ? "Offer disabled" :
+                !stream ? "No surface stream" : !features.finish ? "No ground-finish-v1" : "No eligible mineral source"}};
+        if (made.refused.isEmpty() && !wish.names && stream && (wish.heightRevision.isEmpty() || wish.surveyStream)) {
+            const auto surveyFiles = files;
             try {
                 // A kept catalogue's drawn values are authoritative. Leave
                 // generated catalogues unmarked to replay full-precision draws.
@@ -369,7 +521,7 @@ int main(int argc, char** argv) {
                 if (made.populationSeaPercent && !out.contains("surfaceStream"))
                     throw std::runtime_error("No population provider in this build");
             } catch (const std::exception& error) {
-                files = {};
+                files = surveyFiles;
                 const auto reason = QString::fromUtf8(error.what());
                 out["surfaceStream"] = QJsonObject{{"status","unavailable"},{"reason",reason}};
                 if (made.populationSeaPercent) {
@@ -382,6 +534,8 @@ int main(int argc, char** argv) {
                 else made.refused += " " + notice;
             }
         }
+        if (out.contains("weatherFallback"))
+            made.said << "Local weather fallback. " + out["weatherFallback"].toString();
         if (!made.refused.isEmpty()) out["refused"] = made.refused;
         else {
             auto places = looks::places(made.text);
@@ -423,7 +577,7 @@ int main(int argc, char** argv) {
                 if (!made.terrain.isEmpty()) out["terrain"] = made.terrain;
                 if (!made.directionalLights.isEmpty()) out["directionalLights"] = made.directionalLights;
                 if (!made.render.isEmpty()) out["render"] = made.render;
-                if (!stream) {
+                if (!stream && wish.heightRevision.isEmpty()) {
                     looks::attachFragments(bodies,body,epoch.value_or(0),fragments,made,files,out);
 #ifdef BODIES_HAS_PLACEMENT
                     looks::attachPatch(bodies,body,epoch.value_or(0),scatter,material,made,files,out,options.value("life-entity"));

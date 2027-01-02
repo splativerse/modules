@@ -1,5 +1,6 @@
 #include "region_population.h"
 #include "cube_grid.h"
+#include "population_key.h"
 #include "ground_disk.h"
 #include "ground_cover.h"
 #include "land_site.h"
@@ -79,7 +80,7 @@ struct Field {
     RegionPlot& at(int x,int z) { return plots[(z+1)*side+x+1]; }
 
     std::string pageKey(int face,int x,int z) const {
-        return faces[face]+"/"+std::to_string(x)+"/"+std::to_string(z);
+        return populationPage(faces[face],x,z);
     }
 
     // Project the same point into this cell's own chart, including
@@ -156,7 +157,7 @@ void survey(graph::Graph& world, graph::Entry& host, const Region& region,
             throw std::invalid_argument("Invalid terrain measurement in cell " + std::to_string(row*span+col));
         if (c.groundM <= c.seaLevelM || c.wetShare == 1.) continue;
         wet = graph::Observation(c.wetShare);
-        wet.resolutionM = region.community ? 2. : field.pitchM;
+        wet.resolutionM = region.community ? field.pitchM/8 : field.pitchM;
         wet.value.whole = std::make_shared<const surface::Footprint>(surface::Footprint{
             degree*std::atan2(y,std::hypot(x,z)),degree*std::atan2(x,z),region.radiusM,
             c.groundM,c.seaLevelM,c.grade,false});
@@ -282,7 +283,7 @@ RegionPopulation resolveRegion(graph::Graph& world, graph::Entry& host, const Re
         region.x >= faceRegions || region.z >= faceRegions || !(scale > 0 && scale*width*faceRegions/2 <= 1e9))
         throw std::invalid_argument("Invalid level-zero region or unsupported body radius");
 
-    const auto key = graph::keyed(graph::keyed(graph::keyed(host.seed,reality),revision),host.id);
+    const auto key = populationKey(host,reality,region.bodyPopulation ? "1" : revision);
     Field field;
     field.pitchM = pitch*scale;
     // A borrowed root must see the same footprint on both sides of a
@@ -299,12 +300,12 @@ RegionPopulation resolveRegion(graph::Graph& world, graph::Entry& host, const Re
     field.border = region.halo.has_value() && (!woodyOnly || compete);
     field.ownerHalo = region.ownerHalo;
     for (int face=0; face<6; ++face) {
-        field.faces[face] = "land/1/"+std::to_string(key)+"/"+std::to_string(face);
+        field.faces[face] = populationFace(key,face);
         field.soilSeeds[face] = graph::keyed(key,field.faces[face]);
     }
     graph::Providers land;
     if (region.community) {
-        if (region.radiusM!=surface::terrainRadiusM || !world.module.extensions.contains("bodies.sample.land"))
+        if (!world.module.extensions.contains("bodies.sample.land"))
             throw std::invalid_argument("Community requires a reference terrain survey");
         bindProviders(land,false);
         land.add(region.community->provider);
@@ -355,19 +356,16 @@ RegionPopulation resolveRegion(graph::Graph& world, graph::Entry& host, const Re
         }
         if (!plot.growth && !plot.community) continue;
         const auto& cell = *plot.owner;
-        const auto id = field.pageKey(cell.face,cell.x/span,cell.z/span)+"/"+std::to_string(cell.z%span*span+cell.x%span);
+        const auto id = populationCell(field.faces[cell.face],cell.x,cell.z);
+        // One estimate per occupied plot, including on strided parent
+        // surveys. Keep authored clearings out of unresolved footprints.
+        const double cx=(col+.5)*field.pitchM, cz=(row+.5)*field.pitchM;
+        const bool cover=region.surveyCover && woodyOnly && local &&
+            (region.reservations.empty() || !reserved(plot,cx,cz,.71*field.pitchM*(1<<region.surveyLevel)));
         if (plot.community) {
-            const auto stand=region.community->expand(*plot.community,id,woodyOnly);
+            const auto stand=region.community->expand(*plot.community,id,woodyOnly,field.pitchM);
             const int index=row*span+col;
-            if (!woodyOnly) out.mat[index]=stand.ground;
-            else if (region.surveyCover && local) {
-                // An unresolved footprint must respect authored exclusions.
-                // Half its diagonal grows with the survey stride.
-                const double reach=.71*field.pitchM*(1<<region.surveyLevel);
-                if (region.reservations.empty() ||
-                    !reserved(plot,(col+.5)*field.pitchM,(row+.5)*field.pitchM,reach))
-                    out.mat[index]=stand.ground;
-            }
+            if (!woodyOnly || cover) out.mat[index]=stand.ground;
             auto* census=region.inspectCanopy ? &out.canopyCells[index].emplace() : nullptr;
             if (census) {
                 census->demand.cover=stand.canopy;
@@ -383,14 +381,18 @@ RegionPopulation resolveRegion(graph::Graph& world, graph::Entry& host, const Re
                 if (trace) record(plot,x,z,e.id,e.lineageId,cleared ? "authored-exclusion" : "established",nullptr,{},false);
                 if (cleared) continue;
                 if (census && woody) ++census->established;
-                e.eastM=x;
-                e.northM=-z;
+                e.eastM=x/scale;
+                e.northM=-z/scale;
                 members.push_back(std::move(e));
             }
             continue;
         }
         const auto& growth = *plot.growth;
         const auto population = forPlacement(growth,plot.tuftCover);
+        // The coarse request never enumerates small roots. Integrate
+        // their expected occupancy using the same establishment curve.
+        if (cover && plot.tuftCover>0)
+            out.mat[row*span+col]=std::min(1.,plot.tuftCover)*botanist::tuftDecision(field.fine(cx,cz),id).probability;
         // Life preserves ground competition in the placement order even
         // when the caller only wants the canopy.
         auto* demand = region.inspectCanopy && local ? &out.canopyCells[row*span+col].emplace().demand : nullptr;

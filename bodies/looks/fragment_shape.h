@@ -15,6 +15,7 @@ struct FragmentReference {
     static constexpr int level = 2;
     std::uint64_t bodySeed;
     bool frozenWater;
+    bool transported = false, basalt = false;
     const char* assumptions() const;
 };
 std::optional<FragmentReference> fragmentReference(const substrate::SurfaceEstimate& site);

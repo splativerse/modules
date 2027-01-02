@@ -56,6 +56,22 @@ with tempfile.TemporaryDirectory() as temp:
     fragments = site[stones]['patch']['decisions']
     assert site[roots]['patch']['inputs']['obstacles'] == [
         [r['x'], r['y'], r['radius_m']] for r in fragments if r['admitted']]
+    # Selecting Planet adds substrate evidence without reseeding the trials.
+    os.environ.pop("SPLATIVERSE_PLANET_PROFILE", None)
+    combo = selected + ['planet']
+    schema = run(combo, '--schema')
+    lithos = next(e for e in schema['extensions'] if e['name']=='lithos.patch')
+    assert any(r['kind']=='planet.surface' and r['name']=='dry-materials' for r in lithos['requires'])
+    local = query(combo)
+    survey = local['planet.surface']['patch']
+    patch = local[stones]['patch']
+    weights = survey['dryMaterials']
+    assert weights == patch['inputs']['materials'] and sum(weights)==255 and weights[3]==0
+    assert 'planet.surface' in patch['reads']
+    assert abs(patch['rockShare'] - patch['inputs']['mineral'] * sum(weights[:2])/255) < 1e-12
+    assert [r['id'] for r in patch['decisions']] == [r['id'] for r in fragments]
+    assert local[roots]['patch']['inputs']['obstacles'] == [
+        [r['x'],r['y'],r['radius_m']] for r in patch['decisions'] if r['admitted']]
     for k in [stones, roots]:
         rows = site[k]['patch']['decisions']
         assert len({r['id'] for r in rows}) == len(rows) and all(isinstance(r['id'], str) for r in rows)

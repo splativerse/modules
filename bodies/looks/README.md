@@ -30,7 +30,7 @@ the best view. Use the supplied `focusFrame.reference.axes` to compare
 directions across scenes. The displayed meridian alone includes the
 viewpoint's rotation.
 
-`--scenes` names the folder `scenes` shipped with the selected Ray. The adapter starts from `planet/continents.scene`. When the scene explicitly sets `(ground off)`, the adapter uses `planet/frame.inc` if available to load the same camera and flight settings without reading terrain meshes. When the adapter emits `(bare …)`, it selects `planet/bare.inc` only if the renderer advertises that include and the file exists. This keeps terrain and ground materials while leaving out plant meshes. Vegetated scenes and older resource sets continue to use `planet/plants.inc`.
+`--scenes` names the folder `scenes` shipped with the selected Ray. The adapter starts from `planet/continents.inc`. The standalone `planet/continents.scene` adds its own sky. Older resource sets without the include use their original `continents.scene` template. When the scene explicitly sets `(ground off)`, the adapter uses `planet/frame.inc` if available to load the same camera and flight settings without reading terrain meshes. When the adapter emits `(bare …)`, it selects `planet/bare.inc` only if the renderer advertises that include and the file exists. This keeps terrain and ground materials while leaving out plant meshes. Vegetated scenes and older resource sets continue to use `planet/plants.inc`.
 
 - **`--ray-forms FORMS`** takes the output of `ray --forms`. Use it with `--schema` to inspect the [registered adapters](../modules/README.md) without loading a system. For a local surface, `said` reports when Ray uses default gravity or cannot apply a stated wind observation. A speed of zero requests calm conditions. An absent observation requests no wind change.
 - **`--can sky,bare,air,toward`** is the older alternative. It selects other bodies and stars, ground of one color with a frozen sea, a planet without air, and a sun that stands along the axes of the planet. `ray --forms` tells.
@@ -38,11 +38,11 @@ viewpoint's rotation.
 - **`--at LATITUDE,LONGITUDE`** wishes for any place on the ground, or with `,orbit` high above it. The answer then has a **`stand`**: the planet as Ray names it in its addresses, the place, the heading and the pitch in degrees, and the height in meters, or none for on the ground. The scene has a viewpoint `there` near it.
 - **`--plate PROGRAM --maps FOLDER`** draws maps of the bodies in the sky into that folder. A map that is there is not drawn again.
 
-**Snow:** the climate of the body is worked out again from the values that were read, and gives the share of the year under snow by latitude and height as a table of plain numbers, `body.snow`. This happens only with a Ray whose own `continents.scene` names such a table. Snow cover and sea phase are separate. The forest gives way where snow lies all year.
+**Snow:** the climate of the body is worked out again from the values that were read, and gives the share of the year under snow by latitude and height as a table of plain numbers, `body.snow`. This happens only with a Ray whose planet template names such a table. Snow cover and sea phase are separate. The forest gives way where snow lies all year.
 
 - **Color and strength** follow from the temperature of the star after Planck, at three wavelengths, and from the light that reaches the body. A cool star sends much of its light as infrared, so less of it can be seen.
 - **Size** follows from the radius of the star and the distance.
-- At the Earth's values color, strength and size are those of the sun in `planet/continents.scene`, which is low and a little warm.
+- At the Earth's values color, strength and size are those of the sun in the planet template, which is low and a little warm.
 - **Where it stands** follows from the orbit, the lean of the axis, and what the orbits tab makes up ([places.h](../system/places.h)). That fixes the latitude over which it stands. No data say how far the body has turned, so the hour is chosen: the morning when the sun stands 10.4 degrees high at the coast, or a little later or earlier, see [below](#one-star-at-every-hour). The view there turns so that the sun is in it. The place in orbit moves along its latitude until the ground below has light. For any other place in the wish (`at`) the hour is the morning there by the same heights, and `stand` says where the camera belongs and where it looks. A scene does not know the height of the ground, so `stand` leaves that to Ray.
 - Light below .02 and above 4 times that of the Earth is drawn at these limits, and the disc at most 5 degrees in radius. They are chosen by eye.
 
@@ -295,14 +295,16 @@ observer approaches from. The [surface sampler](../sample/README.md) owns
 ground influence and cross-boundary placement. Static resources remain
 readable for historical scenes and compatibility tests.
 
-For living surfaces, `looks` prepares the [Life shapes](https://github.com/splativerse/life#generate-a-rooted-plant)
+[Life](../../life/README.md) determines biosphere occurrence.
+[Botanist](../../botanist/native/README.md) supplies established roots.
+For living surfaces, `looks` prepares [Plantae shapes](../../plantae/README.md)
 for the scene. Revision 2 provides 24 tuft meshes and 18 woody meshes,
 including pole, compact and branching forms. The material library
 distinguishes opaque bark and translucent foliage. A positive trunk
 radius gives the renderer a solid contact dimension. Each worker checks
 the pool ID and reads a compact `palette` in `surface.json`. Each entry
 holds lineage ID, variant, model name and measured height in metres.
-At startup each worker checks the height against the matching Life
+At startup each worker checks the height against the matching Plantae
 prototype and discards the geometry. Regional requests reuse the verified
 table and need no OBJ files. Older manifests without a palette or
 morphology revision use the original tuft names and stock trees.
@@ -310,7 +312,7 @@ morphology revision use the original tuft names and stock trees.
 Revision 3 adds six flexible flowering herbs. The table now has 48
 plant models and can share a scene with the 12 mineral shapes. A
 lineage can have multiple models with the same variant index. Use
-the model name and variant together when resolving geometry. Life
+the model name and variant together when resolving geometry. Plantae
 chooses the shape after establishment and supplies the measured top.
 The worker preserves the lineage, root ID, parent and supported
 height. For an accepted flowering root, inspection adds
@@ -331,6 +333,27 @@ bytes, so it changes when a model gains hints. The placement manifest
 in `surface.json`, worker responses, root IDs and parent links stay
 identical. Omitting the capability preserves the original OBJ files
 and resource ID. Mineral-only streams are unchanged in either mode.
+
+#### Ground detail on a signed survey
+
+An automatic signed survey of a rocky liquid shore can supply a mineral
+stream with Life omitted, unresolved or sterile. Check `surfaceStream.support`
+for `ground` and `surfaceStream.biosphere` for the separate occupancy state.
+The worker uses signed terrain contact. It requires `height-source-stream-v1`
+and `scatter-solid-stream` in Ray. A submerged sample can have zero
+placements while the stream is active. Older plate scenes retain their
+original selection rules.
+
+With a named profile, the worker and Ray need `height-source-stream-v1`,
+`height-source-detail-v1` and `scatter-detail-v1` for a combined terrain
+and detail stream. Check `surfaceStream.heightSource`, `referenceRadiusM`
+and `detailSpan` together. Each request must match the digest and radius.
+Ray sends centre heights, grade and five wet taps per habitat cell.
+The worker makes proposals using the physical cell scale and returns
+nominal page coordinates. Botanist scales regional slots per cell axis
+up to twice the original count for trees and 1.5 times for ground clumps.
+This bounds work on large bodies. The [window contract](../../patch/README.md)
+describes the separate fine grid and the one-cell halo limit.
 
 #### Projected coverage of groups
 
@@ -391,7 +414,7 @@ resources without this field use the original half-degree relief slope.
 A frozen sea still assumes a level interface.
 
 For living surfaces, `placementRevision` in the receipt and resource
-selects Life's root placement rules. Revision 3 uses the expected crown
+selects Botanist's root placement rules. Revision 3 uses the expected crown
 area over supported sizes. The worker reads older resources without that
 field as revision 2, which budgets mature crown area. The resource hash
 changes when placement rules change. The species pool and stable root
@@ -399,7 +422,7 @@ keys use their original revisions.
 
 ### Habitat profile for review
 
-Build with the matching Life provider on `feature/habitat-populations`.
+Use the [integrated build](../../README.md) with `--with-life`.
 Set `SPLATIVERSE_SURFACE_PROFILE=habitat-v1` when producing a **new**
 scene. Living surfaces record placement and morphology revisions 4.
 Surveyed mineral plates also record `chipSupplyRevision` 1. Leaving the
@@ -411,7 +434,7 @@ budget. Inspection can report `upright-tuft`, `layered-crown`,
 Send `"inspectCanopy": true` on a living region request for a row-major
 `canopyCells` array. Each resolved plot reports projected `cover`,
 expected stems from crown size (`expected`), local `limit`, roots
-`admitted` by Life and `established` after regional competition.
+`admitted` by Botanist and `established` after regional competition.
 A null entry means the plot had no growth report. These counts precede
 renderer selection. Omit the flag for ordinary delivery.
 
@@ -441,15 +464,19 @@ within a normalized 128 m square. Use their shape and density to estimate
 cover. Resolve individual roots and their IDs from detailed pages only.
 
 Send `"coverV1":true` with `"woodyOnly":true` to request distant
-low cover as well. With the community-v3 stand profile the optional
+low cover as well. With a ground detail palette the optional
 `coverV1` reply names a small model by `name` and `variant`. Its
 `density` is a base64 string of 64 UNORM8 occupied fractions, x fastest
 in the same 8 × 8 plot order as the terrain samples. Empty plots, water
 and plots near reserved ground contribute zero. `heightM` represents
 the stand in metres. `areaRatio` gives effective one-sided optical area
 per occupied square metre, adjusted for overlapping blades. Multiply by
-the occupied fraction and plot area once. These estimates reuse the
-community decision, have no instance IDs and never add to the root count.
+the occupied fraction and plot area once. Tallgrass uses the stand
+model and its fitted area. Earlier community profiles use their existing
+ground fraction and a tuft model. Sward estimates tuft occupancy from
+the local growth fractions and the probability of establishment on the
+sampled soil. These estimates have no instance IDs and never add to the
+root count.
 An absent layer leaves the original canopy survey unchanged.
 
 With `scatter-solid-stream`, rocky plate worlds with a partial liquid
@@ -469,7 +496,7 @@ one shape can appear at many sizes. Older manifests without this field
 retain the 12 cm diameter. Unknown revisions fail to load. Block and
 plant placement keys stay fixed. The new size can change which chips fit.
 
-On mixed pages `basalContactRevision: 1` reserves Life's basal disk for
+On mixed pages `basalContactRevision: 1` reserves Botanist's basal disk for
 each established root and shoot before delivery limits. It uses growth
 form and resolved height. A change in the visible trunk base alone leaves
 stone placement intact. Resources without the field retain the previous
@@ -641,7 +668,32 @@ selects the legacy sky and reports why. The graph retains the full values.
 
 For the legacy sky, the registered `bodies.surface.air-column` adapter estimates the mass of air above a unit area from surface pressure divided by gravity. Relative to Earth's reference column this is `(pressureBar / 1.01325) × (9.80665 / gravityMps2)`. The adapter only accepts positive values in bar and m/s². Ray keeps an Earth-like vertical profile and scattering coefficients and caps the density at one Earth column. The session reports clipping and missing inputs. This approximation does not model gas-specific colors, aerosols or clouds.
 
-The cloud model separately supplies `cloud`. With `cover-zero` support Ray can skip clouds while keeping the sky. An explicit zero means clear sky. If the model has no coverage value, the adapter omits clouds and reports the unknown value as such. Positive coverage is limited to 0.05–0.95. Older renderers retain the terrain template's fallback when coverage is unknown.
+For a [native planet survey](../../planet/README.md), Looks asks
+`planet.conditions` which surface atmospheres it supports. A stated
+zero `cloud` retains the weather grid with clear optics. This preserves
+the physical radius, terrain and water state. If the provider declines
+an automatic request, `weatherFallback` records its reason. With
+`cover-zero`, Looks omits unsupported clouds and reports any positive
+climate fraction that the preview cannot represent. A vacuum keeps
+`air 0`. An explicit request for an unavailable survey fails.
+
+For an automatic liquid water coast, `height-source-clear-v1` and
+`cover-zero` let Looks retain valid signed terrain at the physical radius
+when `planet.conditions` declines the atmosphere. The scene includes
+`planet.height` and explicit zero cloud cover. There is no local weather
+grid. Compare `heightSource.terrain` with `planet.surface` and inspect
+`weatherFallback` for the model limit. A renderer without this capability
+keeps the previous preview path.
+
+When Ray advertises both `cloud-field-v1` and `cover-zero`, a partial
+installation or terrain-only survey without a cloud field also gives
+a clear preview. Inspect `said` for any omitted positive fraction.
+
+The compatibility path for earlier renderers uses scalar `cloud` when
+the survey is disabled or lacks renderer support. Positive coverage is limited to
+0.05–0.95. With `cover-zero`, a zero or unknown value suppresses clouds
+and the notice distinguishes the two. Older renderers retain the
+terrain template's fallback when coverage is unknown.
 
 Run `ctest --test-dir build -R '^looks-seeds$'` from the repository root to compare both systems at 23.5° north, 45.5° west, then regenerate the first one. The check also exercises a renderer without the air control.
 
@@ -1044,7 +1096,7 @@ only when Ray confirms both slots on a completed frame. The graph's
 
 ## One star at every hour
 
-Ray reads the color, the strength and the `ambient` of a sun as the light on the ground where the scene starts, at the height that the sun has there, and works out from that what is above the air and elsewhere. The numbers of `continents.scene` hold for a sun 31 degrees high. With the same numbers and a sun 8 degrees high the clouds were lavender from orbit. So [air.h](air.h) carries them to the height of the hour, with the numbers of Ray's own air.
+Ray reads the color, the strength and the `ambient` of a sun as the light on the ground where the scene starts, at the height that the sun has there, and works out from that what is above the air and elsewhere. The numbers of the planet template hold for a sun 31 degrees high. With the same numbers and a sun 8 degrees high the clouds were lavender from orbit. So [air.h](air.h) carries them to the height of the hour, with the numbers of Ray's own air.
 
 That is exact for the sun. The sky has one number and no color, so below a low sun it would come out much too blue, or a forest much too dark. The hour therefore stays away from those at which the sun stands between 1 and 15 degrees high at the start: it moves to the nearest other one, and the words say how high the sun is then. The night keeps its hour. A Ray whose `--forms` name `toward` for `sun` takes the way to the sun along the axes of its planet, and counts the numbers for a sun 30 degrees high wherever the scene starts. It needs neither, and gets the hour that was meant.
 

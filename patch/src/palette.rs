@@ -7,8 +7,35 @@ use std::fmt::Write;
 
 pub(super) enum Palette {
     Individuals,
-    Stands,
+    Forest { pieces: bool },
+    Stands { pieces: bool, brush: bool },
     Tall { pieces: bool, fitted: bool },
+}
+
+fn brush(key: u64, dense: bool) -> plantae::mesh::GroupedMesh {
+    // Sample the two shared regional silhouettes once.
+    // The stand represents groups of roots as visual detail.
+    let (_, grass) = seed_grass(key, 0.85, 1., TallMeadow::FORM).unwrap();
+    let founder = TallMeadow::generate(key, Site { moisture: 0.85 }).unwrap();
+    let blooms = botanist::place(
+        key,
+        0.85,
+        1.,
+        founder.tuft_radius_m,
+        founder.flower_radius_m,
+        &[],
+    )
+    .into_iter()
+    .filter(|r| r.admitted && r.flower)
+    .take(if dense { 10 } else { 4 })
+    .map(|r| {
+        (
+            [r.x - 0.5, r.y - 0.5],
+            TallMeadow::generate(r.id, Site { moisture: 0.85 }).unwrap(),
+        )
+    })
+    .collect::<Vec<_>>();
+    plantae::mesh::brush_stand(key, &grass, dense, &blooms)
 }
 
 pub(super) fn palette(seed: u64, style: Palette) -> Value {
@@ -21,7 +48,11 @@ pub(super) fn palette(seed: u64, style: Palette) -> Value {
         }
     );
     let plant = |kind: &str, variant, ((mut obj, mtl), ranges): plantae::mesh::GroupedMesh| {
-        if matches!(style, Palette::Tall { pieces: true, .. }) {
+        if matches!(
+            style,
+            Palette::Tall { pieces: true, .. } | Palette::Forest { pieces: true }
+        ) || (kind == "stand" && matches!(style, Palette::Stands { pieces: true, .. }))
+        {
             if fitted && kind == "stand" && variant == 1 {
                 writeln!(obj, "# ray-aggregate-v1").unwrap();
             }
@@ -39,13 +70,23 @@ pub(super) fn palette(seed: u64, style: Palette) -> Value {
     let mut models = Vec::new();
     for variant in 0..2 {
         let key = seed.wrapping_add(variant);
+        if matches!(style, Palette::Forest { .. }) {
+            use plantae::mesh::forest;
+            models.push(plant("fern", variant, forest::fern(key)));
+            models.push(plant("shrub", variant, forest::shrub(key, variant == 1)));
+            models.push(plant("deadwood", variant, forest::deadwood(key)));
+            models.push(plant("litter", variant, forest::litter(key, variant == 1)));
+            continue;
+        }
         for (kind, form) in [("tuft", tuft), ("short", Grass::Grama)] {
             let (_, organs) = seed_grass(key, 0.85, 1., form).unwrap();
             if !matches!(style, Palette::Individuals) && kind == "tuft" {
                 models.push(plant(
                     "stand",
                     variant,
-                    if variant == 1 && fitted {
+                    if matches!(style, Palette::Stands { brush: true, .. }) {
+                        brush(key, variant == 1)
+                    } else if variant == 1 && fitted {
                         plantae::mesh::fitted_stand(key, &organs)
                     } else {
                         plantae::mesh::stand_pieces(key, &organs, variant == 1)
@@ -85,7 +126,13 @@ fn model(kind: &str, variant: u64, (obj, mtl): (String, String)) -> Value {
         .filter_map(vertex)
         .map(|p| p[1])
         .fold(0., f64::max);
-    let height = if kind == "stone" { 0.1 } else { top };
+    // One shrub prototype serves both forest and open wash recruits.
+    // The instance stream can enlarge its measured height at most twice.
+    let height = match kind {
+        "stone" => 0.1,
+        "shrub" => 0.9,
+        _ => top,
+    };
     let mut mesh = String::new();
     for line in obj.lines() {
         if let Some(p) = vertex(line) {
@@ -136,6 +183,18 @@ pub(super) fn spectrum(obj: &str) -> Option<[u8; 2]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn brush_keeps_heads_and_blooms_in_the_shared_pieces() {
+        for dense in [true, false] {
+            let mesh = brush(42, dense);
+            assert!(mesh == brush(42, dense));
+            let ((obj, _), pieces) = mesh;
+            assert!(obj.contains("usemtl straw") && obj.contains("usemtl ivory"));
+            let faces = obj.lines().filter(|line| line.starts_with("f ")).count();
+            assert_eq!(faces, pieces.iter().map(|p| p.1).sum::<usize>());
+        }
+    }
+
     #[test]
     fn aggregate_requires_optical_pieces() {
         let plain = |fitted| {

@@ -49,6 +49,10 @@ def check(directory):
                 assert wide["output"] and all(r["source_id"] == str(2**64 - 1)
                                               for r in wide["output"])
                 assert wide == call(binary, *args, "-", data=json.dumps(wide["input"]))
+    tall = call(directory / "plantae", "sample", "plantae.tallgrass", "42")["output"]
+    assert 1 <= tall["tuft_height_m"] <= 2 and tall["flower_height_m"] > tall["tuft_height_m"]
+    short = call(directory / "botanist", "sample", "botanist.understory", "42")["output"]
+    assert short and all(not row["flower"] and row["radius_m"] == .02 for row in short)
     call(directory / "materia", "sample", "materia.tiles", str(2**32), error=True)
     # Pass only the traits Botanist uses. A locally absent lineage keeps
     # its identity in the pool even when no member of it establishes here.

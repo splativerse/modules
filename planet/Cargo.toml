@@ -1,0 +1,16 @@
+[package]
+name = "planet"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+
+[dependencies]
+hydros = { path = "../hydros" }
+atmos = { path = "../atmos" }
+weather-grid = { path = "../weather-grid" }
+sha2 = "0.10"
+glam = "0.30"
+splat-provider = { path = "../provider" }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["float_roundtrip"] }

@@ -26,7 +26,7 @@ struct Community {
     graph::Provider provider;
     std::string pool;
     std::function<double(const botanist::Entity&)> contact;
-    std::function<RegionalStand(const graph::Value&,const std::string&,bool)> expand;
+    std::function<RegionalStand(const graph::Value&,const std::string&,bool,double pitchM)> expand;
 };
 struct Region {
     int face, x, z; // tangent cube, level zero, 65536 regions per face axis
@@ -48,6 +48,9 @@ struct Region {
     bool inspectCanopy = false;
     std::span<const frames::GroundDisk> reservations{};
     const Community* community = nullptr;
+    // Current placement uses the body generation. Archived scenes used
+    // the terrain file digest, which changes as neighbours arrive.
+    bool bodyPopulation = false;
     bool surveyCover = false; // retain optical ground fraction alongside coarse roots
 };
 struct CellAddress {

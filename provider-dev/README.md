@@ -15,10 +15,14 @@ cargo run --locked -q -p materia --example materia -- sample materia.tiles 26305
 | Example | Available samples | What to inspect |
 | --- | --- | --- |
 | [life](../life/README.md) | `life.occurrence` | World scenario and draw |
-| [plantae](../plantae/README.md) | `plantae.prototype`, `plantae.meadow`, `plantae.grass` | Growth, protected bases and crown dimensions |
-| [botanist](../botanist/README.md) | `botanist.pool`, `botanist.community`, `botanist.cover`, `botanist.sward`, `botanist.trials`, `botanist.grass_repeats` | Local abundance, establishment draws, founder IDs and placements |
+| [plantae](../plantae/README.md) | `plantae.prototype`, `plantae.foliage`, `plantae.meadow`, `plantae.tallgrass`, `plantae.grass` | Growth, foliage, protected bases and crown dimensions |
+| [botanist](../botanist/README.md) | `botanist.pool`, `botanist.community`, `botanist.cover`, `botanist.sward`, `botanist.trials`, `botanist.understory`, `botanist.grass_repeats` | Local abundance, establishment draws, founder IDs and placements |
 | [lithos](../lithos/README.md) | `lithos.trials`, `lithos.river-bed` | Stone candidates, clast sizes and refusals |
 | [materia](../materia/README.md) | `materia.wetting`, `materia.tiles` | Finish response and shared UV coordinates and weights |
+
+Use `plantae.tallgrass` for the tall meadow dimensions. The
+`botanist.understory` example returns short grass trials before the ground
+window resolves canopy shade and competing roots. It does not generate shrubs.
 
 ## Replay a sample
 

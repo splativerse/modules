@@ -65,7 +65,8 @@ print(json.dumps(data))
     assert generate(capabilities=layered)["files"][resource] == result["files"][resource]
     assets = Path(folder)/"planet"
     assets.mkdir()
-    (assets/"continents.scene").write_bytes((Path(scenes)/"planet/continents.scene").read_bytes())
+    base = Path(scenes)/"planet/continents.inc"
+    (assets/"continents.scene").write_bytes((base if base.exists() else base.with_suffix(".scene")).read_bytes())
     (assets/"layered.inc").touch()
     spread = generate(capabilities=layered, resources=folder)
     assert "/planet/layered.inc" in spread["scene"]

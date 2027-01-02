@@ -13,7 +13,7 @@ fn main() {
             (
                 "vulkan",
                 "vulkan1.1",
-                "claims surface volume hydros field acoustics",
+                "claims surface volume hydros field acoustics planet",
             ),
             (
                 "plantae/vulkan",
@@ -35,6 +35,10 @@ fn main() {
             for name in kernels.split_whitespace() {
                 let src = dir.join(format!("{name}.comp"));
                 println!("cargo:rerun-if-changed={}", src.display());
+                // Older Studies checkouts predate the Planet Lab kernel name.
+                if name == "planet" && !src.try_exists().expect("checking planet.comp") {
+                    continue;
+                }
                 let path = out.join(format!("{name}.comp.spv"));
                 assert!(
                     Command::new("glslc")

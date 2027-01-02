@@ -34,7 +34,7 @@ pub fn resolve(origin: &str, roughness: f64, moisture: Option<f64>, locked: bool
         Some(m) if !(0.0..=1.0).contains(&m) => "Skipped wetting, moisture outside [0, 1]",
         Some(0.0) => "Measured dry",
         Some(m) => {
-            finish.roughness = (roughness - 0.38 * m).max(0.0);
+            finish.roughness = wet_roughness(roughness, m);
             "Subtract 0.38 times moisture from source roughness, bounded below by zero"
         }
     };
@@ -180,3 +180,36 @@ mod tests {
 }
 
 pub mod provider;
+
+/// Linear reflectance and dielectric roughness of a two-parent detrital
+/// mixture. Endmembers are estimates. Area shares are independent of
+/// current water contact. Wear accumulates during transport.
+pub fn regolith(basalt: f64, gravel: f64, fines: f64, abrasion: f64, moisture: f64) -> [f32; 4] {
+    let rock = [0.31, 0.262, 0.213];
+    let mafic = [0.064, 0.072, 0.086];
+    let silt = [0.46, 0.322, 0.172];
+    let mut out = [0f32; 4];
+    for i in 0..3 {
+        let parent = rock[i] + basalt * (mafic[i] - rock[i]);
+        let dry = parent * (1. - gravel - fines)
+            + gravel * (0.76 + 0.16 * abrasion) * parent
+            + fines * (0.65 * silt[i] + 0.35 * parent);
+        out[i] = (dry * (1. - 0.56 * moisture)) as f32;
+    }
+    out[3] = wet_roughness(0.74 + 0.15 * fines - 0.20 * abrasion * gravel, moisture) as f32;
+    out
+}
+fn wet_roughness(base: f64, moisture: f64) -> f64 {
+    (base - 0.38 * moisture).max(0.)
+}
+
+#[test]
+fn independent_wear_and_water() {
+    let dry = regolith(0.2, 0.7, 0.1, 0.8, 0.);
+    let wet = regolith(0.2, 0.7, 0.1, 0.8, 1.);
+    let dark = regolith(0.9, 0.7, 0.1, 0.8, 0.);
+    assert!(wet[0] < dry[0] && dark[0] < dry[0]);
+    assert_eq!(dry[3], dark[3]);
+    assert!((dry[3] - wet[3] - 0.38).abs() < 1e-6);
+    assert!(regolith(0.2, 0.7, 0.1, 0., 0.)[3] > dry[3]);
+}

@@ -33,6 +33,13 @@ lithos::Geometry freshShape(const FragmentReference& reference, const std::strin
     p.sizeMm = majorM*1000;
     p.joints = 12. + 88.*double(graph::mixed(key)>>11)*0x1p-53;
     constexpr auto fracture = lithos::Fracture::BrokenFaces;
+    if (reference.transported) {
+        // Historical wear only. Today's contact with water affects admission.
+        const lithos::Site parent{reference.basalt ? "Basalt" : "Granite",
+            reference.basalt ? "Lava contraction" : "Slow cooling",1,1,0,.2,.08,0,0,false};
+        p.exposure=75;
+        return lithos::geometry(parent,p,reference.level,fracture);
+    }
     if (!reference.frozenWater)
         return lithos::freshFracture(p.seed,majorM,p.joints,reference.level,fracture);
     // Only the complete frozen-water interface supports freezing relief.

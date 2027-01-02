@@ -29,8 +29,8 @@ pub struct Cover {
 }
 
 /// Illustrative crown probabilities conditional on a surviving tree.
-/// The intermediate form peaks in the overlap. Retain rare exceptions
-/// at either extreme and use a separate draw from density and pose.
+/// The intermediate form peaks in the overlap. Use a separate draw
+/// from density and pose so a climate change can preserve root identity.
 #[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq)]
 pub struct CrownMix {
     pub pole: f64,
@@ -41,12 +41,18 @@ pub struct CrownMix {
 impl CrownMix {
     fn at(temperature_k: f64) -> Self {
         let t = ((temperature_k - 278.) / 23.).clamp(0., 1.);
-        let warm = t * t * (3. - 2. * t);
+        let smooth = |x: f64| x * x * (3. - 2. * x);
+        let warm = smooth(t);
         let cool = 1. - warm;
+        // Spreading lineages belong to the warm guild. Ease them in
+        // between the cool quartile and the midpoint of the same season
+        // range. Rounded crowns absorb their share on colder ground.
+        let pole = 0.04 + 0.8 * cool * cool;
+        let branching = (0.04 + 0.8 * warm * warm) * smooth((4. * t - 1.).clamp(0., 1.));
         Self {
-            pole: 0.04 + 0.8 * cool * cool,
-            compact: 0.12 + 1.6 * warm * cool,
-            branching: 0.04 + 0.8 * warm * warm,
+            pole,
+            compact: 1. - pole - branching,
+            branching,
         }
     }
 
@@ -64,7 +70,7 @@ impl CrownMix {
 
 impl Provider for Community {
     const NAME: &'static str = "botanist.community";
-    const REVISION: u32 = 2;
+    const REVISION: u32 = 3;
     type Input = Conditions;
     type Output = Cover;
 
@@ -137,6 +143,33 @@ mod tests {
         }
     }
     #[test]
+    fn physical_cells_share_canopy_and_scale_with_area() {
+        let mut cover = Cover {
+            density: 0.,
+            vigour: 1.,
+            canopy: 1.,
+            crown_mix: Some(CrownMix::at(290.)),
+            crown_slots: CROWN_SLOTS,
+        };
+        for pitch in [8., 9.8, 14.73, 16., 24., 32., 50.] {
+            let trees: Vec<_> = roots_at_pitch(42, &cover, true, pitch).collect();
+            assert_eq!(trees.len() as u64, crown_slots(pitch));
+            assert_eq!(
+                trees,
+                roots_at_pitch(42, &cover, false, pitch).collect::<Vec<_>>()
+            );
+            if pitch == 16. {
+                assert_eq!(trees, roots(42, &cover, true).collect::<Vec<_>>());
+            }
+        }
+        cover.density = 1.;
+        cover.canopy = 0.;
+        for pitch in [8., 16., 24., 32.] {
+            let roots = roots_at_pitch(17, &cover, false, pitch).count();
+            assert_eq!(roots, (pitch.min(24.).powi(2) / 2.) as usize);
+        }
+    }
+    #[test]
     fn season_selects_the_canopy_without_moving_roots() {
         let site = Conditions {
             moisture: 0.6,
@@ -173,8 +206,21 @@ mod tests {
                     counts[mix.form(id) as usize - 1] += 1;
                 }
             }
-            assert!(counts.iter().all(|&n| n > 0));
+            if i == 0 {
+                assert_eq!(counts[2], 0);
+                assert!(counts[1] > 0);
+            } else {
+                assert!(counts.iter().all(|&n| n > 0));
+            }
             assert!(counts[i] * 100 > counts.iter().sum::<usize>() * if i == 1 { 42 } else { 75 });
+        }
+        assert_eq!(CrownMix::at(279.04).branching, 0.);
+        let mut last = 0.;
+        for k in 2780..=3010 {
+            let mix = CrownMix::at(f64::from(k) / 10.);
+            assert!(mix.compact >= 0. && mix.branching >= last);
+            assert!(mix.branching - last < 0.02);
+            last = mix.branching;
         }
     }
     #[test]
@@ -232,38 +278,58 @@ pub fn roots(
     cover: &Cover,
     woody_only: bool,
 ) -> impl Iterator<Item = (u64, bool, f64, f64, f64)> + '_ {
+    roots_at_pitch(seed, cover, woody_only, 16.)
+}
+
+/// Scale the proposal lattice, keeping metre-scale contacts and the same
+/// canopy in a coarse survey and a full cell. Limit work on large worlds.
+fn grid(pitch_m: f64, nx: u64, nz: u64) -> (u64, u64) {
+    let count = |n: u64| (n as f64 * pitch_m / 16.).round().clamp(1., (2 * n) as f64) as u64;
+    (count(nx), count(nz))
+}
+
+pub fn crown_slots(pitch_m: f64) -> u64 {
+    let (x, z) = grid(pitch_m, 4, 3);
+    x * z
+}
+
+pub fn roots_at_pitch(
+    seed: u64,
+    cover: &Cover,
+    woody_only: bool,
+    pitch_m: f64,
+) -> impl Iterator<Item = (u64, bool, f64, f64, f64)> + '_ {
+    let (cx, cz) = grid(pitch_m, 4, 3);
+    // Leave space for minerals and the 4096 near draws on a 32768-record page.
+    let (gx, gz) = grid(pitch_m.min(24.), 16, 8);
+    let crowns = cx * cz;
     let canopy = cover.canopy;
     let density = cover.density;
     let mut trees = Vec::new();
-    (0..if woody_only {
-        CROWN_SLOTS
-    } else {
-        CROWN_SLOTS + 128
+    (0..if woody_only { crowns } else { crowns + gx * gz }).filter_map(move |i| {
+        let woody = i < crowns;
+        let id = crate::mix(seed.wrapping_add(i));
+        if crate::draw(id, 1) >= if woody { canopy } else { density } {
+            return None;
+        }
+        let (slot, nx, nz) = if woody {
+            (i, cx, cz)
+        } else {
+            (i - crowns, gx, gz)
+        };
+        let axis = |index: u64, count: u64, channel| {
+            (index as f64 + 0.1 + 0.8 * crate::draw(id, channel)) / count as f64
+        };
+        let x = axis(slot % nx, nx, 2);
+        let z = axis(slot / nx, nz, 3);
+        if woody {
+            trees.push((x, z));
+        } else if trees
+            .iter()
+            .any(|&(u, v)| (x - u).hypot(z - v) < 0.55 / pitch_m)
+        {
+            return None;
+        }
+        Some((id, woody, x, z, 360. * crate::draw(id, 4)))
     })
-        .filter_map(move |i| {
-            let woody = i < CROWN_SLOTS;
-            let id = crate::mix(seed.wrapping_add(i));
-            if crate::draw(id, 1) >= if woody { canopy } else { density } {
-                return None;
-            }
-            let (slot, nx, nz) = if woody {
-                (i, 4, 3)
-            } else {
-                (i - CROWN_SLOTS, 16, 8)
-            };
-            let axis = |index: u64, count: u64, channel| {
-                (index as f64 + 0.1 + 0.8 * crate::draw(id, channel)) / count as f64
-            };
-            let x = axis(slot % nx, nx, 2);
-            let z = axis(slot / nx, nz, 3);
-            if woody {
-                trees.push((x, z));
-            } else if trees
-                .iter()
-                .any(|&(u, v)| (x - u).hypot(z - v) < 0.55 / 16.)
-            {
-                return None;
-            }
-            Some((id, woody, x, z, 360. * crate::draw(id, 4)))
-        })
 }

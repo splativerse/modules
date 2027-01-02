@@ -21,6 +21,9 @@ pub(super) struct Layers {
 
 #[derive(Default)]
 pub(super) struct Evidence {
+    pub variant: Option<u8>,
+    pub shelter: f64,
+    pub source: Option<Box<forest::Source>>,
     pub crown: f64,
     pub canopy: f64,
     pub open_probability: f64,
@@ -33,6 +36,7 @@ pub(super) struct Evidence {
 pub(super) struct Work {
     pub pairs: usize,
     pub skipped: usize,
+    pub cleared_plots: usize,
     pub clear: Vec<Value>,
     pub occupied: f64,
 }
@@ -62,8 +66,20 @@ impl Layers {
             let roots = plot
                 .plants
                 .map_or(0, |[_, density]| botanist::trial_count(density));
-            let n = stones + roots * (1 + usize::from(self.infill));
+            let n = stones
+                + roots * (1 + usize::from(self.infill))
+                + plot
+                    .forest
+                    .and_then(|i| window.forests.get(i))
+                    .map_or(0, forest::Cell::trials);
             work.skipped += n;
+            if let Some([face, left, top, right, bottom]) = window.draw {
+                let ([f, x, z], _) = window.chart(plot.owner, [0.5; 2]);
+                if f == face && (left..right).contains(&x) && (top..bottom).contains(&z) {
+                    work.cleared_plots += 1;
+                }
+                return Ok(());
+            }
             work.clear
                 .push(json!({"owner":plot.owner,"scene":d.id,"skipped":n}));
             return Ok(());
@@ -112,8 +128,15 @@ impl Layers {
                 }
             }
         }
+        if let Some(index) = plot.forest {
+            window
+                .forests
+                .get(index)
+                .ok_or(Invalid("forest index"))?
+                .append(window, plot, rows)?;
+        }
         for c in &mut rows[start..] {
-            if c.kind != "stone" {
+            if c.kind != "stone" && c.extra.variant.is_none() {
                 c.extra.open_probability = c.probability;
                 c.extra.canopy =
                     splat_provider::fraction("canopy", plot.canopy.ok_or(Invalid("canopy"))?)?;
@@ -143,6 +166,14 @@ impl Layers {
         }
         if c.kind == "stone" {
             v["burial_m"] = json!(2. * c.radius - c.height);
+        } else if let Some(variant) = c.extra.variant {
+            v["variant"] = json!(variant);
+            if let Some(source) = &c.extra.source {
+                source.describe(v, c.kind);
+            } else {
+                v["wash_shelter"] = json!(c.extra.shelter);
+            }
+            v["canopy"] = json!(c.extra.canopy);
         } else {
             v["open_probability"] = json!(c.extra.open_probability);
             v["canopy"] = json!(c.extra.canopy);

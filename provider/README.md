@@ -49,9 +49,10 @@ not retain phase, directional spectra, lighting, texture maps or silhouettes.
 
 The optional Rust patch adapter accepts positive-index OBJ triangles
 from stream prototypes. It skips unsupported faces or degenerate meshes.
-Looks offers the result only with the renderer's planet capability
-`scatter-spectrum-v1` and the experimental environment setting
-`RAY_SHAPE_DETAIL=1`. The transport is one OBJ comment per mesh.
+Looks offers the result by default when the renderer advertises the planet
+capability `scatter-spectrum-v1`. Set `RAY_SHAPE_DETAIL=0` before launch to
+disable the offer and rendering for comparison. The transport is one OBJ
+comment per mesh.
 
 ```obj
 # ray-spectrum-v1 5 3

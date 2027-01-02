@@ -5,6 +5,44 @@ This headless comparison uses system 5158, four metres east of the
 on p3. The site is a repeatable fixture. The sampler has no special case
 for its seed, coordinates or asset.
 
+## Mineral finish
+
+For a build with `BODIES_NATIVE_PATCH=ON`, point `bin` at the Bodies
+binary directory. This example uses the kept catalogue from the modules
+checkout and requires neither Life nor a graphics device.
+
+```sh
+bin=build/bare-patch/bodies/bin
+"$bin/sample" --with=mineral-finish --schema
+"$bin/system" - --with climate < bodies/system/kept-190.jsonl |
+  SPLATIVERSE_MINERAL_FINISH='{"wetting":true,"moisture":0.6}' \
+  "$bin/sample" --with=mineral-finish p5 0 0 0 0 0 p5 |
+  jq '.targets[0]["lithos.granite"]'
+```
+
+Read `value` for effective roughness, `patch.offer` for the
+[dry source](../lithos/README.md#granite-surface-offer) and `patch.finish`
+for Materia's decision. No images are generated here. An empty JSON
+object selects dry granite. Exposure defaults to 0.3. Moisture is a
+stated input. With wetting selected, an omitted measurement skips the
+rule, zero applies it without change and `"locked":true` preserves the
+authored finish.
+
+For a live view, export the same JSON in `SPLATIVERSE_MINERAL_FINISH`
+before starting the streaming worker. Use `SPLATIVERSE_MINERAL_SIDE`
+to choose 64, 128 (default) or 256. Looks requests the tile once at
+scene publication on an eligible mineral stream when Ray advertises
+`ground-finish-v1`. The material and five text image files travel
+separately from the placement manifest. No texture cache persists
+between publications. The Looks response records `groundFinish` with
+the observation, size, digest and production time or a fallback reason.
+Set `RAY_LOG_FINISH=1` to check the consumer's bindings.
+
+Leave the profile unset for the unchanged default. The explicit
+`off` setting requests a fallback receipt in Looks. Run the
+`sampled-mineral-finish` and `looks-mineral-finish` tests in the
+Bodies build for the graph and delivery checks.
+
 ## Run the comparison
 
 From the modules checkout, use the [build prerequisites](../README.md).
@@ -45,6 +83,29 @@ with `build.py` after Rust changes to refresh the static library and sampler.
 | `bodies.plantae` | `plantae.flower-height` | [Plantae](../plantae/README.md) estimates two growth envelopes where regional cover and viability allow them. Requires the biosphere profile. |
 | `bodies.botanist` | `botanist.established` | [Botanist](../botanist/README.md) uses the Plantae radii, ground cover and soil moisture. Lithos adds obstacles when selected. Check the probability, draw, blocker and reason. |
 | `bodies.materia` | `materia.ground-roughness` | [Materia](../materia/README.md) estimates wet ground roughness using the biosphere profile's seasonal soil moisture. The separate contact tests cover locked finishes and buoyancy. |
+
+### Trace substrate into the ground window
+
+Select `bodies.planet` alongside `bodies.lithos` for a plate survey.
+The sampler declares `planet.surface` form `dry-materials`. Compare
+`planet.surface.patch.dryMaterials` with `lithos.fragments.patch.inputs.materials`
+at the same point. The four linear byte weights describe volcanic rock,
+basement, sediment and ice and sum to 255. This dry observation leaves
+ice at zero. Dated snow, lakes and additional volcanic processes remain
+separate work. The weights cannot identify a particular mineral species.
+
+Lithos multiplies the surveyed mineral share by the exposed fraction
+`(volcanic + basement) / 255`. This is a placement estimate. The
+`rockShare` result gates the same trial IDs and draws. Botanist receives
+only admitted obstacles. Without Planet the surveyed share stands alone.
+A selected but unavailable surface propagates its status.
+
+On a streamed Planet surface the worker pins the height recipe and checks
+its digest before sampling. Inspect `ground.layers.patch.surveys[].inputs`
+for each cell's `materials` and original `stone` inputs. Cells share their
+observations across proposal plots. The window resolves stone contacts
+before plant claims and clips by centre last. Regional rock meshes and
+the ground finish have separate material paths.
 
 The sample radius selects a 0.5 m disk centred in the square. Positions
 are metres east and north from its southwest corner. The seed combines
@@ -199,7 +260,22 @@ For a diagnostic copy of a living surface resource, set `groundProfile` to the J
 {"groundWindow":{"x":64,"z":64,"radius":2}}
 ```
 
-The two offsets lie in the half-open interval [0,128) in the nominal page chart. Radius is in physical metres up to 2. The query supports the 6,371,000 m plates reference sphere. The reply contains `home` and `groundWindow`. Check status before reading the patch. The worker resolves the same graph observations and Rust decisions as the sampler, using the supplied terrain. It rejects mismatched owner centres and does not launch a terrain probe. The 16-unit spacing between survey centres differs from the 2-unit terrain grid that supplies centre height and normal. The five wet taps span a survey cell. A point probe can give a different slope or wet fraction and consequently different decisions. Compare the inputs in `surveys` first.
+The two offsets lie in the half-open interval [0,128) in the nominal page chart. Radius is in physical metres up to 2. The worker uses the radius bound to the signed height source. Original plates use 6,371,000 m. The reply contains `home` and `groundWindow`. Check status before reading the patch. The worker resolves the same graph observations and Rust decisions as the sampler, using the supplied terrain. It rejects mismatched owner centres and does not launch a terrain probe. The 16-unit spacing between survey centres differs from the 2-unit terrain grid that supplies centre height and normal. The five wet taps span a survey cell. A point probe can give a different slope or wet fraction and consequently different decisions. Compare the inputs in `surveys` first.
+
+On a signed survey the count of proposal plots per habitat cell axis
+scales with the reference radius, rounded from 16 at Earth radius and
+bounded to 1–32. The inspection reports the proposal grid width in
+`patch.sides`. Use the proposal owner and UV with that width for position.
+A draw converts those coordinates back to Ray's fixed chart after contact
+resolution. Root radii, exclusions and the inspection disk stay in metres.
+Even for identical occupancy, integer plot counts, cube distortion and
+the draw budget can change visible density.
+
+The worker requires the one-cell halo to cover the disk plus competition
+support. A larger disk reports unsupported. If even the 1.25 m support
+for a draw exceeds the halo, Looks reports `standFallback` and retains
+regional placement. Cells with positive wet share receive no extra dry
+detail in a draw. Inspection retains the reason dry exposure is unresolved.
 
 This inspection returns the full disk including overlapping owner plots. Ordinary page replies keep their existing draw records and budgets. The optional draw path below clips ownership after contact resolution.
 
@@ -229,8 +305,8 @@ Request a full page with facts, halo and an additional field like this.
 The four integer bounds are left, top, right and bottom in nominal
 page units. East and south ends are exclusive. Each extent must be
 positive and at most 16. Each graph decision uses the same canonical
-survey and neighbourhood as `groundWindow`. The worker clips to owned
-plots and ranks admitted IDs before emitting at most 4,096 additional
+survey and neighbourhood as `groundWindow`. The worker clips by centre
+in the page chart and ranks admitted IDs before emitting at most 4,096 additional
 secondary records. Yaw and model variant derive from the ID. Inspect
 `detail.admitted` and `detail.supplied` separately from the accepted
 groups in Ray's `surfaceStream`. Only frame-matched selection data
@@ -277,13 +353,44 @@ can also identify scene-local clear boxes applied by Ray.
 
 ### Group regional grass for drawing
 
+For the default sward census, set `SPLATIVERSE_SURFACE_PROFILE=sward-stands`.
+Switch back to `sward` to compare the same trees, roots and ground survey.
+The grouped version keeps primary tufts in place and batches only secondary
+tuft shoots after contact checks. It uses the same bins, exclusions and
+near taper described below. Two additional shared prototypes must fit the
+72-model budget. Otherwise the worker reports `standFallback=sward`.
+
+For these shoots the worker estimates combined area by summing squared
+heights. The square root gives a draw height, capped at the survey grass
+height and floored at the tallest member. This is an approximation.
+Inspect `standGroups` in a placement audit for individual shoot IDs.
+A stand may have several parents. With `scatter-pieces-v1`, Plantae also
+identifies blade bundles and seed heads so Ray can fit splats to each
+piece while keeping the close mesh intact.
+
+The opt-in `SPLATIVERSE_SURFACE_PROFILE=sward-brush` uses stand revision 3.
+Two shared Plantae prototypes carry taller grass, seed heads and a small
+Botanist sample of blooms. Where a stand exists, the worker suppresses
+separate close tuft and flower draws in its bin. The blooms approximate
+cover and have no individual placement IDs. Uncovered bins still use the
+moving window, as do short grass and stone. Return to `sward-stands` for
+the original grouped shoots or `sward` for the default.
+
+Inspect `detail.forms` on a streamed page to reconcile the counts. Each
+form has a `decisions` histogram over the clipped owner window. Its admitted
+count equals `representedByStand + tapered + budgetOmitted + supplied`.
+The older top-level `detail.tapered` includes roots represented by a stand.
+`clearedPlots` counts whole plots skipped before trials. The wider
+`examined` and `generators` include neighbours needed for collision tests.
+Ray applies its own terrain and budget tests after the worker sends draws.
+
 Set `SPLATIVERSE_SURFACE_PROFILE=community-v2` in the same launch command
 to keep the community census and change the presentation. The worker
 serializes `standRevision=1` and adds two shared Plantae models. Set
 `community-v1` for individual regional tufts again. No change to the
 renderer or to the default profile is required.
 
-After occupancy and mineral contact checks, the adapter bins admitted
+After occupancy and mineral contact checks, the community adapter bins admitted
 regional tufts in 4 by 4 nominal chart units. Each group uses the mean
 root position and the tallest member's height. Groups of two or three
 share the lighter stand, four or more the fuller stand. Each prototype

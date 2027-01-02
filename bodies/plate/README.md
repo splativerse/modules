@@ -9,6 +9,16 @@
 
 `--fill FOLDER BODY...` draws many at once, in the order given. Each file gets its name `FOLDER/BODY.png` when it is whole, and the program prints the name of the body then, so a window can fill in its pictures one by one.
 
+In a Planet-enabled installation, portraits of solid planets with a
+partial sea sample the same `planet.surface` recipe as the
+[regional map](../regions/README.md). The PNG text field `planetTerrain`
+identifies the survey. Plate interpolates a 192 × 97 grid of signed
+elevations to shade relief and locate the coasts. Colours, clouds and ice
+remain estimates. The online profile can read a warm six-face guide.
+Browsing never queues inference. Without a compatible survey the portrait
+keeps the illustrative shape and omits the field. The exported map modes
+below keep their existing appearance contract.
+
 `--map BODY WIDTH` unrolls a body, for a program that lights it by itself: longitude to the right from 180 degrees west to 180 east, latitude up, half as high as wide. Each value is the share of light that a place sends back, and its mean over the ball is the `albedo` of the data. A body that always turns the same side to its star has the star over longitude 0. Craters are painted, with dark floors and bright edges, since a map has no slopes to light. Of a ring it gives a strip from the inner edge to the outer one, and its alpha is what the ring holds back straight from above.
 
 `--surface-map BODY WIDTH` is for rendering. Where a cratered ice or

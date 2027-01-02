@@ -48,7 +48,7 @@ struct Frame {
     places::Vec fromMiddle(const places::Vec& scene) const { return back({scene[0], scene[1] + radius, scene[2]}); }
     places::Vec inScene(const places::Vec& middle) const { const auto v = of(middle); return {v[0], v[1] - radius, v[2]}; }
 };
-// Where continents.scene starts, by Planet::home() for seed 1 with plates and its usual sea,
+// Where the planet template starts, by Planet::home() for seed 1 with plates and its usual sea,
 // and where a planet without a sea does, which is the same for all of them.
 const Frame coasts({0.40937784221710832, 0.48944256043099349, 0.76997127371118057}), mountains({-803315, 4401634, 4535646});
 sky::Spot spotOf(const places::Vec& middle) { const auto u = places::unit(middle); return {std::asin(u[1]), std::atan2(u[0], u[2])}; }
@@ -369,9 +369,9 @@ bool stellarOptics(const QJsonObject& star) {
     };
     return valid("temperature","K") && valid("radius","earth") && valid("luminosity","sun");
 }
-// The sun of continents.scene is the Sun at the Earth, low and a little warm. This makes it
+// The sun of the planet template is the Sun at the Earth, low and a little warm. This makes it
 // the star, which stands `toward` there, along the axes of the planet.
-const char* const noSun = "The sun in continents.scene is written in another way than looks knows.";
+const char* const noSun = "The sun in the planet template is written in another way than looks knows.";
 struct SunBinding {
     air::Light reference;
     QJsonArray color;
@@ -534,6 +534,12 @@ QStringList looks::places(const QString& text) {
     return names << "home";
 }
 
+QString looks::planetTemplate(const QString& scenes) {
+    const auto base = scenes + "/planet/continents";
+    // Earlier resource sets used the standalone scene as the template.
+    return base + (QFile::exists(base + ".inc") ? ".inc" : ".scene");
+}
+
 looks::Scene looks::scene(const QJsonArray& bodies, const QString& id, const QString& scenes, const Wish& wish) {
     const auto body = find(bodies, id);
     if (body.isEmpty()) return {{}, {}, {}, {}, {}, "There is no " + id + "."};
@@ -560,7 +566,9 @@ looks::Scene looks::scene(const QJsonArray& bodies, const QString& id, const QSt
     // A local clearing on an old renderer cannot exclude distant stands.
     const bool profiled = body.contains("biosphere-key") || body.contains("biosphere");
     const auto occupancy = value(body, "biosphere").toString();
-    const bool excludePlants = wish.suppressVegetation || (profiled && occupancy != "established");
+    const bool supplied = !wish.heightRevision.isEmpty();
+    const bool excludePlants = wish.suppressVegetation || (profiled && occupancy != "established") ||
+                               (supplied && (!wish.surveyStream || !profiled));
     if (excludePlants && !(fromSpace ? wish.space : wish.bare))
         return {{}, {}, {}, {}, {}, "This renderer cannot exclude preview vegetation for " + id + "."};
     auto light = lightOf(star, value(round, "orbit").toDouble(), value(body, "light").toDouble(), fromSpace);
@@ -571,7 +579,7 @@ looks::Scene looks::scene(const QJsonArray& bodies, const QString& id, const QSt
     }
     if (!light.known) return {{}, {}, {}, {}, {}, "Nothing says how much light reaches " + id + "."};
 
-    QFile file(scenes + "/planet/continents.scene");
+    QFile file(planetTemplate(scenes));
     if (!file.open(QIODevice::ReadOnly)) return {{}, {}, {}, {}, {}, "Cannot read " + file.fileName() + "."};
     auto text = QString::fromUtf8(file.readAll());
     // Older Ray resource sets supply frame defaults and all meshes together.
@@ -592,7 +600,7 @@ looks::Scene looks::scene(const QJsonArray& bodies, const QString& id, const QSt
         if (wish.space) {
             static const QRegularExpression planetForm(R"(^\s*\(planet\s+)", QRegularExpression::MultilineOption);
             const auto start = planetForm.match(text);
-            if (!start.hasMatch()) return {{}, {}, {}, {}, {}, "Missing planet form in continents.scene."};
+            if (!start.hasMatch()) return {{}, {}, {}, {}, {}, "Missing planet form in the planet template."};
             text.insert(start.capturedEnd(), "(ground off) ");
         }
         const QString name = family ? "moons" : globe ? "globe" : "orbit";
@@ -623,7 +631,7 @@ looks::Scene looks::scene(const QJsonArray& bodies, const QString& id, const QSt
     // Another coast than in that scene, where few clouds stand before a low sun
     // over the sea, so that its color and strength show at a glance.
     static const QRegularExpression coast(R"(\(viewpoint coast .*\))");
-    if (!coast.match(text).hasMatch()) return {{}, {}, {}, {}, {}, "continents.scene has no coast any more."};
+    if (!coast.match(text).hasMatch()) return {{}, {}, {}, {}, {}, "Missing coast in the planet template."};
     // Generated dry terrain uses the equator at longitude zero as origin.
     const auto ground = groundOf(body);
     // Atmospheric freeze-out and frozen surface water are independent.
@@ -631,14 +639,17 @@ looks::Scene looks::scene(const QJsonArray& bodies, const QString& id, const QSt
     const auto atmosphere = value(body, "air").toString();
     const bool airless = atmosphere == "lost" || atmosphere == "frozen";
     QStringList gasNotes;
-    const auto gas = atmosphere == "can stay" && wish.gas ? wish.gas(body, gasNotes) : QString{};
+    // A clear-gas binding forbids the provider's layered cloud grid.
+    const auto gas = !wish.surveyRadiusM && wish.weatherRevision.isEmpty() && atmosphere == "can stay" && wish.gas ? wish.gas(body, gasNotes) : QString{};
     const auto column = gas.isEmpty() && atmosphere == "can stay" && wish.airColumn ? wish.airColumn(body) : std::nullopt;
     const auto cloud = value(body, "cloud");
-    const bool clear = wish.zeroCover && (!cloud.isDouble() || cloud.toDouble() == 0.);
+    const bool clear = wish.zeroCover && (wish.omitUnsupportedClouds || !cloud.isDouble() || cloud.toDouble() == 0.);
     QString medium = gas;
     if (airless && wish.air) medium = " (air 0)";
     else if (column && *column < 1.) medium = " (air " + QString::number(*column, 'g', 8) + ")";
-    const QString weather = !gas.isEmpty() || (airless && wish.air) ? medium :
+    const QString weather = !wish.weatherRevision.isEmpty()
+        ? medium + QString(" (weather-grid \"planet.conditions\" \"%1\")").arg(wish.weatherRevision)
+        : !gas.isEmpty() || (airless && wish.air) ? medium :
         medium + (clear ? QString(" (cover 0)") : cloudsOf(body));
     const bool wet = ground == Ground::Sea || ground == Ground::Frozen, open = ground == Ground::Sea || !wish.bare; // open: water, for all that this Ray can do
     surface::HeightMap map;
@@ -708,16 +719,21 @@ looks::Scene looks::scene(const QJsonArray& bodies, const QString& id, const QSt
                            {"radiusExplicit", true}, {"referenceRadiusM", planetRadius}};
         }
     }
+    if (supplied && wish.surveyRadiusM) {
+        radius = wish.surveyRadiusM;
+        planetRadius = *radius;
+    }
     // The legacy terrestrial palette is a preview. A liquid phase alone
     // establishes neither a water cycle nor suitability for vegetation.
     const bool waterCycle = value(body, "water") == "may be liquid" &&
         (!body.contains("sea-of") || value(body, "sea-of") == "water");
     const bool coastalPlants = !continuous && ground == Ground::Sea && waterCycle && !excludePlants;
-    const auto plates = surface::plateSea(seaFraction(body), continuous);
+    const auto plates = supplied ? surface::PlateSea{wish.surveySeaPercent} : surface::plateSea(seaFraction(body), continuous);
     const int percent = plates.percent;
     // Ray's full-sea tangent frame is at the equator on the prime meridian.
     const Share ocean{{0, 0, planetRadius}, 0, 0, 1.2}; // 3 m including eye height
-    const auto& own = continuous ? ocean : shareOf(percent);
+    const Share approachOrigin{{0, 0, planetRadius}, 0, 0, 9000};
+    const auto& own = supplied ? approachOrigin : continuous ? ocean : shareOf(percent);
     const auto frame = wet ? Frame({own.start[0], own.start[1], own.start[2]}, planetRadius) :
                        mapped ? Frame({0, 0, 1}, planetRadius) : mountains;
     using places::operator*;
@@ -728,8 +744,14 @@ looks::Scene looks::scene(const QJsonArray& bodies, const QString& id, const QSt
     const auto here = spotOf(shore);
     const auto share = plates.share();
     if (wet) {
-        terrain = plates.terrain();
+        terrain = supplied ? "1-height-" + wish.heightRevision : plates.terrain();
         if (radius) terrain += "-r" + QString::number(*radius);
+    }
+    if (supplied) {
+        if (!waterCycle || ground != Ground::Sea || continuous || !text.contains("(landforms plates)"))
+            return {{}, {}, {}, {}, {}, "Signed terrain needs a partial liquid water coast."};
+        text.replace("(landforms plates)", "(height-source \"planet.height\" \"" + wish.heightRevision + "\")");
+        terrainInfo = {{"heightSource",wish.heightRevision},{"radiusExplicit",radius.has_value()},{"referenceRadiusM",planetRadius}};
     }
     const QString surface = wet && !continuous ? "coast" : "surface";
     // The orbits tab says over which latitude the sun stands. The hour is chosen: a
@@ -798,7 +820,7 @@ looks::Scene looks::scene(const QJsonArray& bodies, const QString& id, const QSt
     if (wet) {
         if (continuous) {
             static const QRegularExpression home(R"(\(camera .*\))");
-            if (!home.match(text).hasMatch()) return {{}, {}, {}, {}, {}, "Missing initial camera in continents.scene."};
+            if (!home.match(text).hasMatch()) return {{}, {}, {}, {}, {}, "Missing initial camera in the planet template."};
             text.replace(home, "(camera (at 0 3 0) (target 0 3 -1000))");
         }
         // A Ray that reads tables of snow has one in this scene, by a name that counts from its folder.
@@ -808,7 +830,7 @@ looks::Scene looks::scene(const QJsonArray& bodies, const QString& id, const QSt
         if (open && !waterCycle) table = none;
         if (table.isEmpty() && !open) table = white;
         static const QRegularExpression sea(R"(\(sea 0\.71 water\))");
-        if (!sea.match(text).hasMatch()) return {{}, {}, {}, {}, {}, "The sea in continents.scene is written in another way than looks knows."};
+        if (!sea.match(text).hasMatch()) return {{}, {}, {}, {}, {}, "The sea in the planet template is written in another way than looks knows."};
         if (material) {
             // Only validated numeric values cross into scene instructions.
             text.prepend(QString("(material sea-medium (type liquid) (density %1) (tension %2) (ior %3))\n")
@@ -841,7 +863,7 @@ looks::Scene looks::scene(const QJsonArray& bodies, const QString& id, const QSt
         }
     } else {
         static const QRegularExpression planet(R"(\(planet .*\))"), home(R"(\(camera .*\))");
-        if (!planet.match(text).hasMatch()) return {{}, {}, {}, {}, {}, "continents.scene has no planet any more."};
+        if (!planet.match(text).hasMatch()) return {{}, {}, {}, {}, {}, "Missing planet in the planet template."};
         table = ground == Ground::Ice ? white : none;
         // An older Ray has no word for bare ground. There it is at least a clearing, though not everywhere.
         bareSurface = wish.bare || radius.has_value();
@@ -868,6 +890,9 @@ looks::Scene looks::scene(const QJsonArray& bodies, const QString& id, const QSt
         : wish.place == "orbit" ? "in orbit, where the sun stands " + plain(over / degree, 0) + " degrees high over the ground below."
         : wish.place == "home" ? "a valley, at the hour when the sun stands low at the " + surface + "."
         : (wet ? "a coast in the morning, with the sun " : "a summit in the morning, with the sun ") + plain(sky::seen(now.sun, here).height / degree, 0) + " degrees high.")};
+    if (!wish.weatherRevision.isEmpty()) said[0] = "The planet provider supplies terrain, water and weather for " + id + ".";
+    else if (supplied && clear) said[0] = "The terrain provider supplies the coast of " + id + ". No local cloud field is active.";
+    else if (supplied) said[0] = "The terrain provider supplies the coast of " + id + ". Ray uses its local weather and wave models.";
     if (continuous) {
         said[0] = "The sea covers all of " + id + (radius
             ? QString(". Ray applies a radius of %1 m and estimates the seabed.").arg(*radius)
@@ -903,7 +928,7 @@ looks::Scene looks::scene(const QJsonArray& bodies, const QString& id, const QSt
         const auto why = atmosphere == "frozen" ? "The atmosphere of " + id + " has frozen out." : id + " has no air.";
         said << why + (wish.air ? " The sky is black by day." : " The sky and the clouds are a stand-in.");
     } else {
-        if (atmosphere == "can stay" && !wish.gas && body.contains("gas-scatter"))
+        if (wish.weatherRevision.isEmpty() && atmosphere == "can stay" && !wish.gas && body.contains("gas-scatter"))
             said << "The renderer lacks gas, zero cloud cover or directed sunlight. Using the legacy sky.";
         said << gasNotes;
         if (column) {
@@ -912,7 +937,11 @@ looks::Scene looks::scene(const QJsonArray& bodies, const QString& id, const QSt
         } else if (gas.isEmpty() && atmosphere == "can stay") {
             said << "Ray uses Earth-like air. The sky does not model this body's pressure or gas mixture.";
         }
-        if (clear) said << (cloud.isDouble() ? "The climate predicts clear skies." :
+        if (!wish.weatherRevision.isEmpty()) said << "Clouds follow the supplied atmospheric field.";
+        else if (wish.omitUnsupportedClouds && cloud.toDouble()>0.)
+            said << "No supported cloud field. Omitting clouds in this preview despite a climate fraction of " +
+                QString::number(cloud.toDouble(), 'g', 8) + ".";
+        else if (clear) said << (cloud.isDouble() ? "The climate predicts clear skies." :
                             "Cloud cover is unavailable. Ray omits clouds in this view.");
         else if (cloud.isDouble()) said << (cloud.toDouble() < .05 ? "Its climate has hardly any clouds. Ray draws a few." : "Clouds cover " + percentOf(cloud.toDouble()) + " of it, as its climate says.");
     }
@@ -932,12 +961,15 @@ looks::Scene looks::scene(const QJsonArray& bodies, const QString& id, const QSt
         if (ground == Ground::Frozen) said << (open ? "The sea is solid. In this renderer the sea stays open." : "The sea is solid.");
         const double states = value(body, "sea").toDouble(-1);
         if (!facetNote.isEmpty()) said << facetNote.trimmed();
-        if (continuous) said << "There is no coastline.";
+        if (supplied) {
+            if (!wish.surveyStream || wish.suppressVegetation) said << "Local placement is disabled on this terrain source.";
+        }
+        else if (continuous) said << "There is no coastline.";
         else if (states * 100 > mostSea + .5) said << "Its sea covers " + percentOf(states) + " of the ground. In Ray it is 95 %, the most there is.";
         else if (states >= 0 && states * 100 < leastSea - .5) said << "Its sea covers " + percentOf(states) + " of the ground. In Ray it is 3 %, the least there is.";
         else if (states >= 0) said << "Its sea covers " + percentOf(states) + " of the ground, but the coasts are Ray's own.";
     }
-    if (profiled && !coastalPlants) {
+    if (profiled && !coastalPlants && !supplied) {
         if (wish.suppressVegetation) said << "Vegetation is disabled because the local population is unavailable.";
         else if (occupancy == "sterile") said << "The biosphere profile marks this world sterile. Vegetation is disabled.";
         else if (excludePlants) said << "Biosphere occupancy is unknown. Vegetation is disabled.";
@@ -999,7 +1031,7 @@ looks::Scene looks::scene(const QJsonArray& bodies, const QString& id, const QSt
         primary["id"] = star["id"];
         preview = {{"primary",primary},{"directional",directional.last()}};
     }
-    const QString groundName = mapped || radius ? terrain : continuous ? "continuous sea" : wet ? "coasts " + share : "mountains";
+    const QString groundName = mapped || radius || supplied ? terrain : continuous ? "continuous sea" : wet ? "coasts " + share : "mountains";
     return {text, table, lights, groundName, said, {}, stand, true, illumination, render.records, terrainInfo, directional, preview,
-            profiled && coastalPlants && !radius && !bareSurface ? percent : 0};
+            profiled && coastalPlants && (!radius || wish.surveyStream) && !bareSurface ? percent : 0};
 }

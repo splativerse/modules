@@ -2,9 +2,14 @@
 #include "fragments.h"
 #include "mineral_regions.h"
 #include "ground.h"
+#include "../modules/surface/plates.h"
 #include <substrate/shore.h>
 #include <substrate/placement.h>
 #include "../system/physics.h"
+#ifdef BODIES_HAS_HEIGHT_SOURCE
+#include "../sample/patch.h"
+#include "../sample/cube_grid.h"
+#endif
 #ifdef BODIES_HAS_PATCH
 #include "ground_window.h"
 #endif
@@ -134,14 +139,14 @@ struct Habitat {
 #endif
     std::unique_ptr<graph::Graph> world;
     graph::Entry* host = nullptr;
-    bool ownerHalo, rootContact, basalContact;
+    bool ownerHalo, rootContact, basalContact, bodyPopulation;
     std::string reality, revision;
     double seconds;
     botanist::Pool pool;
     std::unique_ptr<MineralRegions> minerals;
     std::vector<frames::GroundDisk> reservations;
 
-    explicit Habitat(const QJsonObject& input)
+    explicit Habitat(const QJsonObject& input, bool finish=false)
         : ownerHalo(input.contains("vertexHalo")), rootContact(input.contains("rootContactRevision")),
           basalContact(input.contains("basalContactRevision")), seconds(input["seconds"].toDouble()) {
         if (basalContact && (!input.contains("plateFragments") ||
@@ -154,13 +159,26 @@ struct Habitat {
         if (ownerHalo && input["vertexHalo"]!=1)
             throw std::runtime_error("Unrecognized vertex halo revision");
 #ifdef BODIES_HAS_PATCH
-        if (input.contains("groundProfile")) ground.install(module,input["groundProfile"].toObject());
+        if (input.contains("groundProfile")) {
+            auto terrain=input["groundSurvey"].toObject();
+            if (!terrain.isEmpty()) {
+                const auto bytes=QJsonDocument(terrain).toJson(QJsonDocument::Compact);
+                const auto digest=QCryptographicHash::hash(bytes,QCryptographicHash::Sha256).toHex();
+                if (input["heightSource"]!=QString::fromLatin1(digest))
+                    throw std::invalid_argument("Ground survey differs from terrain snapshot");
+            }
+            if (terrain.contains("banks")) terrain["contact"]=input["contact"];
+            ground.install(module,input["groundProfile"].toObject(),
+                input.contains("heightSource") ? input["referenceRadiusM"].toDouble() : surface::terrainRadiusM,
+                terrain);
+        }
         if (input.contains("standRevision")) {
             const int revision=input["standRevision"].toInt();
-            if ((revision!=1 && !(revision==2 && ground.tallgrass())) || input["canopyPalette"]!=1)
-                throw std::invalid_argument("Unknown stand revision or missing community palette");
+            const bool shoots=(revision==1 || revision==3) && !input.contains("canopyPalette") &&
+                input["groundProfile"].toObject()["modules"].toArray().contains("bodies.sward");
+            if (!shoots && ((revision!=1 && !(revision==2 && ground.tallgrass())) || input["canopyPalette"]!=1))
+                throw std::invalid_argument("Unknown stand revision or missing placement palette");
         }
-        if (input.contains("detailModels")) ground.models(input["detailModels"].toObject(),input.contains("standRevision"));
 #endif
         QByteArray lines;
         bool companions=false;
@@ -173,7 +191,10 @@ struct Habitat {
             module=frames::world(std::move(module));
         auto source = graph::fromLines(module,lines.toStdString());
         reality = std::to_string(source.seed);
-        revision = "1"; // generation revision, independent of catalogue ordering
+        revision = input["heightSource"].toString("1").toStdString();
+        bodyPopulation=input.contains("populationRevision");
+        if (bodyPopulation && input["populationRevision"]!=1)
+            throw std::invalid_argument("Unknown population revision");
         world = std::make_unique<graph::Graph>(module,source.seed,std::move(source.statements),source.kept);
         world->parts.insert("climate");
         world->parts.insert("biosphere");
@@ -194,8 +215,10 @@ struct Habitat {
             std::erase_if(pool.lineages,[](const auto& l){ return l.stratum!=botanist::Stratum::Canopy; });
         }
         community=ground.community(pool);
+        if (input.contains("detailModels"))
+            ground.models(input["detailModels"].toObject(),input.value("standRevision").toInt(),bodyPopulation ? "1" : revision);
 #endif
-        if (input.contains("plateFragments")) minerals = std::make_unique<MineralRegions>(input);
+        if (input.contains("plateFragments")) minerals = std::make_unique<MineralRegions>(input,finish);
     }
 };
 
@@ -261,6 +284,7 @@ QJsonObject resolve(Habitat& h, const Shapes& shapes, const QJsonObject& request
     land::Region region{home[0].toInt(-1), home[1].toInt(-1), home[2].toInt(-1),scalar(request["radiusM"]),{}};
     region.reservations = h.reservations;
     region.rootContact = h.rootContact;
+    region.bodyPopulation = h.bodyPopulation;
     region.inspectCanopy = request["inspectCanopy"].toBool();
     region.placementRevision = shapes.placementRevision;
     region.ownerHalo = h.ownerHalo;
@@ -287,8 +311,7 @@ QJsonObject resolve(Habitat& h, const Shapes& shapes, const QJsonObject& request
     }
     const bool woodyOnly=request["woodyOnly"].toBool();
 #ifdef BODIES_HAS_PATCH
-    region.surveyCover=woodyOnly && region.community && h.ground.tallgrass() &&
-        h.ground.stands() && request["coverV1"].toBool();
+    region.surveyCover=woodyOnly && h.ground.tufts() && request["coverV1"].toBool();
 #endif
     std::optional<land::RegionTrace> trace;
     if (request.contains("explain")) trace=traceRequest(request);
@@ -352,6 +375,8 @@ QJsonObject resolve(Habitat& h, const Shapes& shapes, const QJsonObject& request
                 const auto found=shapes.legacyBaseRatio.find(e.lineageId);
                 radius=found==shapes.legacyBaseRatio.end() ? .04 : found->second*e.heightM;
             }
+            // Reserve physical contact in the same chart units as the mineral search.
+            radius*=surface::terrainRadiusM/region.radiusM;
             for (int j=std::max(0,int((z-radius)/16));j<=std::min(7,int((z+radius)/16));++j)
                 for (int i=std::max(0,int((x-radius)/16));i<=std::min(7,int((x+radius)/16));++i)
                     occupied.roots[8*j+i].push_back({x,z,radius});
@@ -362,12 +387,13 @@ QJsonObject resolve(Habitat& h, const Shapes& shapes, const QJsonObject& request
     const auto* draws=&members;
 #ifdef BODIES_HAS_PATCH
     GroundWindow::Groups groups;
-    if (!woodyOnly && region.community && h.ground.stands()) {
+    QJsonObject deliveredGroups;
+    if (!woodyOnly && h.ground.stands()) {
         groups=h.ground.group(region,page,request["placementAudit"].toBool());
         if (!groups.variants.empty()) draws=&groups.draws;
     }
     if (!detail.isEmpty()) {
-        detail=h.ground.append(detail,request["detail"].toArray(),records,limited,request["placementAudit"].toBool());
+        detail=h.ground.append(detail,request["detail"].toArray(),groups,records,limited,request["placementAudit"].toBool());
         QJsonArray registered;
         for (const auto& [id,forms] : h.module.capabilities)
             if (forms.contains("compute")) registered.append(QString::fromStdString(id));
@@ -378,11 +404,19 @@ QJsonObject resolve(Habitat& h, const Shapes& shapes, const QJsonObject& request
     const auto omitted=deliver(*draws,records.size(),[&](const botanist::Entity& e) {
         auto model = [&]{
 #ifdef BODIES_HAS_PATCH
-            if (region.community && e.form==botanist::Form::Tuft) {
-                if (auto it=groups.variants.find(e.id); it!=groups.variants.end())
+            if (e.form==botanist::Form::Tuft) {
+                if (auto it=groups.variants.find(e.id); it!=groups.variants.end()) {
+                    // Oversized pages can omit secondary groups during delivery.
+                    if (!groups.links.isEmpty()) {
+                        const auto id=QString::fromStdString(e.id);
+                        deliveredGroups[id]=groups.links.value(id);
+                    }
                     return Model{"ground-stand",it->second,h.ground.height("stand",it->second),0.,"plantae.stand"};
-                const int variant=graph::keyed(1,e.id)%2;
-                return Model{"ground-tuft",variant,h.ground.height("tuft",variant),0.,"plantae"};
+                }
+                if (region.community) {
+                    const int variant=graph::keyed(1,e.id)%2;
+                    return Model{"ground-tuft",variant,h.ground.height("tuft",variant),0.,"plantae"};
+                }
             }
 #endif
             return shapes.model(e);
@@ -391,6 +425,14 @@ QJsonObject resolve(Habitat& h, const Shapes& shapes, const QJsonObject& request
         limited += scale != e.heightM/model.height;
         const auto row=records.append(e.id,model.name,model.variant,e.eastM,-e.northM,scale,e.turnDeg,!e.parentId.empty());
         if (!facts) return;
+        // A stand can span multiple parents. The audit links its actual
+        // members instead of attributing it to the first shoot's root.
+        if (model.name=="ground-stand" && !e.parentId.empty()) {
+            auto [it,added]=detailLabels.try_emplace(model.name);
+            if (added) it->second=records.label({{"provider","plantae.stand"},{"form","tuft"},{"stratum","ground"}});
+            records.describe(it->second,{e.heightM});
+            return;
+        }
         auto label=labels.at(e.lineageId);
         if (!model.detail.isEmpty()) {
             auto [it,added]=detailLabels.try_emplace(model.name);
@@ -412,14 +454,15 @@ QJsonObject resolve(Habitat& h, const Shapes& shapes, const QJsonObject& request
     if (region.surveyCover) {
         QByteArray density;
         for (double fraction : page.mat) density.append(encode(fraction));
-        // About 1.55 m² of one-sided leaf per m² at full cover, times
-        // the 0.77 silhouette fit for overlapping blades. Scale height
-        // with the same founder.
-        reply["coverV1"]=QJsonObject{{"name","ground-stand"},{"variant",1},
-            {"heightM",.8*h.ground.height("stand",1)},{"areaRatio",1.19},
+        // Keep the tall stand silhouette fit. Short cover already describes
+        // projected ground occupation. Use its own prototype and unit area.
+        const bool tall=region.community && h.ground.tallgrass() && h.ground.stands();
+        const QString kind=tall ? "stand" : "tuft";
+        reply["coverV1"]=QJsonObject{{"name","ground-"+kind},{"variant",1},
+            {"heightM",h.ground.coverHeight(kind)},{"areaRatio",tall ? 1.19 : 1.},
             {"density",QString::fromLatin1(density.toBase64())}};
     }
-    if (!groups.links.isEmpty()) reply["standGroups"]=groups.links;
+    if (!deliveredGroups.isEmpty()) reply["standGroups"]=deliveredGroups;
     if (!detail.isEmpty()) reply["detail"]=detail;
 #endif
     if (region.inspectCanopy) {
@@ -455,7 +498,9 @@ void publish(const QJsonObject& input,const Resources& resources,const QString& 
     QJsonObject scatter{{"id",id},{"version",1},{"instances",QJsonArray{}},{"smallPolicy","layered"},
                         {"prototypes",resources.declarations},{"stream","surface.json"}};
     if (input.contains("detailModels")) scatter["detailSpan"]=16;
-    const QString location = support.isEmpty() ? "(landforms plates)" : "(planet (seed 1)";
+    const bool survey = input.contains("heightSource");
+    if (survey) scatter["heightSource"]=input["heightSource"];
+    const QString location = support.isEmpty() && !survey ? "(landforms plates)" : "(planet (seed 1)";
     if (scene.text.count(location)!=1) throw std::runtime_error("Unsupported stream surface");
     if (!support.isEmpty()) scatter["support"]=support;
     for (auto f=resources.files.begin(); f!=resources.files.end(); ++f) files.insert(f.key(),f.value());
@@ -470,6 +515,7 @@ void publish(const QJsonObject& input,const Resources& resources,const QString& 
         summary["populationProvider"]="botanist.population";
     if (input.contains("groundReservations")) summary["groundReservations"]=input["groundReservations"];
     if (input.contains("referenceRadiusM")) summary["referenceRadiusM"]=input["referenceRadiusM"];
+    if (survey) summary["heightSource"]=input["heightSource"];
     if (input.contains("dryGrade")) summary["dryGrade"]=input["dryGrade"];
     if (input.contains("chipSupplyRevision")) summary["chipSupplyRevision"]=input["chipSupplyRevision"];
     if (input.contains("chipSizeRevision")) summary["chipSizeRevision"]=input["chipSizeRevision"];
@@ -528,7 +574,9 @@ static void offerSpectra(QJsonObject& files,QJsonObject& report) {
 
 void attachStream(const QJsonArray& catalogue,const QJsonObject& body,double seconds,StreamFeatures features,
                   Scene& scene,QJsonObject& files,QJsonObject& report) {
-    const auto [solid,pieces,detail,spectrum,aggregate]=features;
+    const auto [solid,pieces,detail,spectrum,aggregate,finishForm]=features;
+    const auto selection=qgetenv("SPLATIVERSE_MINERAL_FINISH");
+    const bool finish=finishForm && !selection.isEmpty() && selection!="off";
     const bool frozen=frozenSurface(scene,body) &&
         body["sea-of"].toObject()["value"]=="water" && scene.text.contains("(ice ");
     const bool dry=scene.terrain.value("radiusExplicit").toBool() && scene.terrain.value("model")=="dry-v1" && seaFraction(body)==0.;
@@ -540,8 +588,12 @@ void attachStream(const QJsonArray& catalogue,const QJsonObject& body,double sec
             prop("rock").toDouble(-1),*sea,prop("sea-of").toString().toStdString(),
             prop("sea-phase").toString().toStdString()).status == graph::Status::Available;
     };
-    const bool plate=solid && scene.text.contains("(landforms plates)") &&
-        (scene.populationSeaPercent || (scene.text.contains("(bare ") && prop("biosphere")=="sterile")) &&
+    const auto height = scene.terrain.value("heightSource").toString();
+    const bool survey = !height.isEmpty();
+    // Signed rock and surveyed water contact establish mineral support.
+    // Retain the explicit sterile requirement on legacy Ray plates.
+    const bool plate=solid && (survey || scene.text.contains("(landforms plates)")) &&
+        (scene.populationSeaPercent || (scene.text.contains("(bare ") && (survey || prop("biosphere")=="sterile"))) &&
         rockyShore() && groundColor(body);
     if (!scene.populationSeaPercent && !mineral && !plate) return;
     QJsonArray rows;
@@ -554,6 +606,27 @@ void attachStream(const QJsonArray& catalogue,const QJsonObject& body,double sec
     }
     QJsonObject input{{"version",1},{"catalogue",rows},{"body",body["id"]},{"seconds",seconds}};
     if (reserved) input["groundReservations"]=reserved;
+    if (survey) {
+        input["heightSource"]=height;
+        input["referenceRadiusM"]=scene.terrain["referenceRadiusM"];
+        input["terrainRevision"]=height;
+        // A survey is a dependency of placement, never its random seed.
+        // Keep archived streams on their original digest-based identity.
+        input["populationRevision"]=1;
+#ifdef BODIES_HAS_HEIGHT_SOURCE
+        if (report["heightSource"].toObject()["finish"]=="regolith-v1")
+            input["groundSurvey"]=report["heightSource"];
+        if (report["heightSource"].toObject().contains("banks")) {
+            const auto weather=QJsonDocument::fromJson(files["planet.conditions"].toString().toUtf8()).object();
+            const auto currents=weather["currents"].toArray();
+            if (weather.isEmpty() || (!currents.isEmpty() && weather["currentHeight"]!=height))
+                throw std::invalid_argument("Channel mask requires matching weather and bed");
+            input["groundSurvey"]=report["heightSource"];
+            input["currents"]=currents;
+            input["contact"]=height+"/"+hash(QJsonDocument(currents).toJson(QJsonDocument::Compact));
+        }
+#endif
+    }
     if (mineral || plate) {
         input["chipSizeRevision"]=substrate::chipSizeRevision;
         if (plate) {
@@ -572,16 +645,24 @@ void attachStream(const QJsonArray& catalogue,const QJsonObject& body,double sec
         // unchanged so an archived session regenerates the original page.
         if (frozen && scene.terrain.value("radiusExplicit").toBool())
             input["referenceRadiusM"]=scene.terrain["referenceRadiusM"];
-        input["terrainRevision"]=plate ? surface::plateSea(sea).terrain() :
+        if (!survey) input["terrainRevision"]=plate ? surface::plateSea(sea).terrain() :
             frozen ? "frozen-sea-1" : scene.terrain["id"].toString();
         input["albedo"]=frozen ? QJsonArray{iceReflectance[0],iceReflectance[1],iceReflectance[2]}
                               : body["ground-color"].toObject()["value"].toArray();
         if (!scene.populationSeaPercent) {
-            auto resources = MineralRegions(input).resources();
+            MineralRegions minerals(input,finish);
+            auto resources = minerals.resources();
 #ifdef BODIES_HAS_PATCH
             if (spectrum) offerSpectra(resources.files,report);
 #endif
             publish(input,resources,frozen ? "frozen-sea" : "ground",scene,files,report);
+            if (survey) {
+                auto summary=report["surfaceStream"].toObject();
+                const bool profiled=body.contains("biosphere") || body.contains("biosphere-key");
+                summary["biosphere"]=profiled ? prop("biosphere").toString("unknown") : QStringLiteral("omitted");
+                report["surfaceStream"]=summary;
+            }
+            if (finish) minerals.deliverFinish(scene.text,files,report);
             report["fragmentShape"] = resources.shapeEvidence;
             return;
         }
@@ -592,17 +673,30 @@ void attachStream(const QJsonArray& catalogue,const QJsonObject& body,double sec
     input["rootContactRevision"]=botanist::rootContactRevision;
     if (plate) input["basalContactRevision"]=botanist::basalContactRevision;
 #ifdef BODIES_HAS_PATCH
-    if (detail && !scene.terrain.value("radiusExplicit").toBool()) {
-        const bool requested=qgetenv("SPLATIVERSE_SURFACE_PROFILE")=="community-v4";
+    const bool groundRequested=!qEnvironmentVariableIsEmpty("SPLATIVERSE_SURFACE_PROFILE");
+    const auto profileName=qgetenv("SPLATIVERSE_SURFACE_PROFILE");
+    const bool requested=profileName=="community-v4";
+    const bool tall=requested || profileName=="community-v3";
+    const bool stands=tall || profileName=="community-v2";
+    const bool community=stands || profileName=="community-v1";
+    // All contact dependencies must fit inside one halo cell.
+    // Tiny bodies can still use regional placement and the signed survey.
+    const bool narrow=survey && input["referenceRadiusM"].toDouble()<GroundWindow::minDrawRadiusM(community);
+    if (detail && groundRequested && narrow)
+        report["standFallback"]="Contact support exceeds the terrain halo";
+    if (detail && (survey ? groundRequested && !narrow : !scene.terrain.value("radiusExplicit").toBool())) {
         const bool fitted=requested && aggregate;
         if (requested && !aggregate) report["standFallback"]="community-v3";
-        const bool tall=requested || qgetenv("SPLATIVERSE_SURFACE_PROFILE")=="community-v3";
-        const bool stands=tall || qgetenv("SPLATIVERSE_SURFACE_PROFILE")=="community-v2";
         if (stands) input["standRevision"]=fitted ? 2 : 1;
-        const bool community=stands || qgetenv("SPLATIVERSE_SURFACE_PROFILE")=="community-v1";
         QFile profile(tall ? ":/ground/tallgrass.json" : community ? ":/ground/community.json" : ":/ground/sward.json");
         if (!profile.open(QIODevice::ReadOnly)) throw std::runtime_error("Missing ground profile");
         auto selected=QJsonDocument::fromJson(profile.readAll()).object();
+        if (survey) {
+            auto modules=selected["modules"].toArray();
+            modules.append("bodies.planet");
+            selected["modules"]=modules;
+            input["groundSurvey"]=report["heightSource"];
+        }
         if (qgetenv("SPLATIVERSE_SURFACE_SHADERS")=="1") {
             auto modules=selected["modules"].toArray();
             modules.append("bodies.shaders");
@@ -612,7 +706,7 @@ void attachStream(const QJsonArray& catalogue,const QJsonObject& body,double sec
         input["groundProfile"]=selected;
     }
 #endif
-    Habitat h(input);
+    Habitat h(input,finish);
     auto resources=shapesFor(h.pool,input,pieces);
     if (h.minerals) {
         const auto rock = h.minerals->resources();
@@ -622,14 +716,95 @@ void attachStream(const QJsonArray& catalogue,const QJsonObject& body,double sec
         report["fragmentShape"] = rock.shapeEvidence;
     }
 #ifdef BODIES_HAS_PATCH
-    if (input.contains("groundProfile"))
+    if (input.contains("groundProfile")) {
+        const bool brush=qgetenv("SPLATIVERSE_SURFACE_PROFILE")=="sward-brush";
+        const bool shoots=brush || qgetenv("SPLATIVERSE_SURFACE_PROFILE")=="sward-stands";
+        if (shoots) {
+            if (resources.declarations.size()+GroundWindow::standPaletteSize<=GroundWindow::prototypeLimit)
+                input["standRevision"]=brush ? 3 : 1;
+            else report["standFallback"]="sward";
+        }
         input["detailModels"]=addGroundModels(resources,h.host->seed,input.value("standRevision").toInt(),
-                                               h.ground.tallgrass(),pieces);
+                                               h.ground.tallgrass(),pieces && (h.ground.tallgrass() || shoots),h.community.has_value());
+    }
     if (spectrum) offerSpectra(resources.files,report);
 #endif
     publish(input,resources,{},scene,files,report);
+    if (finish && h.minerals) h.minerals->deliverFinish(scene.text,files,report);
 #endif
 }
+
+#ifdef BODIES_HAS_HEIGHT_SOURCE
+namespace {
+// Resolve contact once for the whole page. Both the independent mineral
+// worker and the mixed habitat must see it, including across owner halos.
+class ChannelMask {
+    QString key;
+    QJsonObject mineral;
+    bool independent = false;
+    quint64 owner=0;
+public:
+    explicit ChannelMask(const QJsonObject& input) {
+        const auto terrain=input["groundSurvey"].toObject();
+        const bool finish=terrain["finish"]=="regolith-v1";
+        if (!finish && !terrain.contains("banks") && !input.contains("contact")) return;
+        const auto height=hash(QJsonDocument(terrain).toJson(QJsonDocument::Compact));
+        if (height!=input["heightSource"]) throw std::invalid_argument("Mineral survey mismatch");
+        owner=terrain["owner"].toString().toULongLong();
+        independent = finish && !input.contains("key");
+        if (finish) mineral={{"op","detritus"},{"recipe",terrain["recipe"]},{"terrain",terrain["terrain"]}};
+        if (!terrain.contains("banks")) return;
+        const auto currents=input["currents"].toArray();
+        key=height+"/"+hash(QJsonDocument(currents).toJson(QJsonDocument::Compact));
+        if (input["heightSource"]!=height || input["contact"]!=key || !input["currents"].isArray())
+            throw std::invalid_argument("Channel mask differs from survey");
+        const auto bound=patch::invoke(owner,{{"op","bindbanks"},{"key",key},{"recipe",terrain["recipe"]},
+            {"terrain",terrain["terrain"]},{"banks",terrain["banks"]},{"currents",currents}});
+        if (finish) mineral["key"]=key;
+        if (bound["value"].toInt()==0) key.clear();
+    }
+
+    void apply(QJsonObject& request) const {
+        request.remove("detritus");
+        if ((key.isEmpty() && mineral.isEmpty()) || request.contains("surveyLevel")) return;
+        QJsonArray up;
+        for (auto name : {"cells","halo"}) {
+            for (const auto& row : request.value(name).toArray()) {
+                const auto cell=row.toArray();
+                if (cell.size()!=7) throw std::invalid_argument("Incomplete channel measurement");
+                up.append(QJsonArray{cell[0],cell[1],cell[2]});
+            }
+            if (!mineral.isEmpty() && name==std::string_view("cells")) {
+                auto page=mineral;
+                page["up"]=up;
+                request["detritus"]=patch::invoke(owner,page)["samples"];
+            }
+        }
+        // Independent mineral pages test the individual clast disk.
+        // Habitat occupancy still needs the full cell and its halo.
+        if (key.isEmpty() || independent) return;
+        const auto radius=request.value("radiusM").toDouble();
+        const auto result=patch::invoke(owner,{{"op","watermask"},{"key",key},{"up",up},
+            {"pad",land::cube::plotsPerCell*radius/surface::terrainRadiusM*.75}});
+        const auto mask=result["mask"].toArray();
+        if (mask.size()!=up.size()) throw std::runtime_error("Incomplete channel mask");
+        int index=0;
+        for (auto name : {"cells","halo"}) {
+            auto cells=request.value(name).toArray();
+            bool changed=false;
+            for (int i=0;i<cells.size();++i) {
+                if (!mask[index++].toBool()) continue;
+                auto row=cells[i].toArray();
+                row[6]=1.;
+                cells[i]=row;
+                changed=true;
+            }
+            if (changed) request[name]=cells;
+        }
+    }
+};
+}
+#endif
 
 int surfaceWorker(const QString& resource) {
     QFile file(resource);
@@ -637,13 +812,25 @@ int surfaceWorker(const QString& resource) {
     try {
         const auto input=QJsonDocument::fromJson(file.readAll()).object();
         if (input["version"].toInt()!=1) return 2;
+#ifdef BODIES_HAS_HEIGHT_SOURCE
+        const ChannelMask mask(input);
+#endif
+        const auto checkTerrain = [&](QJsonObject& request) {
+            if (request.value("heightSource") != input.value("heightSource") ||
+                (input.contains("heightSource") && request.value("radiusM") != input.value("referenceRadiusM")))
+                throw std::invalid_argument("Surface request does not match the terrain snapshot");
+#ifdef BODIES_HAS_HEIGHT_SOURCE
+            mask.apply(request);
+#endif
+        };
 #ifndef BODIES_HAS_PATCH
         if (input.contains("groundProfile")) return 2;
 #endif
         if (input.contains("frozen") || (input.contains("plateFragments") && !input.contains("key"))) {
             if (input.contains("groundProfile")) return 2;
             MineralRegions minerals(input);
-            return serve([&](const auto& request){
+            return serve([&](QJsonObject request){
+                checkTerrain(request);
                 if (request.contains("groundWindow") || request.contains("detail")) throw std::invalid_argument("No habitat ground profile");
                 auto reply=minerals.resolve(request);
                 if (request.contains("explain")) {
@@ -664,7 +851,8 @@ int surfaceWorker(const QString& resource) {
 #ifdef BODIES_HAS_PLACEMENT
         Habitat habitat(input);
         const Shapes shapes(habitat.pool,input);
-        return serve([&](const QJsonObject& request){
+        return serve([&](QJsonObject request){
+            checkTerrain(request);
 #ifdef LATENTVERSE_SAMPLE_AUDIT
             if (request["placementAudit"].toBool()) {
                 graph::SampleAudit audit(*habitat.world);

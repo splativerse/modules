@@ -1,5 +1,7 @@
 //! Wire adapter for the sampler. Domain libraries use ordinary safe Rust types.
+mod finish;
 mod palette;
+mod terrain;
 mod window;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -8,11 +10,41 @@ use std::ffi::{c_char, CStr, CString};
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "lowercase", deny_unknown_fields)]
 enum Request {
+    Planet(terrain::Query),
+    BindBanks(terrain::contact::Bind),
+    Detritus {
+        recipe: planet::Recipe,
+        terrain: String,
+        key: Option<String>,
+        up: Vec<[f64; 3]>,
+    },
+    WaterMask {
+        key: String,
+        up: Vec<[f64; 3]>,
+        pad: f64,
+    },
+    Preview {
+        recipe: planet::Recipe,
+    },
+    Conditions(terrain::FieldQuery),
+    MineralFinish {
+        reflectance: [f64; 3],
+        profile: finish::Profile,
+        side: Option<usize>,
+    },
     Spectrum {
         obj: String,
     },
     Palette,
-    StandPalette,
+    ForestPalette {
+        pieces: bool,
+    },
+    StandPalette {
+        #[serde(default)]
+        brush: bool,
+        #[serde(default)]
+        pieces: bool,
+    },
     TallPalette {
         pieces: bool,
         #[serde(default)]
@@ -24,6 +56,7 @@ enum Request {
     Community(botanist::community::Conditions),
     Regional {
         cover: botanist::community::Cover,
+        pitch_m: Option<f64>,
         woody_only: bool,
         #[serde(default)]
         tallgrass: bool,
@@ -33,6 +66,8 @@ enum Request {
     Lithos {
         mineral: f64,
         moisture: f64,
+        materials: Option<[u8; 4]>,
+        bank: Option<f64>,
     },
     Plantae {
         moisture: f64,
@@ -70,12 +105,44 @@ fn decisions(mut rows: Value) -> Value {
 
 fn evaluate(seed: u64, request: Request) -> Value {
     match request {
+        Request::Detritus {
+            recipe,
+            terrain,
+            key,
+            up,
+        } => terrain::contact::detritus(seed, recipe, &terrain, key.as_deref(), up)
+            .unwrap_or_else(|e| json!({"error":e.0})),
+        Request::BindBanks(b) => {
+            terrain::contact::bind(seed, b).unwrap_or_else(|e| json!({"error":e.0}))
+        }
+        Request::WaterMask { key, up, pad } => {
+            terrain::contact::mask(seed, key, up, pad).unwrap_or_else(|e| json!({"error":e.0}))
+        }
+        Request::Planet(query) => {
+            terrain::sample(seed, query).unwrap_or_else(|e| json!({"error":e.0}))
+        }
+        Request::Preview { recipe } => {
+            terrain::preview(seed, recipe).unwrap_or_else(|e| json!({"error":e.0}))
+        }
+        Request::Conditions(query) => {
+            terrain::conditions(seed, query).unwrap_or_else(|e| json!({"error":e.0}))
+        }
+        Request::MineralFinish {
+            reflectance,
+            profile,
+            side,
+        } => finish::resolve(seed, reflectance, profile, side).unwrap_or(Value::Null),
         Request::Spectrum { obj } => {
             let gains = palette::spectrum(&obj);
             json!({"value": u8::from(gains.is_some()), "bands": gains})
         }
+        Request::ForestPalette { pieces } => {
+            palette::palette(seed, palette::Palette::Forest { pieces })
+        }
         Request::Palette => palette::palette(seed, palette::Palette::Individuals),
-        Request::StandPalette => palette::palette(seed, palette::Palette::Stands),
+        Request::StandPalette { pieces, brush } => {
+            palette::palette(seed, palette::Palette::Stands { pieces, brush })
+        }
         Request::TallPalette { pieces, fitted } => {
             palette::palette(seed, palette::Palette::Tall { pieces, fitted })
         }
@@ -101,6 +168,7 @@ fn evaluate(seed: u64, request: Request) -> Value {
         }
         Request::Regional {
             cover,
+            pitch_m,
             woody_only,
             tallgrass,
         } => {
@@ -117,7 +185,11 @@ fn evaluate(seed: u64, request: Request) -> Value {
             if cover.canopy > 0. && cover.crown_mix.is_none() {
                 return Value::Null;
             }
-            let rows: Vec<_> = botanist::community::roots(seed, &cover, woody_only)
+            let pitch = pitch_m.unwrap_or(16.);
+            if !(pitch.is_finite() && pitch > 0.) {
+                return Value::Null;
+            }
+            let rows: Vec<_> = botanist::community::roots_at_pitch(seed, &cover, woody_only, pitch)
                 .map(|(id, woody, x, z, turn)| {
                     let variation = 0.8 + 0.4 * (id >> 11) as f64 / 9007199254740992.;
                     let h = if woody {
@@ -135,7 +207,7 @@ fn evaluate(seed: u64, request: Request) -> Value {
                     json!([id.to_string(), woody, x, z, turn, h, form])
                 })
                 .collect();
-            json!({"value":rows.len(),"roots":rows})
+            json!({"value":rows.len(),"roots":rows,"crown_slots":botanist::community::crown_slots(pitch)})
         }
         Request::Sward(site) => {
             use botanist::sward::Sward;
@@ -146,8 +218,18 @@ fn evaluate(seed: u64, request: Request) -> Value {
             }
         }
         Request::Window(query) => query.evaluate().unwrap_or(Value::Null),
-        Request::Lithos { mineral, moisture } => {
-            decisions(json!(lithos::scatter(seed, mineral, moisture)))
+        Request::Lithos {
+            mineral,
+            moisture,
+            materials,
+            bank,
+        } => {
+            let Ok(share) = lithos::provider::fragment_share(mineral, materials, bank) else {
+                return Value::Null;
+            };
+            let mut result = decisions(json!(lithos::scatter(seed, share, moisture)));
+            result["rockShare"] = json!(share);
+            result
         }
         Request::Plantae { moisture } => {
             let growth = plantae::grow(seed, moisture);
