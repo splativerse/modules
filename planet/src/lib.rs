@@ -7,12 +7,14 @@ mod diffusion;
 mod drainage;
 pub use diffusion::Diffusion;
 pub use drainage::{
-    BankField, BankPoint, Banks, BedStrip, Channel, Current, RunoffMap, Section, Span as BankSpan,
-    Watershed, WatershedMap,
+    BankField, BankPoint, Banks, BedContact, BedStrip, Channel, Course, Current, Deposit,
+    RunoffMap, Section, SedimentBudget, Span as BankSpan, Stock, Watershed, WatershedMap,
 };
 mod excavation;
 mod gorges;
+mod grains;
 mod landforms;
+pub use grains::Grains;
 pub use landforms::{Landforms, SiteRelief};
 mod page;
 mod plates;
@@ -353,15 +355,17 @@ impl Terrain {
     }
     /// Final signed height in metres. Cell size must never move a shared vertex.
     pub fn ground(&self, direction: [f64; 3]) -> Result<f32, Invalid> {
-        let h = self.observe(direction, 0.)?.height_m;
-        let up = V::from_array(direction);
+        Ok(self.signed(&self.observe(direction, 0.)?, V::from_array(direction)))
+    }
+    fn signed(&self, sample: &Observation, up: V) -> f32 {
+        let h = sample.height_m;
         if h <= 0. || self.diffusion.is_some() {
-            return Ok(h as f32);
+            return h as f32;
         }
         if self.recipe.relief_model.is_none() {
-            return Ok(self.original(up, h).max(0.01) as f32);
+            return self.original(up, h).max(0.01) as f32;
         }
-        Ok(h.max(0.01) as f32)
+        h.max(0.01) as f32
     }
     fn original(&self, up: V, h: f64) -> f64 {
         let mut height = h.max(0.01);

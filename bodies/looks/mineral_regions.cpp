@@ -1,5 +1,5 @@
 #include "mineral_regions.h"
-#ifdef BODIES_HAS_FINISH
+#if defined(BODIES_HAS_FINISH) || defined(BODIES_HAS_HEIGHT_SOURCE)
 #include "../sample/patch.h"
 #include <QCryptographicHash>
 #include <QElapsedTimer>
@@ -76,6 +76,9 @@ struct MineralRegions::State {
     substrate::ShoreHost shore;
     std::optional<FragmentReference> reference;
     RGB color{};
+    bool detritus = false;
+    quint64 owner = 0;
+    QString contact;
 
     substrate::SurfaceEstimate estimate(double x, double y, double z, double widthM,
                                         std::optional<double> grade = {}) {
@@ -164,7 +167,12 @@ struct MineralRegions::State {
             // Only the palette is prepared here. The shared shore rule
             // and contact samples decide which cells can use it.
             reference = FragmentReference{surface::relief::bodySeed(world->seed,host),false};
-            rules.revision = "plates-1";
+            detritus=input["groundSurvey"].toObject()["finish"]=="regolith-v1";
+            if (detritus) {
+                owner=input["groundSurvey"].toObject()["owner"].toString().toULongLong();
+                contact=input["contact"].toString();
+            }
+            rules.revision = detritus ? "detritus-2" : "plates-1";
             return;
         }
         // A dry or fully frozen body has a uniform constituent. Check
@@ -197,9 +205,24 @@ MineralResources MineralRegions::resources() const {
     out.shapeEvidence = {{"provider","lithos"}, {"revision",2}, {"level",reference.level},
                          {"form",reference.frozenWater ? "freezing" : "fresh-fracture"},
                          {"assumptions",reference.assumptions()}};
-    // Leave room for other providers in the shared 64 prototype palette.
-    for (int a=0; a<aspects; ++a) for (int d=0; d<depths; ++d) for (int v=0; v<(state->plates ? 1 : variants); ++v)
-        shape(out,state->rules,state->icy,reference,state->color,a,d,v);
+    if (state->detritus) {
+        out.shapeEvidence["form"]="local-debris";
+        out.shapeEvidence["assumptions"]="Estimated granite and basalt parents. Two historical wear classes. Present wetness only affects contact.";
+    }
+    // Two parent and two wear classes fit 48 of 64 available prototypes.
+    const int count=state->detritus ? 4 : state->plates ? 1 : variants;
+    for (int a=0; a<aspects; ++a) for (int d=0; d<depths; ++d) for (int v=0; v<count; ++v) {
+        auto form=reference;
+        auto rules=state->rules;
+        auto color=state->color;
+        if (state->detritus) {
+            form.transported=v>=2;
+            form.basalt=v%2;
+            rules.burialFraction=form.transported ? .40 : .23;
+            color=form.basalt ? RGB{.064,.072,.086} : RGB{.31,.262,.213};
+        }
+        shape(out,rules,state->icy,form,color,a,d,v);
+    }
     return out;
 }
 
@@ -306,6 +329,9 @@ void MineralRegions::append(const QJsonObject& request, RegionRecords& records, 
     const double widthM = pitch*displayed/surface::terrainRadiusM;
     const auto prefix = "cube/1/"+std::to_string(face)+"/"+std::to_string(x)+"/"+std::to_string(z)+"/";
     const bool coarse = request["woodyOnly"].toBool();
+    const auto detritus=request["detritus"].toArray();
+    if (state->detritus && detritus.size()!=samples.size())
+        throw std::runtime_error("Missing mineral page on signed survey");
     const auto& rules = state->rules;
     const bool relief = state->relief && !state->icy && request.contains("reliefM");
     const auto stencil = request["reliefM"].toArray();
@@ -319,6 +345,7 @@ void MineralRegions::append(const QJsonObject& request, RegionRecords& records, 
         records.beginFacts("substrate.fragments/1/"+QString::fromStdString(rules.revision),
                            {"majorM","minorM","thicknessM","burialM"});
     bool labeled=false;
+    std::array<std::optional<quint8>,8> lineage;
     for (int i=0; i<cells*cells; ++i) {
         const auto c = samples[i].toArray();
         if (c.size()!=7) throw std::runtime_error("Incomplete solid surface measurement");
@@ -351,17 +378,38 @@ void MineralRegions::append(const QJsonObject& request, RegionRecords& records, 
                 occupied ? occupied->fines[i] : 0.,occupied ? occupied->mat[i] : 0.});
             if (!sample) continue;
         } else sample = state->estimate(a,b,d,widthM,state->surveyed ? std::optional{grade} : std::nullopt);
+        auto local=rules;
+        double basalt=0., wear=0.;
+        bool nearChannel=false;
+        if (state->detritus) {
+            const auto row=detritus.at(i).toArray();
+            if (row.size()!=8) throw std::runtime_error("Invalid grain sample");
+            basalt=scalar(row[0]);
+            const double chips=scalar(row[1]), fines=scalar(row[2]);
+            wear=scalar(row[3]);
+            local.diameterM[0]=scalar(row[4]);
+            local.diameterM[1]=scalar(row[5]);
+            local.burialFraction=scalar(row[6]);
+            nearChannel=scalar(row[7])!=0.;
+            auto& area=sample->cover.value.list;
+            // A deposit with no exposed parent can round one ulp
+            // above unity. Keep the downstream area validation strict.
+            const double exposed=std::max(0.,1.-chips-fines);
+            const double broken=chips*(.15+.35*(1.-wear));
+            area={.8*exposed,.2*exposed,broken,chips-broken,fines};
+            sample->cover.validity="Estimated dry regolith fractions from the signed survey.";
+        }
         const auto& site = *sample;
         const auto limits = state->plates ? substrate::Limits{2,coarse ? 0 : 8,0}
                                           : substrate::Limits{6,coarse ? 0 : 18,0};
-        const auto scoped = substrate::bindCell(state->providers,cell,site,rules,limits);
+        const auto scoped = substrate::bindCell(state->providers,cell,site,local,limits);
         graph::Sample query(*state->world,scoped,site.point);
         const auto placement = substrate::placedFragments(query);
         const auto& patch = *placement;
         if (patch.support!=(state->frozen ? substrate::Support::FrozenSea : substrate::Support::Ground))
             throw std::runtime_error("Solid support does not match the substrate estimate");
         // These hosts have one confirmed constituent and phase throughout.
-        if (facts && !labeled) {
+        if (facts && !labeled && !state->detritus) {
             QJsonObject label{{"material",QString::fromStdString(site.material.value.text)},
                               {"phase",QString::fromStdString(site.phase.value.text)},{"layer","block"}};
             if (relief) label["placement"]="relief-1";
@@ -385,7 +433,9 @@ void MineralRegions::append(const QJsonObject& request, RegionRecords& records, 
             const int aspect = bucket(minor/major,aspects,rules.minAspect,1.);
             const int depth = bucket(thickness/minor,depths,rules.minThicknessRatio,rules.maxThicknessRatio);
             const auto name = modelName(state->icy,aspect,depth);
-            const int variant = state->plates ? 0 : graph::keyed(1,f.id)%variants;
+            const int variant = state->detritus ?
+                2*(wear>.4)+(double(graph::mixed(graph::keyed(1,f.id))>>11)*0x1p-53<basalt) :
+                state->plates ? 0 : graph::keyed(1,f.id)%variants;
             const double scale = std::sqrt(major*minor)/rules.diameterM[0];
             const double east = pitch*(i%cells+.5+f.eastM/widthM);
             const double south = pitch*(i/cells+.5+f.northM/widthM);
@@ -394,6 +444,18 @@ void MineralRegions::append(const QJsonObject& request, RegionRecords& records, 
                 // sampled footprint. One cell owns the whole fragment.
                 const double modelMajor = scale*rules.diameterM[0]/std::sqrt(middle(aspect,aspects,rules.minAspect,1.));
                 const double radius = .5*std::max(major,modelMajor);
+                if (nearChannel && !occupied) {
+#ifdef BODIES_HAS_HEIGHT_SOURCE
+                    const auto p=land::cube::onSphere(face,x*cells*pitch+east,z*cells*pitch+south,1.);
+                    const QJsonArray up{QJsonArray{p[0],p[1],p[2]}};
+                    const auto mask=::patch::invoke(state->owner,{{"op","watermask"},{"key",state->contact},
+                        {"up",up},{"pad",radius}})["mask"].toArray();
+                    if (mask.size()!=1 || !mask.first().isBool()) throw std::runtime_error("Missing fragment contact");
+                    if (mask.first().toBool()) continue;
+#else
+                    throw std::runtime_error("Missing channel provider");
+#endif
+                }
                 if (!state->reservations.empty() && frames::reserved(state->reservations,
                     land::cube::onSphere(face,x*cells*pitch+east,z*cells*pitch+south,displayed),displayed,radius)) continue;
                 if (state->plates && std::max(std::abs(f.eastM),std::abs(f.northM))+radius>widthM/2) continue;
@@ -404,6 +466,16 @@ void MineralRegions::append(const QJsonObject& request, RegionRecords& records, 
                     })) continue;
             }
             const bool isChip=f.layer==substrate::Layer::Chip;
+            if (facts && state->detritus) {
+                auto& entry=lineage[2*variant+isChip];
+                if (!entry) entry=records.label({
+                    {"material",QString::fromStdString(site.material.value.text)},
+                    {"phase",QString::fromStdString(site.phase.value.text)},
+                    {"layer",isChip ? "chip" : "block"},
+                    {"estimatedParent",variant%2 ? "basalt" : "granite"},
+                    {"wear",variant>=2 ? "transported" : "angular"}});
+                (isChip ? chip : block)=*entry;
+            }
             records.append(f.id,name,variant,east,south,scale,f.turnDeg,isChip);
             if (facts && occupied) records.describe(isChip ? chip : block,{thickness-f.burialM});
             else if (facts) records.describe(isChip ? chip : block,{major,minor,thickness,f.burialM});

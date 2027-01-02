@@ -33,6 +33,104 @@ relief, which can shift the shore. Combining it with `geologic-v1` is invalid.
 
 ## Inspect potential drainage
 
+### Screen a generated world for a wet catchment
+
+From Modules, use a Bodies build with the native patch providers. Supply
+one generated target at an explicit epoch in seconds.
+
+```sh
+bin=build/live-patch/bodies/bin
+"$bin/system" 9354 --with climate |
+  "$bin/sample" --with=planet p6 0 0 1 43200 0 p6 |
+  python3 -c 'import json,sys; json.dump(json.load(sys.stdin)["targets"][0],sys.stdout)' |
+  cargo run --release --locked -p planet --example catchment
+```
+
+The diagnostic checks the graph terrain and weather revisions. It walks
+`Terrain::watersheds()` in stable cell order and tests positive rain,
+flow through two to six strictly descending links to sea, upwind open
+water, cloud and a drier site beyond a crest. It keeps up to twelve
+different outlets ranked by rainfall contrast times the square root of
+crest-to-lee relief. The heading uses one local wind sample along a great
+circle. Test the actual atmospheric history before inferring a rain shadow.
+Inspect the finer bed and bank profiles before interpreting a regional
+discharge as a locally contained stream. The selection is diagnostic and
+does not change terrain or weather.
+
+### Inspect a generated main stem
+
+On a body-driven geological survey use the same sample query with
+`"course":true` in the diagnostic profile. This enables regional drainage
+and selects the main stem draining to the point’s outlet. An ordinary
+targeted Looks visit can select it directly with the height source,
+surface stream and weather currents installed. Selection is local to that
+scene. Untargeted observations, explicit channel studies, prepared surveys
+and known inhabited hosts retain their own selection.
+
+The [course solver](src/drainage/course.rs) follows the largest open donor
+at each junction for up to six links. Equal areas use cell order. Incoming
+water includes contributors outside this corridor. Secondary channels
+remain regional. Crossings that cannot be resolved report unavailable
+rather than joining a later stretch of sea. The search uses a bounded
+960-interval budget plus shoreline samples. Nominal width in metres is
+0.22 times the square root of contributing area in km², bounded to 3–60 m.
+A nominal cut of 2 m plus 14% of width leaves room for water. These are
+model assumptions. A descending envelope lowers the bed where the actual
+axis or banks dip. Dry ground stays above datum, submerged heights stay
+unchanged. The event recomputes impoundment on the fitted bed before
+testing stage, bank clearance and the final opening to the sea.
+`bank.coverage` reports maximum probe spacing and unsupported intervals.
+A failed bank withholds the detailed current along the stem. The signed
+cut persists during dry weather. Check both the unresolved list and the
+number of delivered wet links. Only flowing intervals contribute to
+overlapping bank support. The final low shelf (bed ≤ 10 cm, up to 1 km
+from the sea) tapers toward the receiving water at an estimated 0.5 m/km
+with 2 cm allowance at the shoreline and a final knot at zero. The last
+two intervals can open laterally onto the sea with a maximum stage of
+15 cm. `openingStageM` reports that level separately. The mixing zone
+retains the bulk transport velocity. Its thin visible film does not
+resolve the cross-section of an estuary or simulate tides.
+
+### Trace inherited material
+
+A generated bank also carries [mobile material](src/drainage/strip/sediment.rs).
+Each segment estimates one 8 mm spall episode at 2,650 kg/m³ over its
+two exposed walls. Breakage, apron retention and grade-dependent settling
+transfer stock downstream. The tracked mass is mobile supply only.
+`bank.sediment` gives released, apron, bed and exported stocks in kg,
+estimated basalt kg, summed mass times travel in kg m and a residual.
+The limited surface dressing approximates the local shape of the stock.
+Weather changes wetness independently of this inherited history.
+
+The `deposits` example reads the same graph target. It samples nine points
+on a one-metre square at each of four independently ranked locations.
+Read the contributing cell, interval, source and incoming material at
+`contact.deposit`. The abrasion estimate increases with mean travel.
+The two rock end members are estimates inferred from geological fields.
+`bank.grains` describes the query point. The signed native interface
+offers height, linear RGB and roughness together with `regolith-v1`.
+Workers sample the same dry mixture for clast properties and check
+contact with current water separately. The `outlets` example reports
+regional distances to the sea over all draining cells and donor-free
+head cells before the local detail pass.
+
+Pass a single graph target to the `river` example to see the water budget
+and the `transect` example to sample along the lower wind direction.
+The latter follows a snapshot with half-degree steps. It does not track
+air parcels across epochs. The `sea` example compares unfrozen stations
+within 5,000 km by fetch and surface wind speed. The sheltered station
+must be fetch-limited over one weather interval. Wave height is measured
+after site selection.
+
+At a weather site `parcel.upperWindMs` and `windMs` are vectors in body
+axes. `orographicRiseKm` and the dimensionless `humidFetch` enter the
+local air calculation. `rainKgM2Day` and `snowKgM2Day` interpolate the
+same delivery grid used by runoff. At wet sites `water.fetchM` is
+directional ocean fetch, separate from moisture supply, and
+`evaporationKgM2` is the reservoir transfer estimate.
+
+### Inspect a cell
+
 The Rust Patch `planet` request accepts an optional `"watershed": true`.
 The first request on a terrain revision builds a whole-body receiver
 network. Other samples, including Navigator portraits, skip that work.

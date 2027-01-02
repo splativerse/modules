@@ -336,6 +336,14 @@ and resource ID. Mineral-only streams are unchanged in either mode.
 
 #### Ground detail on a signed survey
 
+An automatic signed survey of a rocky liquid shore can supply a mineral
+stream with Life omitted, unresolved or sterile. Check `surfaceStream.support`
+for `ground` and `surfaceStream.biosphere` for the separate occupancy state.
+The worker uses signed terrain contact. It requires `height-source-stream-v1`
+and `scatter-solid-stream` in Ray. A submerged sample can have zero
+placements while the stream is active. Older plate scenes retain their
+original selection rules.
+
 With a named profile, the worker and Ray need `height-source-stream-v1`,
 `height-source-detail-v1` and `scatter-detail-v1` for a combined terrain
 and detail stream. Check `surfaceStream.heightSource`, `referenceRadiusM`
@@ -668,6 +676,14 @@ an automatic request, `weatherFallback` records its reason. With
 `cover-zero`, Looks omits unsupported clouds and reports any positive
 climate fraction that the preview cannot represent. A vacuum keeps
 `air 0`. An explicit request for an unavailable survey fails.
+
+For an automatic liquid water coast, `height-source-clear-v1` and
+`cover-zero` let Looks retain valid signed terrain at the physical radius
+when `planet.conditions` declines the atmosphere. The scene includes
+`planet.height` and explicit zero cloud cover. There is no local weather
+grid. Compare `heightSource.terrain` with `planet.surface` and inspect
+`weatherFallback` for the model limit. A renderer without this capability
+keeps the previous preview path.
 
 When Ray advertises both `cloud-field-v1` and `cover-zero`, a partial
 installation or terrain-only survey without a cloud field also gives

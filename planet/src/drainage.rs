@@ -3,7 +3,9 @@ use super::*;
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 mod strip;
-pub use strip::{BankField, Banks, BedStrip};
+pub use strip::{BankField, Banks, BedContact, BedStrip, Budget as SedimentBudget, Deposit, Stock};
+mod course;
+pub use course::Course;
 mod banks;
 pub use banks::{BankPoint, Section, Span};
 mod channel;
@@ -289,6 +291,13 @@ impl Terrain {
         Ok(self.surface_network()?.at(i))
     }
 
+    /// Enumerate the same regional cells as a point query in stable ID order.
+    /// The mesh belongs to this terrain revision, independent of the observer.
+    pub fn watersheds(&self) -> Result<impl ExactSizeIterator<Item = Watershed> + '_, Invalid> {
+        let network = self.surface_network()?;
+        Ok((0..CELLS).map(move |i| network.at(i)))
+    }
+
     /// A graph supplies the complete immutable set covering a reach.
     /// Camera selection may change within that set. A different digest
     /// for a participating cell always requires a new map.
@@ -418,8 +427,10 @@ mod tests {
         let mut changed = 0;
         let mut across = 0;
         let mut branches = vec![0; CELLS];
-        for i in 0..CELLS {
-            let w = field.watershed(center(i).to_array()).unwrap();
+        let cells = field.watersheds().unwrap();
+        assert_eq!(cells.len(), CELLS);
+        for (i, w) in cells.enumerate() {
+            assert_eq!(w, field.watershed(center(i).to_array()).unwrap());
             assert_eq!(w.cell as usize, i);
             if i % 257 == 0 {
                 assert_eq!(
@@ -494,5 +505,88 @@ impl WatershedMap {
         for i in 0..CELLS {
             assert_eq!(self.network.at(i), expected.at(i), "drainage mesh cell {i}");
         }
+    }
+}
+
+#[test]
+fn upstream_change_leaves_local_heights_and_receiver_fixed() {
+    use splat_provider::Provider;
+    let owner = 5137668740606745166;
+    let recipe = Recipe::from_body(owner, 7366.724, 0.12).unwrap();
+    let t = Planet::generate(owner, Source::local(recipe).unwrap()).unwrap();
+    let network = t.surface_network().unwrap();
+    let (donor, local) = (200580, 200194);
+    let original = network.at(local);
+    // Open an alternative sink upstream, beyond the downstream 3x3 chart.
+    // Recompute the whole parent mesh before extracting the local tile.
+    let mut diverted = network.height.clone();
+    diverted[donor] = -1.;
+    for i in 0..9 {
+        let k = adjacent(local, i % 3 - 1, i / 3 - 1).unwrap();
+        assert_eq!(network.height[k], diverted[k]);
+    }
+    let revision = SurfaceRoutes::new(recipe.radius_km * 1000., diverted).unwrap();
+    let other = revision.at(local);
+    assert_eq!(original.receiver, other.receiver);
+    assert_eq!(original.outlet, other.outlet);
+    assert_eq!(original.height_m, other.height_m);
+    assert!(original.area_m2 > other.area_m2);
+    eprintln!(
+        "cell {local} fixed elevation {:.3} m, outlet {}, area {:.3} -> {:.3} km²",
+        original.height_m,
+        original.outlet,
+        original.area_m2 * 1e-6,
+        other.area_m2 * 1e-6
+    );
+}
+
+#[test]
+fn cross_face_crest_survives_moderate_transport_only() {
+    // Calibration target, in regional cell widths. The annular escarpment
+    // straddles -X/+Y. Measure the peak from heights on both charts.
+    // Outside this isolated experiment the enclosing ground is held fixed.
+    let radius = 1_737_400.;
+    let pole = V::new(-1., 1., 0.).normalize();
+    let pitch = PI / (2. * N as f64);
+    let range: Vec<_> = (0..CELLS)
+        .map(|i| center(i).angle_between(pole) / pitch)
+        .collect();
+    let fresh: Vec<f32> = range
+        .iter()
+        .map(|&r| (320. * (1. - ((r - 10.) / 4.).abs()).max(0.) - 5.) as f32)
+        .collect();
+    let measure = |rock: &[f32]| {
+        let mut crest = [0f32; 2];
+        for (i, &z) in rock.iter().enumerate() {
+            if range[i] <= 16. {
+                let chart = i / (N * N) - 1;
+                crest[chart] = crest[chart].max(z);
+            } else {
+                assert_eq!(z, fresh[i]);
+            }
+        }
+        crest
+    };
+    let mut rock = fresh.clone();
+    let initial = measure(&rock);
+    let mut moderate = initial;
+    for step in 1..=24 {
+        let (routes, area) = body(radius, &rock).unwrap();
+        let change = transport(&rock, &routes.spill, &routes.receiver, &area, radius);
+        for (i, z) in rock.iter_mut().enumerate() {
+            if range[i] <= 16. && *z > 0. {
+                *z += change[i];
+            }
+        }
+        if step == 4 {
+            moderate = measure(&rock);
+        }
+    }
+    let extreme = measure(&rock);
+    eprintln!("Rim crest metres by chart, 0, 4, 24 passes {initial:?} {moderate:?} {extreme:?}");
+    for i in 0..2 {
+        let recognizable = |h: f32| h > 0.5 * initial[i] && h < 0.9 * initial[i];
+        assert!(recognizable(moderate[i]));
+        assert!(extreme[i] < 0.5 * initial[i]);
     }
 }

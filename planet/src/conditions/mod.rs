@@ -21,6 +21,11 @@ pub struct Parcel {
     pub upper: atmos::Veil,
     pub condensates: [&'static str; 2],
     pub wind_ms: [f64; 3],
+    pub upper_wind_ms: [f64; 3],
+    pub humid_fetch: f64,
+    pub orographic_rise_km: f64,
+    pub rain_kg_m2_day: f64,
+    pub snow_kg_m2_day: f64,
     pub rh: f64,
     pub temp_c: f64,
     pub lift_km: f64,
@@ -30,6 +35,9 @@ pub struct Parcel {
 pub struct Water {
     pub ice_fraction: f64,
     pub supply: f64,
+    pub evaporation_kg_m2: f64,
+    pub fetch_m: f64,
+    pub surface_speed_ms: f64,
     pub temperature_k: f64,
     pub current_ms: [f64; 3],
     pub wind_sea_jm2: f64,
@@ -62,6 +70,7 @@ pub struct Conditions {
     ground: Grid<11>,
     upper: Grid<5>,
     waves: Option<Grid<8>>,
+    delivery: std::sync::OnceLock<Grid<3>>,
     pub revision: String,
 }
 fn axes(p: V) -> V {
@@ -123,6 +132,7 @@ impl Conditions {
             ground,
             upper,
             waves,
+            delivery: std::sync::OnceLock::new(),
             revision,
         })
     }
@@ -135,6 +145,7 @@ impl Conditions {
         if !self.clear {
             self.revision.push_str("/clear-v1");
             self.clear = true;
+            self.delivery.take();
             for row in self.upper.iter_mut() {
                 row[4] = 0.;
             }
@@ -160,7 +171,9 @@ impl Conditions {
             return Err(Invalid("weather direction"));
         }
         let w = self.sky.local(&self.wind, &self.ground, p);
-        let [_, _, _, loft, veil] = sample(&self.upper, p);
+        let [uz, uy, ux, loft, veil] = sample(&self.upper, p);
+        let ground = sample(&self.ground, p);
+        let delivery = self.precipitation()(V::from_array(up));
         let lower = self.lower(&w, loft, veil);
         let (kind, base_m, top_m, tau) = match lower {
             None => ("Clear air", None, None, 0.),
@@ -183,6 +196,11 @@ impl Conditions {
             upper: self.veil(&w, loft),
             condensates: [LOWER, UPPER],
             wind_ms: axes(w.wind).to_array(),
+            upper_wind_ms: [ux, uy, uz],
+            humid_fetch: ground[5],
+            orographic_rise_km: ground[6],
+            rain_kg_m2_day: delivery.rain_kg_m2_day,
+            snow_kg_m2_day: delivery.snow_kg_m2_day,
             rh: w.rh,
             temp_c: w.temp,
             lift_km: w.lift,
@@ -193,13 +211,15 @@ impl Conditions {
             if wet < 0.5 {
                 return None;
             }
-            let ground = sample(&self.ground, p);
             let current = V::from_slice(&ground[8..]);
             let flux = V::from_slice(&a[2..]) / wet;
             Some(Water {
                 ice_fraction: (ground[1] / wet).clamp(0., 1.),
                 temperature_k: ground[7] / wet,
                 supply: ground[4] / wet,
+                evaporation_kg_m2: ground[3] / wet,
+                fetch_m: a[5] / wet,
+                surface_speed_ms: a[7] / wet,
                 current_ms: axes(current).to_array(),
                 wind_sea_jm2: a[0] / wet,
                 swell_jm2: a[1] / wet,
@@ -290,21 +310,24 @@ impl Conditions {
         self.wind.tick
     }
     /// Sample delivery once per weather cell before interpolation, as in
-    /// Planet Lab precipitationGrid. Input directions use Planet axes.
-    pub(crate) fn precipitation(&self) -> impl Fn(V) -> hydros::runoff::Weather {
-        let grid: Grid<3> = (0..COUNT)
-            .map(|i| {
-                let w = self.sky.local(&self.wind, &self.ground, point(i));
-                let [rain, snow] = if self.clear {
-                    [0.; 2]
-                } else {
-                    w.precipitation()
-                };
-                [rain as f32, snow as f32, w.temp as f32]
-            })
-            .collect();
+    /// Planet Lab precipitationGrid. Supply unit directions in Planet axes.
+    /// Rain and snow are water equivalent in kg/m²/day, as used by runoff.
+    pub fn precipitation(&self) -> impl Fn(V) -> hydros::runoff::Weather + '_ {
+        let grid = self.delivery.get_or_init(|| {
+            (0..COUNT)
+                .map(|i| {
+                    let w = self.sky.local(&self.wind, &self.ground, point(i));
+                    let [rain, snow] = if self.clear {
+                        [0.; 2]
+                    } else {
+                        w.precipitation()
+                    };
+                    [rain as f32, snow as f32, w.temp as f32]
+                })
+                .collect()
+        });
         move |up| {
-            let [rain_kg_m2_day, snow_kg_m2_day, temp_c] = sample(&grid, axes(up));
+            let [rain_kg_m2_day, snow_kg_m2_day, temp_c] = sample(grid, axes(up));
             hydros::runoff::Weather {
                 rain_kg_m2_day,
                 snow_kg_m2_day,
@@ -385,6 +408,50 @@ mod tests {
         assert_eq!(low.rh, high.rh);
         assert!((low.lift_km - 0.92031).abs() < 0.0001);
         assert!((high.lift_km - 1.02962).abs() < 0.0001);
+    }
+    #[test]
+    fn windward_delivery_responds_to_moisture_and_lift() {
+        // Generated wet coast. Remove only one term at a time after the
+        // common wind, thermal, water and boundary surveys have settled.
+        let owner = 5137668740606745166;
+        let t = Planet::generate(
+            owner,
+            Source::local(crate::Recipe::from_body(owner, 7366.724, 0.12).unwrap()).unwrap(),
+        )
+        .unwrap();
+        let climate = Climate {
+            seed: 4090570883,
+            gravity: 12.5834,
+            pressure_hpa: 975.774,
+            temperature_c: 1.636,
+            humidity: 80.,
+            eddies: 12,
+            projection_pct: 7.,
+            jet: -0.8817170548582749,
+            bands: 0.8817170548582749,
+            spin: -0.8817170548582749,
+        };
+        let up = crate::drainage::center(200580).to_array();
+        let sample = |omit: Option<usize>| {
+            let mut air = Conditions::generate(&t, climate, 4).unwrap();
+            if let Some(k) = omit {
+                for g in &mut air.ground {
+                    g[k] = 0.;
+                }
+            }
+            air.observe(0, up).unwrap().parcel
+        };
+        let a = sample(None);
+        let dry = sample(Some(5));
+        let flat = sample(Some(6));
+        for p in [&a, &dry, &flat] {
+            eprintln!("humid fetch {:.5}, rise {:.5} km, RH {:.3}%, lift {:.3} km, tau {:.3}, rain {:.5} kg/m2/day",
+                p.humid_fetch,p.orographic_rise_km,p.rh,p.lift_km,p.tau,p.rain_kg_m2_day);
+            assert_eq!(a.wind_ms, p.wind_ms);
+            assert_eq!(a.ground_m, p.ground_m);
+        }
+        assert!(a.rh > dry.rh && a.rain_kg_m2_day > dry.rain_kg_m2_day);
+        assert!(a.lift_km > flat.lift_km && a.rain_kg_m2_day > flat.rain_kg_m2_day);
     }
     fn compare<const N: usize>(dir: &std::path::Path, name: &str, grid: &Grid<N>) {
         let bytes = std::fs::read(dir.join(format!("{name}.f32"))).unwrap();

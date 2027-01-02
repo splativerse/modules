@@ -6,6 +6,10 @@
 #include <substrate/shore.h>
 #include <substrate/placement.h>
 #include "../system/physics.h"
+#ifdef BODIES_HAS_HEIGHT_SOURCE
+#include "../sample/patch.h"
+#include "../sample/cube_grid.h"
+#endif
 #ifdef BODIES_HAS_PATCH
 #include "ground_window.h"
 #endif
@@ -586,8 +590,10 @@ void attachStream(const QJsonArray& catalogue,const QJsonObject& body,double sec
     };
     const auto height = scene.terrain.value("heightSource").toString();
     const bool survey = !height.isEmpty();
+    // Signed rock and surveyed water contact establish mineral support.
+    // Retain the explicit sterile requirement on legacy Ray plates.
     const bool plate=solid && (survey || scene.text.contains("(landforms plates)")) &&
-        (scene.populationSeaPercent || (scene.text.contains("(bare ") && prop("biosphere")=="sterile")) &&
+        (scene.populationSeaPercent || (scene.text.contains("(bare ") && (survey || prop("biosphere")=="sterile"))) &&
         rockyShore() && groundColor(body);
     if (!scene.populationSeaPercent && !mineral && !plate) return;
     QJsonArray rows;
@@ -607,7 +613,9 @@ void attachStream(const QJsonArray& catalogue,const QJsonObject& body,double sec
         // A survey is a dependency of placement, never its random seed.
         // Keep archived streams on their original digest-based identity.
         input["populationRevision"]=1;
-#ifdef BODIES_HAS_PATCH
+#ifdef BODIES_HAS_HEIGHT_SOURCE
+        if (report["heightSource"].toObject()["finish"]=="regolith-v1")
+            input["groundSurvey"]=report["heightSource"];
         if (report["heightSource"].toObject().contains("banks")) {
             const auto weather=QJsonDocument::fromJson(files["planet.conditions"].toString().toUtf8()).object();
             const auto currents=weather["currents"].toArray();
@@ -648,6 +656,12 @@ void attachStream(const QJsonArray& catalogue,const QJsonObject& body,double sec
             if (spectrum) offerSpectra(resources.files,report);
 #endif
             publish(input,resources,frozen ? "frozen-sea" : "ground",scene,files,report);
+            if (survey) {
+                auto summary=report["surfaceStream"].toObject();
+                const bool profiled=body.contains("biosphere") || body.contains("biosphere-key");
+                summary["biosphere"]=profiled ? prop("biosphere").toString("unknown") : QStringLiteral("omitted");
+                report["surfaceStream"]=summary;
+            }
             if (finish) minerals.deliverFinish(scene.text,files,report);
             report["fragmentShape"] = resources.shapeEvidence;
             return;
@@ -720,30 +734,39 @@ void attachStream(const QJsonArray& catalogue,const QJsonObject& body,double sec
 #endif
 }
 
-#ifdef BODIES_HAS_PATCH
+#ifdef BODIES_HAS_HEIGHT_SOURCE
 namespace {
 // Resolve contact once for the whole page. Both the independent mineral
 // worker and the mixed habitat must see it, including across owner halos.
 class ChannelMask {
     QString key;
+    QJsonObject mineral;
+    bool independent = false;
     quint64 owner=0;
 public:
     explicit ChannelMask(const QJsonObject& input) {
         const auto terrain=input["groundSurvey"].toObject();
-        if (!terrain.contains("banks") && !input.contains("contact")) return;
+        const bool finish=terrain["finish"]=="regolith-v1";
+        if (!finish && !terrain.contains("banks") && !input.contains("contact")) return;
         const auto height=hash(QJsonDocument(terrain).toJson(QJsonDocument::Compact));
+        if (height!=input["heightSource"]) throw std::invalid_argument("Mineral survey mismatch");
+        owner=terrain["owner"].toString().toULongLong();
+        independent = finish && !input.contains("key");
+        if (finish) mineral={{"op","detritus"},{"recipe",terrain["recipe"]},{"terrain",terrain["terrain"]}};
+        if (!terrain.contains("banks")) return;
         const auto currents=input["currents"].toArray();
         key=height+"/"+hash(QJsonDocument(currents).toJson(QJsonDocument::Compact));
         if (input["heightSource"]!=height || input["contact"]!=key || !input["currents"].isArray())
             throw std::invalid_argument("Channel mask differs from survey");
-        owner=terrain["owner"].toString().toULongLong();
         const auto bound=patch::invoke(owner,{{"op","bindbanks"},{"key",key},{"recipe",terrain["recipe"]},
             {"terrain",terrain["terrain"]},{"banks",terrain["banks"]},{"currents",currents}});
+        if (finish) mineral["key"]=key;
         if (bound["value"].toInt()==0) key.clear();
     }
 
     void apply(QJsonObject& request) const {
-        if (key.isEmpty() || request.contains("surveyLevel")) return;
+        request.remove("detritus");
+        if ((key.isEmpty() && mineral.isEmpty()) || request.contains("surveyLevel")) return;
         QJsonArray up;
         for (auto name : {"cells","halo"}) {
             for (const auto& row : request.value(name).toArray()) {
@@ -751,7 +774,15 @@ public:
                 if (cell.size()!=7) throw std::invalid_argument("Incomplete channel measurement");
                 up.append(QJsonArray{cell[0],cell[1],cell[2]});
             }
+            if (!mineral.isEmpty() && name==std::string_view("cells")) {
+                auto page=mineral;
+                page["up"]=up;
+                request["detritus"]=patch::invoke(owner,page)["samples"];
+            }
         }
+        // Independent mineral pages test the individual clast disk.
+        // Habitat occupancy still needs the full cell and its halo.
+        if (key.isEmpty() || independent) return;
         const auto radius=request.value("radiusM").toDouble();
         const auto result=patch::invoke(owner,{{"op","watermask"},{"key",key},{"up",up},
             {"pad",land::cube::plotsPerCell*radius/surface::terrainRadiusM*.75}});
@@ -781,14 +812,14 @@ int surfaceWorker(const QString& resource) {
     try {
         const auto input=QJsonDocument::fromJson(file.readAll()).object();
         if (input["version"].toInt()!=1) return 2;
-#ifdef BODIES_HAS_PATCH
+#ifdef BODIES_HAS_HEIGHT_SOURCE
         const ChannelMask mask(input);
 #endif
         const auto checkTerrain = [&](QJsonObject& request) {
             if (request.value("heightSource") != input.value("heightSource") ||
                 (input.contains("heightSource") && request.value("radiusM") != input.value("referenceRadiusM")))
                 throw std::invalid_argument("Surface request does not match the terrain snapshot");
-#ifdef BODIES_HAS_PATCH
+#ifdef BODIES_HAS_HEIGHT_SOURCE
             mask.apply(request);
 #endif
         };

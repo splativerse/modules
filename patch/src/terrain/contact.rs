@@ -174,3 +174,53 @@ pub fn mask(owner: u64, key: String, up: Vec<[f64; 3]>, pad: f64) -> Result<Valu
         .collect::<Result<_, _>>()?;
     Ok(json!({"value":flags.len(),"mask":flags}))
 }
+
+/// One batch per page, on the same signed recipe and optional contact as
+/// the current mask. Region coordinates may come from a float unit vector.
+pub fn detritus(
+    owner: u64,
+    recipe: Recipe,
+    revision: &str,
+    key: Option<&str>,
+    up: Vec<[f64; 3]>,
+) -> Result<Value, Invalid> {
+    if up.len() != 64 {
+        return Err(Invalid("expected a mineral page"));
+    }
+    let pinned = key.map(|k| get(owner, k)).transpose()?;
+    let t = resolve(owner, recipe)?;
+    let bed = pinned.as_ref().map(|c| &c.bed);
+    if revision != bed.map_or(t.id(), |b| b.revision.as_str())
+        || pinned.as_ref().is_some_and(|c| c.terrain.id() != t.id())
+    {
+        return Err(Invalid("mineral page terrain mismatch"));
+    }
+    let mut samples = Vec::new();
+    for mut p in up {
+        let len = p[0].hypot(p[1]).hypot(p[2]);
+        if !(0.99999..=1.00001).contains(&len) {
+            return Err(Invalid("bad mineral direction"));
+        }
+        for x in &mut p {
+            *x /= len;
+        }
+        let g = t.grains(p, bed, |_| None)?;
+        let [block, chip, burial] = lithos::field::clast_scale(g.gravel, g.fines, g.abrasion);
+        // Conservative broad phase for fragment footprints on this cube cell.
+        // Angular cell width is pi/2 / (65536 * 8).
+        let near = pinned
+            .as_ref()
+            .is_some_and(|c| !c.sheets.is_empty() && c.bed.nearby(p, 4e-6 * c.radius));
+        samples.push([
+            g.basalt,
+            g.gravel,
+            g.fines,
+            g.abrasion,
+            block,
+            chip,
+            burial,
+            f64::from(near),
+        ]);
+    }
+    Ok(json!({"value":samples.len(),"samples":samples}))
+}

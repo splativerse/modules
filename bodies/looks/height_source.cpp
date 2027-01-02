@@ -5,15 +5,18 @@
 #include <QJsonDocument>
 #include <QCryptographicHash>
 #include <stdexcept>
+#include <numbers>
+#include <cmath>
 
 namespace looks {
 // Bind the same provider the inspector uses. Only the immutable recipe and
 // its identity cross into the scene, never an executable path or a camera.
-Survey heightSource(const QJsonArray& bodies, const QJsonObject& kept, const QJsonObject& body, double seconds, const QJsonArray& anchor, bool targeted, bool preview) {
+Survey heightSource(const QJsonArray& bodies, const QJsonObject& kept, const QJsonObject& body, double seconds, const QJsonArray& anchor, bool targeted, bool preview, bool allowClear, bool course) {
     auto module = frames::world();
     graph::Providers providers;
     patch::Selection selection;
     selection.names.emplace("planet");
+    selection.regionalCourse=course;
     if (!qEnvironmentVariableIsEmpty("SPLATIVERSE_TERRAIN_SESSION") &&
         qEnvironmentVariableIsEmpty("SPLATIVERSE_PLANET_PROFILE"))
         selection.approach.insert("site",targeted ? QJsonValue(anchor) : QJsonValue(QJsonValue::Null));
@@ -33,23 +36,32 @@ Survey heightSource(const QJsonArray& bodies, const QJsonObject& kept, const QJs
     graph::Graph world(module,data.seed,std::move(data.statements),data.kept);
     world.parts.insert("climate");
     const auto id = body["id"].toString().toStdString();
-    graph::Sample sample(world,providers,graph::Point{id,{0,0,1},seconds,0});
+    const double radians=std::numbers::pi/180.;
+    const double lat=course ? anchor[0].toDouble()*radians : 0.;
+    const double lon=course ? anchor[1].toDouble()*radians : 0.;
+    graph::Sample sample(world,providers,graph::Point{id,{std::cos(lat)*std::sin(lon),std::sin(lat),std::cos(lat)*std::cos(lon)},seconds,0});
     const auto raw = qgetenv("SPLATIVERSE_PLANET_PROFILE");
     const auto profile = QJsonDocument::fromJson(raw).object();
     const bool generated = raw.isEmpty() || profile["forcing"]=="body";
-    const bool weather = !preview && (generated || profile.contains("forcing"));
-    // Inspect conditions first so an unsupported atmosphere does not
-    // require building all the height pages. This also caches the surface.
+    bool weather = !preview && (generated || profile.contains("forcing"));
+    // Authoritative forcing requests must fail if the atmosphere is unsupported.
+    // An automatic water coast can still deliver independently verified ground.
+    QString fallback;
     QJsonObject details;
     if (weather) {
         const auto conditions = sample.inspect(id,"planet.conditions");
-        if (!conditions.value.is() || !conditions.value.whole)
-            return {{}, {}, "planet.conditions unavailable: " + QString::fromStdString(conditions.value.none)};
-        patch::describe(details,"planet.conditions",conditions.value);
+        if (!conditions.value.is() || !conditions.value.whole) {
+            fallback = "planet.conditions unavailable: " + QString::fromStdString(conditions.value.none);
+            if (!allowClear || !raw.isEmpty() || groundOf(body)!=Ground::Sea ||
+                body["sea-of"].toObject()["value"]!="water")
+                return {{}, {}, fallback};
+            weather = false;
+        } else patch::describe(details,"planet.conditions",conditions.value);
     }
     const auto hit = sample.inspect(id,"planet.surface");
     if (!hit.value.is() || !hit.value.whole)
-        return {{}, {}, "planet.surface unavailable: " + QString::fromStdString(hit.value.none)};
+        return {{}, {}, (fallback.isEmpty() ? QString() : fallback + ". ") +
+                       "planet.surface unavailable: " + QString::fromStdString(hit.value.none)};
     QJsonObject record;
     patch::describe(record,"planet.surface",hit.value);
     const auto offer = record["patch"].toObject();
@@ -70,12 +82,18 @@ Survey heightSource(const QJsonArray& bodies, const QJsonObject& kept, const QJs
     }
     // A requested bank study is a distinct signed ground resource.
     // Weather stays on the regional terrain, independent of this local cut.
-    if (!preview && profile["bankSection"].toObject()["export"].toBool()) {
-        if (!profile.contains("recipe") || !profile["bankSection"].toObject().contains("cell"))
+    const QJsonObject base{{"owner",offer["owner"]},{"revision",offer["revision"]},
+                           {"terrain",offer["terrain"]},{"recipe",offer["recipe"]}};
+    const bool regional=course && weather && recipe["reliefModel"]=="geologic-v1";
+    if (regional || (!preview && profile["bankSection"].toObject()["export"].toBool())) {
+        if (!regional && (!profile.contains("recipe") || !profile["bankSection"].toObject().contains("cell")))
             return {{}, {}, "Bank export requires an explicit terrain recipe and channel cell"};
         const auto event=sample.inspect(id,"planet.runoff");
-        if (!event.value.is() || !event.value.whole)
-            return {{}, {}, "planet.runoff unavailable: " + QString::fromStdString(event.value.none)};
+        if (!event.value.is() || !event.value.whole) {
+            const QString reason="planet.runoff unavailable: " + QString::fromStdString(event.value.none);
+            if (regional) return {base,grid,{},{},{{"unresolved",reason}}};
+            return {{}, {}, reason};
+        }
         QJsonObject water;
         patch::describe(water,"planet.runoff",event.value);
         const auto runoff=water["patch"].toObject();
@@ -91,9 +109,10 @@ Survey heightSource(const QJsonArray& bodies, const QJsonObject& kept, const QJs
             grid["currentHeight"]=QString::fromLatin1(QCryptographicHash::hash(bytes,QCryptographicHash::Sha256).toHex());
             grid["currents"]=bank["currents"];
         }
+        if (regional) return {source,grid,{},{},{{"revision",runoff["revision"]},{"links",bank["links"]},
+            {"contact",bank["contact"]},{"sediment",bank["sediment"]},{"coverage",bank["coverage"]},{"residualM3",runoff["residualM3"]}}};
         return {source,grid,{}};
     }
-    return {{{"owner",offer["owner"]},{"revision",offer["revision"]},
-            {"terrain",offer["terrain"]},{"recipe",offer["recipe"]}},grid,{}};
+    return {base,grid,{},fallback};
 }
 }

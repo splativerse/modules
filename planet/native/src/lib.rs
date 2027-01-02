@@ -12,15 +12,19 @@ struct Offer {
     recipe: Recipe,
     terrain: String,
     banks: Option<planet::Banks>,
+    finish: Option<String>,
 }
 
 struct Surface {
     terrain: Terrain,
     banks: Option<planet::BankField>,
+    currents: Vec<Sheet>,
 }
 fn resolve(data: &[u8], radius: f64, sea: f64) -> Option<Surface> {
     let offer: Offer = serde_json::from_slice(data).ok()?;
-    if offer.revision != Planet::REVISION
+    if offer.finish.as_deref().is_some_and(|name| {
+        name != "regolith-v1" || offer.recipe.relief_model != Some(planet::ReliefModel::Geologic)
+    }) || offer.revision != Planet::REVISION
         || !radius.is_finite()
         || (offer.recipe.radius_km * 1000. - radius).abs() > 1e-6
         || f64::from(offer.recipe.coverage) / 100. != sea
@@ -31,7 +35,108 @@ fn resolve(data: &[u8], radius: f64, sea: f64) -> Option<Surface> {
         Planet::generate(offer.owner.parse().ok()?, Source::local(offer.recipe).ok()?).ok()?;
     let banks = offer.banks.map(|b| b.compile(&terrain)).transpose().ok()?;
     let revision = banks.as_ref().map_or(terrain.id(), |b| b.revision.as_str());
-    (revision == offer.terrain).then_some(Surface { terrain, banks })
+    (revision == offer.terrain).then_some(Surface {
+        terrain,
+        banks,
+        currents: Vec::new(),
+    })
+}
+
+#[derive(Deserialize)]
+struct Sheet {
+    link: u32,
+    knots: Vec<[f64; 6]>,
+}
+
+/// # Safety
+/// Both byte slices must be readable for the supplied lengths. Release
+/// the returned handle with splat_height_close_v1 after all readers stop.
+#[no_mangle]
+pub unsafe extern "C" fn splat_ground_open_v1(
+    data: *const u8,
+    len: usize,
+    radius: f64,
+    sea: f64,
+    water: *const u8,
+    size: usize,
+) -> *mut c_void {
+    if data.is_null()
+        || water.is_null()
+        || !(1..=131072).contains(&len)
+        || !(2..=262144).contains(&size)
+    {
+        return ptr::null_mut();
+    }
+    catch_unwind(|| {
+        let source = unsafe { slice::from_raw_parts(data, len) };
+        let mut surface = resolve(source, radius, sea)?;
+        let offer: Offer = serde_json::from_slice(source).ok()?;
+        if offer.finish.as_deref() != Some("regolith-v1") {
+            return None;
+        }
+        surface.currents =
+            serde_json::from_slice(unsafe { slice::from_raw_parts(water, size) }).ok()?;
+        for sheet in &surface.currents {
+            let strip = offer
+                .banks
+                .as_ref()?
+                .strips
+                .iter()
+                .find(|s| s.from == sheet.link)?;
+            if !strip.graded
+                || sheet.knots.len() < 2
+                || sheet.knots.len() > strip.knots.len()
+                || sheet
+                    .knots
+                    .iter()
+                    .zip(&strip.knots)
+                    .any(|(a, b)| a[..3] != b[..3] || !a[3].is_finite())
+            {
+                return None;
+            }
+        }
+        Some(surface)
+    })
+    .ok()
+    .flatten()
+    .map_or(ptr::null_mut(), |s| Box::into_raw(Box::new(s)).cast())
+}
+
+/// # Safety
+/// The handle is live and immutable. Input triples and output rows
+/// (metres, linear RGB, roughness) must be disjoint and valid for count.
+#[no_mangle]
+pub unsafe extern "C" fn splat_ground_sample_v1(
+    handle: *const c_void,
+    up: *const [f64; 3],
+    count: usize,
+    out: *mut [f32; 5],
+) -> i32 {
+    if handle.is_null() || up.is_null() || out.is_null() || !(1..=65536).contains(&count) {
+        return 0;
+    }
+    catch_unwind(|| {
+        let s = unsafe { &*handle.cast::<Surface>() };
+        for (i, &p) in unsafe { slice::from_raw_parts(up, count) }
+            .iter()
+            .enumerate()
+        {
+            let Ok(g) = s.terrain.grains(p, s.banks.as_ref(), |c| {
+                let knots = &s.currents.iter().find(|w| w.link == c.deposit.cell)?.knots;
+                let k = c.deposit.interval;
+                let b = knots.get(k + 1)?[3];
+                let a = knots[k][3];
+                Some(a + c.t * (b - a))
+            }) else {
+                return 0;
+            };
+            let [r, g0, b, q] =
+                materia::regolith(g.basalt, g.gravel, g.fines, g.abrasion, g.moisture);
+            unsafe { out.add(i).write([g.ground_m, r, g0, b, q]) };
+        }
+        1
+    })
+    .unwrap_or(0)
 }
 
 /// # Safety

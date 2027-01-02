@@ -12,6 +12,12 @@ use std::ffi::{c_char, CStr, CString};
 enum Request {
     Planet(terrain::Query),
     BindBanks(terrain::contact::Bind),
+    Detritus {
+        recipe: planet::Recipe,
+        terrain: String,
+        key: Option<String>,
+        up: Vec<[f64; 3]>,
+    },
     WaterMask {
         key: String,
         up: Vec<[f64; 3]>,
@@ -99,6 +105,13 @@ fn decisions(mut rows: Value) -> Value {
 
 fn evaluate(seed: u64, request: Request) -> Value {
     match request {
+        Request::Detritus {
+            recipe,
+            terrain,
+            key,
+            up,
+        } => terrain::contact::detritus(seed, recipe, &terrain, key.as_deref(), up)
+            .unwrap_or_else(|e| json!({"error":e.0})),
         Request::BindBanks(b) => {
             terrain::contact::bind(seed, b).unwrap_or_else(|e| json!({"error":e.0}))
         }

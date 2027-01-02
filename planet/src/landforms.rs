@@ -48,6 +48,11 @@ impl Observation {
 }
 
 impl Landforms {
+    /// A two-parent estimate for eroded debris, not a mineral assay.
+    pub fn estimated_basalt(&self) -> f64 {
+        sat(0.12 + 0.62 * self.rift + 0.18 * self.grain - 0.09 * self.ridge)
+    }
+
     fn sediment_at(&self, h: f64, delta: f64) -> f64 {
         sat(0.15
             + 0.43 * (-h.abs() / 450.).exp()

@@ -640,7 +640,7 @@ looks::Scene looks::scene(const QJsonArray& bodies, const QString& id, const QSt
     const bool airless = atmosphere == "lost" || atmosphere == "frozen";
     QStringList gasNotes;
     // A clear-gas binding forbids the provider's layered cloud grid.
-    const auto gas = wish.weatherRevision.isEmpty() && atmosphere == "can stay" && wish.gas ? wish.gas(body, gasNotes) : QString{};
+    const auto gas = !wish.surveyRadiusM && wish.weatherRevision.isEmpty() && atmosphere == "can stay" && wish.gas ? wish.gas(body, gasNotes) : QString{};
     const auto column = gas.isEmpty() && atmosphere == "can stay" && wish.airColumn ? wish.airColumn(body) : std::nullopt;
     const auto cloud = value(body, "cloud");
     const bool clear = wish.zeroCover && (wish.omitUnsupportedClouds || !cloud.isDouble() || cloud.toDouble() == 0.);
@@ -891,6 +891,7 @@ looks::Scene looks::scene(const QJsonArray& bodies, const QString& id, const QSt
         : wish.place == "home" ? "a valley, at the hour when the sun stands low at the " + surface + "."
         : (wet ? "a coast in the morning, with the sun " : "a summit in the morning, with the sun ") + plain(sky::seen(now.sun, here).height / degree, 0) + " degrees high.")};
     if (!wish.weatherRevision.isEmpty()) said[0] = "The planet provider supplies terrain, water and weather for " + id + ".";
+    else if (supplied && clear) said[0] = "The terrain provider supplies the coast of " + id + ". No local cloud field is active.";
     else if (supplied) said[0] = "The terrain provider supplies the coast of " + id + ". Ray uses its local weather and wave models.";
     if (continuous) {
         said[0] = "The sea covers all of " + id + (radius

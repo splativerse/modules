@@ -1,6 +1,8 @@
 //! Compact, weather-independent channel cuts for consumers of signed
 //! terrain. The same body-fixed directions work on either side of a tile.
 use super::*;
+mod sediment;
+pub use sediment::{Budget, Deposit, Stock};
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -9,7 +11,11 @@ pub struct BedStrip {
     pub to: u32,
     pub width_m: f64,
     pub ramp_m: f64,
-    // Unit direction followed by depth removed in metres.
+    /// Generated channels use a graded elevation in metres above datum.
+    /// Diagnostic strips retain their original relative incision.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub graded: bool,
+    // Unit direction followed by elevation or depth removed in metres.
     pub knots: Vec<[f64; 4]>,
 }
 
@@ -30,6 +36,7 @@ impl BedStrip {
             knots.push([x, y, z, s.cut_m]);
         }
         Ok(Self {
+            graded: false,
             from: head.from,
             to: head.to,
             width_m: head.width_m,
@@ -47,11 +54,13 @@ pub struct Banks {
 }
 
 struct Segment {
+    deposit: Option<Deposit>,
     a: V,
     axis: V,
     inverse: f64,
     start: f64,
     end: f64,
+    graded: bool,
     half: f64,
     ramp: f64,
 }
@@ -63,6 +72,7 @@ struct Block {
 }
 
 pub struct BankField {
+    pub sediment: Budget,
     pub revision: String,
     radius: f64,
     low: V,
@@ -96,6 +106,9 @@ impl Banks {
             {
                 return Err(Invalid("invalid bed dimensions"));
             }
+            if s.graded {
+                digest.update(b"graded-v2");
+            }
             digest.update(s.from.to_le_bytes());
             digest.update(s.to.to_le_bytes());
             digest.update((s.knots.len() as u32).to_le_bytes());
@@ -106,8 +119,11 @@ impl Banks {
                 let up = point(p);
                 if !up.is_finite()
                     || (up.length_squared() - 1.).abs() > 1e-8
-                    || !(0.0..=100.).contains(&p[3])
-                    || p[3] * 1.5 > s.ramp_m
+                    || if s.graded {
+                        !(0.0..=100_000.).contains(&p[3])
+                    } else {
+                        !(0.0..=100.).contains(&p[3]) || p[3] * 1.5 > s.ramp_m
+                    }
                 {
                     return Err(Invalid("invalid bed knot"));
                 }
@@ -128,11 +144,13 @@ impl Banks {
                     return Err(Invalid("invalid bed step"));
                 }
                 segments.push(Segment {
+                    deposit: None,
                     a,
                     axis,
                     inverse: 1. / square,
                     start: pair[0][3],
                     end: pair[1][3],
+                    graded: s.graded,
                     half: s.width_m * 0.5,
                     ramp: s.ramp_m,
                 });
@@ -158,7 +176,9 @@ impl Banks {
             low = low.min(lo);
             high = high.max(hi);
         }
+        let sediment = sediment::history(terrain, &self.strips, &mut segments)?;
         Ok(BankField {
+            sediment,
             revision: format!("banks-v1/{:x}", digest.finalize()),
             radius,
             low,
@@ -180,12 +200,22 @@ impl BankField {
         let covers = |lo: V, hi: V| !(p.cmplt(lo - pad).any() || p.cmpgt(hi + pad).any());
         covers(self.low, self.high) && self.blocks.iter().any(|b| covers(b.low, b.high))
     }
+    pub fn deposits(&self) -> impl Iterator<Item = &Deposit> {
+        self.segments.iter().filter_map(|s| s.deposit.as_ref())
+    }
+
     pub fn height(&self, up: [f64; 3], original_m: f32) -> f32 {
+        self.contact(up, original_m).0
+    }
+
+    /// The same winning cut supplies height and material lineage.
+    pub fn contact(&self, up: [f64; 3], original_m: f32) -> (f32, Option<BedContact<'_>>) {
         let p = V::from_array(up) * self.radius;
         if original_m <= 0. || p.cmplt(self.low).any() || p.cmpgt(self.high).any() {
-            return original_m;
+            return (original_m, None);
         }
         let mut cut = 0f64;
+        let mut contact = None;
         for block in &self.blocks {
             if p.cmplt(block.low).any() || p.cmpgt(block.high).any() {
                 continue;
@@ -194,10 +224,69 @@ impl BankField {
                 let t = sat((p - s.a).dot(s.axis) * s.inverse);
                 let center = (s.a + s.axis * t).normalize() * self.radius;
                 let d = center.distance(p);
-                let weight = 1. - smooth((d - s.half) / s.ramp);
-                cut = cut.max(mix(s.start, s.end, t) * weight);
+                if d >= s.half + s.ramp {
+                    continue;
+                }
+                let z = mix(s.start, s.end, t);
+                let depth = if s.graded {
+                    (original_m as f64 - z).clamp(0., 100.)
+                } else {
+                    z
+                };
+                if depth <= cut {
+                    continue;
+                }
+                let Some(deposit) = &s.deposit else {
+                    let weight = 1. - smooth((d - s.half) / s.ramp);
+                    if depth * weight > cut {
+                        cut = depth * weight;
+                        contact = None;
+                    }
+                    continue;
+                };
+                // Vary bank retreat along the exposed flank. The thalweg
+                // and the outside shoulder are fixed. World positions
+                // preserve the phase through page and cube boundaries.
+                let undulation = 0.5
+                    + 0.27 * (p.dot(V::new(0.052, 0.096, -0.071))).sin()
+                    + 0.15 * (p.dot(V::new(-0.17, 0.31, 0.12))).sin()
+                    + 0.08 * (p.dot(V::new(0.9, 0.58, -0.37))).sin();
+                let width = s.half * (0.57 + 0.78 * undulation);
+                let width = width.min(s.half + s.ramp * 0.4);
+                let flank = smooth((d - width) / (s.half + s.ramp - width));
+                let cross = d / width;
+                let toe = smooth((cross - 0.65) / 0.5) * (1. - smooth(flank / 0.48));
+                let bar = smooth((cross - 0.13) / 0.43) * (1. - smooth((cross - 0.72) / 0.48));
+                let length = s.axis.length();
+                let packed = |mass: f64, band: f64| mass / (1800. * length * band);
+                let apron = packed(deposit.toe.kg(), width * 0.6);
+                let bed = packed(deposit.bar.kg(), width);
+                let settled = (toe * apron + bar * bed).min(0.35 * depth);
+                let removed = (depth - settled) * (1. - flank);
+                if removed > cut {
+                    cut = removed;
+                    contact = Some(BedContact {
+                        deposit,
+                        t,
+                        wall: 4. * flank * (1. - flank),
+                        toe: toe * sat(apron / 0.025),
+                        bar: bar * sat(bed / 0.006),
+                        settled_m: settled * (1. - flank),
+                    });
+                }
             }
         }
-        banks::floor(original_m, cut) as f32
+        (banks::floor(original_m, cut) as f32, contact)
     }
+}
+
+#[derive(Serialize, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct BedContact<'a> {
+    pub deposit: &'a Deposit,
+    pub t: f64,
+    pub wall: f64,
+    pub toe: f64,
+    pub bar: f64,
+    pub settled_m: f64,
 }

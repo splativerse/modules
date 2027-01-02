@@ -168,7 +168,8 @@ pub(super) struct Bed {
 impl Terrain {
     pub(super) fn bed(
         &self,
-        channel: Channel,
+        channel: &Channel,
+        field: Option<&BankField>,
         charts: Option<(&WatershedMap, &[SurveyCell])>,
     ) -> Result<Bed, Invalid> {
         let radius = self.recipe.radius_km * 1000.;
@@ -183,7 +184,7 @@ impl Terrain {
             }
             points.push(b);
         }
-        let fine = if let Some((_, members)) = charts {
+        let mut fine = if let Some((_, members)) = charts {
             self.diffusion
                 .as_ref()
                 .ok_or(Invalid("missing bed surveys"))?
@@ -194,6 +195,11 @@ impl Terrain {
                 .map(|p| self.ground(p.to_array()))
                 .collect::<Result<Vec<_>, _>>()?
         };
+        if let Some(field) = field {
+            for (h, p) in fine.iter_mut().zip(&points) {
+                *h = field.height(p.to_array(), *h);
+            }
+        }
         let stations = fine.iter().enumerate().map(|(i, &z)| {
             (
                 z as f64,
@@ -214,7 +220,7 @@ impl Terrain {
             clearance[i + 1] = clearance[i + 1].max(excess);
         }
         Ok(Bed {
-            directions: channel.directions,
+            directions: channel.directions.clone(),
             heights,
             clearance,
             area_m2,

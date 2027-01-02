@@ -214,8 +214,9 @@ int main(int argc, char** argv) {
     bool stream = false, signedHeights = false, fieldSky = false;
 #ifdef BODIES_HAS_HEIGHT_SOURCE
     bool scaledHeights = false, weatherGrid = false, regionalIce = false, currents = false;
+    bool surveyStream = false, clearHeights = false, groundFinish = false;
 #ifdef BODIES_HAS_PLACEMENT
-    bool surveyStream = false, surveyDetail = false;
+    bool surveyDetail = false;
 #endif
 #endif
     looks::StreamFeatures features;
@@ -240,8 +241,10 @@ int main(int argc, char** argv) {
             currents = module.supports("ray","planet",{"weather-currents-v1"});
             regionalIce = module.supports("ray","planet",{"weather-sea-ice-v1"});
             scaledHeights = module.supports("ray","planet",{"height-source-radius-v1"});
-#ifdef BODIES_HAS_PLACEMENT
+            groundFinish = module.supports("ray","planet",{"height-source-finish-v1"});
+            clearHeights = module.supports("ray","planet",{"height-source-clear-v1"});
             surveyStream = stream && module.supports("ray","planet",{"height-source-stream-v1"});
+#ifdef BODIES_HAS_PLACEMENT
 #ifdef BODIES_HAS_PATCH
             surveyDetail = module.supports("ray","planet",{"height-source-detail-v1"});
 #endif
@@ -418,7 +421,13 @@ int main(int argc, char** argv) {
 #ifdef BODIES_HAS_HEIGHT_SOURCE
             try {
                 const auto anchor=QJsonArray{wish.at ? wish.at->latitude : 0.,wish.at ? wish.at->longitude : 0.};
-                const auto survey = looks::heightSource(bodies,kept,body,epoch.value_or(0),anchor,bool(wish.at));
+                const bool allowClear = automatic && !selected && clearHeights && wish.zeroCover;
+                const bool finish = automatic && !selected && groundFinish && surveyStream &&
+                    body["biosphere"].toObject()["value"]!="established" && looks::groundOf(body)==looks::Ground::Sea &&
+                    body["sea-of"].toObject()["value"]=="water" && qEnvironmentVariableIsEmpty("SPLATIVERSE_SURFACE_PROFILE");
+                const bool course = finish && currents && wish.at;
+                const auto survey = looks::heightSource(bodies,kept,body,epoch.value_or(0),anchor,bool(wish.at),false,allowClear,course);
+                if (!survey.course.isEmpty()) out["course"]=survey.course;
                 if (!survey.unavailable.isEmpty()) {
                     if (selected) return fail(survey.unavailable);
                     out["weatherFallback"] = survey.unavailable;
@@ -426,16 +435,27 @@ int main(int argc, char** argv) {
                     // field or identify its condensate on another world.
                     wish.omitUnsupportedClouds = wish.zeroCover;
                 } else {
-                    const auto& offer = survey.height;
+                    auto offer = survey.height;
+                    if (finish && offer["recipe"].toObject()["reliefModel"]=="geologic-v1")
+                        offer["finish"]="regolith-v1";
                     const auto& grid = survey.grid;
+                    if (!survey.weatherFallback.isEmpty()) {
+                        out["weatherFallback"] = survey.weatherFallback;
+                        wish.omitUnsupportedClouds = true;
+                    }
                     const auto recipe = offer["recipe"].toObject();
                     const double metres = recipe["radiusKm"].toDouble() * 1000.;
 #ifdef BODIES_HAS_PLACEMENT
                     wish.surveyStream = automatic;
+#else
+                    // A mineral worker needs no population provider. Never
+                    // enable stock plants for an established but unsupported host.
+                    wish.surveyStream = automatic && surveyStream && features.solid &&
+                        body["biosphere"].toObject()["value"] != "established";
 #endif
                     wish.surveySeaPercent = recipe["coverage"].toInt();
                     if (metres != surface::terrainRadiusM) {
-                        if (!scaledHeights || grid.isEmpty())
+                        if (!scaledHeights || (grid.isEmpty() && !allowClear))
                             return fail("Scaled planet survey requires Ray height-source-radius-v1 and layered weather");
                         if (!(metres >= 100000 && metres <= 20000000 && std::abs(metres - std::round(metres)) <= 1e-6))
                             return fail("Planet survey needs a radius in whole metres between 100000 and 20000000");

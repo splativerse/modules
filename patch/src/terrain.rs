@@ -310,6 +310,8 @@ struct BankRequest {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct WaterEvent {
+    #[serde(default)]
+    course: bool,
     section: Option<BankRequest>,
     #[serde(default)]
     widths: std::collections::BTreeMap<String, f64>,
@@ -329,6 +331,82 @@ fn attach_water(
     let weather = field(terrain, f.climate, f.reservoir, event.tick, f.clear)?;
     if weather.revision != event.revision {
         return Err(Invalid("runoff weather revision mismatch"));
+    }
+    if event.course {
+        if charts.is_some() || !event.widths.is_empty() || event.section.is_some() {
+            return Err(Invalid(
+                "a generated course requires an unmodified regional survey",
+            ));
+        }
+        let Some(course) = terrain.course(up, &weather)? else {
+            return Err(Invalid("no resolved coastal course for this outlet"));
+        };
+        let field = course.banks.compile(terrain)?;
+        let mut record = course.flow.inspect(up)?;
+        let mut sheets = Vec::new();
+        // A failed bank anywhere leaves the detailed path unresolved.
+        // Do not advertise disconnected pieces as a continuous current.
+        let supported = course.coverage.iter().all(|r| r.unresolved.is_empty());
+        for row in &course.coverage {
+            let link = row.cell;
+            let stream = course
+                .flow
+                .current(link)
+                .ok_or(Invalid("missing regional current"))?;
+            let strip = course
+                .banks
+                .strips
+                .iter()
+                .find(|s| s.from == link)
+                .ok_or(Invalid("missing bank"))?;
+            if !supported {
+                continue;
+            }
+            let knots = stream
+                .directions
+                .iter()
+                .enumerate()
+                .map(|(i, &[x, y, z])| {
+                    [
+                        x,
+                        y,
+                        z,
+                        stream.level_m[i],
+                        stream.speed_m_s[i],
+                        stream.ice_fraction[i] as f64,
+                    ]
+                })
+                .collect();
+            sheets.push(contact::Sheet {
+                link,
+                half_width_m: strip.width_m * 0.5 + strip.ramp_m,
+                knots,
+            });
+        }
+        let offer = json!({"terrain":field.revision,"finish":"regolith-v1","banks":course.banks,"owner":answer["owner"],
+            "revision":answer["revision"],"recipe":answer["recipe"]});
+        if offer.to_string().len() > 131072 {
+            return Err(Invalid("bank offer too large"));
+        }
+        let stage = contact::level(&sheets, field.radius_m(), up);
+        let grains = terrain.grains(up, Some(&field), |_| stage)?;
+        let z = f64::from(grains.ground_m);
+        let links: Vec<_> = course
+            .links
+            .iter()
+            .map(|&id| course.flow.reach(id))
+            .collect();
+        record["bank"] = json!({"revision":field.revision,"heightSource":offer,"currents":sheets,
+            "links":links,"coverage":course.coverage,"sediment":field.sediment,"grains":grains,
+            "contact":{"groundM":z,"stageM":stage,"wet":z<=stage.unwrap_or(0.).max(0.),"terrain":field.revision}});
+        record["revision"] = json!(format!(
+            "coastal-course-v2/{}/{}",
+            field.revision, weather.revision
+        ));
+        record["weather"] = json!(weather.revision);
+        record["tick"] = json!(event.tick);
+        answer["runoff"] = record;
+        return Ok(());
     }
     if event.widths.len() > 64 {
         return Err(Invalid("too many channel profiles"));

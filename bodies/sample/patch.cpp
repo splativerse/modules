@@ -289,7 +289,13 @@ void Selection::install(graph::Module& module, graph::Providers& providers, QJso
         },true,true,"1","Planet Lab plate terrain on the selected body"});
         // Drainage is queried explicitly. Region workers and Navigator
         // portraits never need a flood to resolve ordinary point heights.
-        const auto drainage=profile.value("watershed");
+        const auto requested=profile.value("course");
+        if (!requested.isUndefined() && !requested.isBool())
+            throw std::invalid_argument("Expected a generated course switch");
+        const bool course=regionalCourse || requested.toBool();
+        const auto drainage=course && !profile.contains("watershed") ? QJsonValue(true) : profile.value("watershed");
+        if (course && (!drainage.toBool() || !profile.contains("forcing")))
+            throw std::invalid_argument("A generated course requires weather and regional drainage");
         if (!drainage.isUndefined() && !drainage.isBool() && !drainage.isArray())
             throw std::invalid_argument("Expected watershed switch or survey cells");
         const bool watershed=drainage.isArray() || drainage.toBool();
@@ -419,7 +425,7 @@ void Selection::install(graph::Module& module, graph::Providers& providers, QJso
             },[](auto& graph){
                 graph.registerCapabilities("planet.runoff",{{"water-event",{"2","body","m3/s"}}});
             });
-            providers.add({"planet.runoff","m3/s",stars::Planet,[drainage,widths,section](Sample& sample,Entry& host) {
+            providers.add({"planet.runoff","m3/s",stars::Planet,[drainage,widths,section,course](Sample& sample,Entry& host) {
                 const auto& route=sample.inspect(host.id,"planet.watershed");
                 if (!route.value.is()) return route;
                 const auto& air=sample.inspect(host.id,"planet.conditions");
@@ -432,6 +438,7 @@ void Selection::install(graph::Module& module, graph::Providers& providers, QJso
                 QJsonObject result;
                 try {
                     QJsonObject event{{"widths",widths.toObject()},{"forcing",weather["forcing"]},{"tick",weather["tick"]},{"revision",weather["revision"]}};
+                    if (course) event["course"]=true;
                     if (!section.isUndefined()) event["section"]=section;
                     result=invoke(host.seed,{{"op","planet"},{"recipe",survey["recipe"]},
                         {"up",survey["up"]},{"footprint_m",survey["footprintM"]},{"watershed",drainage},{"water",event}});

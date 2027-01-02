@@ -281,6 +281,112 @@ def check_approach(rows, control, caps=forms):
         del env["SPLATIVERSE_TERRAIN_SESSION"], env["SPLATIVERSE_TERRAIN_CACHE"]
 
 
+def check_mineral_survey():
+    """A signed rocky shore supplies the same mineral page without a Life query."""
+    caps = forms.replace("planet ", "planet scatter-v1 scatter-layered scatter-prototypes "
+                         "scatter-stream scatter-solid-stream height-source-stream-v1 ")
+    env["SPLATIVERSE_HEIGHT_PROVIDER"] = "/declared/planet-height"
+    env["SPLATIVERSE_REGION_WORKER"] = looks
+    rows = generated(9354)
+    without = render(rows, caps.replace("scatter-solid-stream", ""), body="p6")
+    assert "surfaceStream" not in without
+    pages = []
+    for status in ("omitted", "unknown", "sterile"):
+        catalogue = list(map(json.loads, rows.splitlines()))
+        host = next(p for p in catalogue if p["id"] == "p6")
+        if status != "omitted":
+            host["biosphere"] = ({"value": "sterile", "origin": "follows"} if status == "sterile"
+                                 else {"value": None, "none": "unresolved"})
+        data = b"".join(json.dumps(p).encode()+b"\n" for p in catalogue)
+        scene = render(data, caps, body="p6")
+        files = scene["files"]
+        stream = scene["surfaceStream"]
+        assert stream["support"] == "ground" and stream["biosphere"] == status
+        assert files["planet.height"] == without["files"]["planet.height"]
+        assert files["planet.conditions"] == without["files"]["planet.conditions"]
+        worker = json.loads(files["surface.json"])
+        assert worker["plateFragments"] == 1 and "key" not in worker and "groundProfile" not in worker
+        query = dict(home=[4,32768,5920], radiusM=stream["referenceRadiusM"],
+                     heightSource=stream["heightSource"], facts=True, cells=[[0,.6,.8,100,0,.25,0]]*64)
+        drowned = dict(query, cells=[[0,.6,.8,-5,0,.25,1]]*64)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)/"surface.json"
+            path.write_text(files["surface.json"])
+            replies = subprocess.check_output([looks, "--surface-worker", str(path)], env=env, timeout=30,
+                input="".join(json.dumps(q)+"\n" for q in (query, drowned, dict(query,heightSource="stale"))), text=True)
+        dry, wet, stale = map(json.loads, replies.splitlines())
+        assert len(base64.b64decode(dry["records"])) > 4
+        assert base64.b64decode(wet["records"]) == bytes(4)
+        assert "error" in stale
+        pages.append(dry)
+    assert pages[0] == pages[1] == pages[2]
+
+    # A real river page includes alluvium with zero exposed parent. Floating
+    # subtraction used to leave a negative area and drop the entire page.
+    finish = caps.replace("planet ", "planet height-source-finish-v1 weather-currents-v1 ")
+    scene = json.loads(subprocess.check_output(
+        [looks, "p6", "--scenes", scenes, "--at=5.1533763,-162.8906250",
+         "--epoch", "43200", "--ray-forms", finish], input=rows, env=env))
+    files = scene["files"]
+    assert json.loads(files["planet.height"])["finish"] == "regolith-v1"
+    assert scene["course"]["coverage"][-1]["seaContact"]
+    assert not any(row["unresolved"] for row in scene["course"]["coverage"])
+    stream = scene["surfaceStream"]
+    def bank_page(x, z):
+        cells = []
+        for j in range(8):
+            for i in range(8):
+                u, v = [math.tan(((a*8+b+.5)/(8*65536)-.5)*math.pi/2)
+                        for a, b in ((x, i), (z, j))]
+                r = math.hypot(u, v, 1)
+                cells.append([-u/r, -v/r, -1/r, 750., 0., .2, 0.])
+        return dict(home=[5,x,z], radiusM=stream["referenceRadiusM"],
+                    heightSource=stream["heightSource"], facts=True, cells=cells)
+    a, b = bank_page(44566,28217), bank_page(44567,28218)
+    with tempfile.TemporaryDirectory() as directory:
+        path = Path(directory)/"surface.json"
+        path.write_text(files["surface.json"])
+        replies = subprocess.check_output([looks, "--surface-worker", str(path)], env=env, timeout=30,
+            input="".join(json.dumps(q)+"\n" for q in (a, b, b, a)), text=True)
+    banks = list(map(json.loads, replies.splitlines()))
+    assert len(banks) == 4 and banks == banks[::-1]
+    for page in banks:
+        assert "error" not in page, page
+        labels = page["facts"]["labels"]
+        assert labels and all(l["estimatedParent"] in ("granite", "basalt") and
+                              l["wear"] in ("angular", "transported") for l in labels)
+    del env["SPLATIVERSE_REGION_WORKER"], env["SPLATIVERSE_HEIGHT_PROVIDER"]
+
+
+def check_clear_survey():
+    kept = Path(__file__).resolve().parents[1]/"system/kept-190.jsonl"
+    rows = subprocess.check_output([system, "-", "--with", "climate"], input=kept.read_bytes(), env=env)
+    env["SPLATIVERSE_HEIGHT_PROVIDER"] = "/declared/planet-height"
+    env["SPLATIVERSE_REGION_WORKER"] = looks
+    caps = forms.replace("planet ", "planet air cover-zero scatter-v1 scatter-layered "
+                         "scatter-prototypes scatter-stream scatter-solid-stream height-source-stream-v1 ")
+    old = render(rows, caps, body="p12")
+    assert "unsupported water atmosphere" in old["weatherFallback"]
+    assert "planet.height" not in old.get("files", {})
+    caps = caps.replace("planet ", "planet height-source-clear-v1 ")
+    doc = render(rows, caps, body="p12")
+    assert doc["weatherFallback"] == old["weatherFallback"]
+    assert "planet.conditions" not in doc["files"] and "weatherSource" not in doc
+    assert "(cover 0)" in doc["scene"] and "(weather " not in doc["scene"]
+    assert doc["terrain"]["referenceRadiusM"] == 6588379
+    surface = json.loads(subprocess.check_output(
+        [sample, "--with=planet", "p12", "0", "0", "1", "0", "0", "p12"],
+        input=rows, env=env))["targets"][0]["planet.surface"]["patch"]
+    assert doc["heightSource"]["terrain"] == surface["terrain"]
+    assert doc["heightSource"]["recipe"] == surface["recipe"]
+    assert doc["surfaceStream"]["heightSource"] == doc["terrain"]["heightSource"]
+    env["SPLATIVERSE_PLANET_PROFILE"] = json.dumps(dict(body="p12", forcing="body"))
+    render(rows, caps, b"unsupported water atmosphere", body="p12")
+    del env["SPLATIVERSE_PLANET_PROFILE"], env["SPLATIVERSE_REGION_WORKER"], env["SPLATIVERSE_HEIGHT_PROVIDER"]
+
+
+check_clear_survey()
+check_mineral_survey()
 seeds = set()
 for seed in (704, 17305):
     rows = generated(seed)

@@ -18,6 +18,7 @@ struct WindowGrid {
     std::string revision = "1";
 };
 struct Selection {
+    bool regionalCourse = false;
     QJsonObject approach;
     std::set<std::string> names;
     bool accept(std::string_view);

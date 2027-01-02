@@ -206,6 +206,9 @@ impl RunoffMap {
             .collect()
     }
 
+    pub(super) fn course_current(&mut self, id: u32) -> Option<&mut Current> {
+        self.impoundments.get_mut(&id)?.surface.as_mut()
+    }
     pub fn current(&self, id: u32) -> Option<&Current> {
         self.impoundments.get(&id)?.surface.as_ref()
     }
@@ -269,6 +272,16 @@ impl Terrain {
         charts: Option<(&WatershedMap, &[SurveyCell])>,
         widths_m: &BTreeMap<u32, f64>,
     ) -> Result<RunoffMap, Invalid> {
+        self.water_event(weather, charts, widths_m, None)
+    }
+
+    pub(super) fn water_event(
+        &self,
+        weather: &conditions::Conditions,
+        charts: Option<(&WatershedMap, &[SurveyCell])>,
+        widths_m: &BTreeMap<u32, f64>,
+        graded: Option<(&BankField, &[Channel])>,
+    ) -> Result<RunoffMap, Invalid> {
         if self.id() != weather.terrain_id {
             return Err(Invalid("weather and runoff terrain differ"));
         }
@@ -299,14 +312,24 @@ impl Terrain {
                     "expected a positive width for an open drainage link",
                 ));
             }
-            let bed = match beds.entry(id) {
-                std::collections::btree_map::Entry::Occupied(e) => e.into_mut(),
-                std::collections::btree_map::Entry::Vacant(e) => {
-                    let c = self
-                        .channel(center(i).to_array(), charts)?
-                        .ok_or(Invalid("missing channel"))?;
-                    e.insert(Arc::new(self.bed(c, charts)?))
+            // The control cache belongs to the uncut survey only.
+            let bed = if let Some((field, links)) = graded {
+                let link = links
+                    .iter()
+                    .find(|link| link.from == id)
+                    .ok_or(Invalid("missing fitted reach"))?;
+                Arc::new(self.bed(link, Some(field), None)?)
+            } else {
+                match beds.entry(id) {
+                    std::collections::btree_map::Entry::Occupied(e) => e.into_mut(),
+                    std::collections::btree_map::Entry::Vacant(e) => {
+                        let c = self
+                            .channel(center(i).to_array(), charts)?
+                            .ok_or(Invalid("missing channel"))?;
+                        e.insert(Arc::new(self.bed(&c, None, charts)?))
+                    }
                 }
+                .clone()
             };
             let capacity_m3 = width_m * bed.area_m2;
             if !capacity_m3.is_finite() {

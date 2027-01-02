@@ -446,3 +446,74 @@ fn compare_diffusion() {
     }
     assert!(worst.into_iter().all(|m| m < 0.001));
 }
+
+#[test]
+fn rotated_owner_pages_and_resolved_detail() {
+    let owner = 5137668740606745166;
+    let recipe = Recipe::from_body(owner, 7366.724, 0.12).unwrap();
+    let generate = || Planet::generate(owner, Source::local(recipe).unwrap()).unwrap();
+    let terrain = generate();
+    let east = Address {
+        face: 0,
+        x: 32768,
+        z: 0,
+        level: 0,
+    };
+    let north = Address {
+        face: 2,
+        x: 65535,
+        z: 32767,
+        level: 0,
+    };
+    let a = terrain.page(east).unwrap();
+    let b = terrain.page(north).unwrap();
+    let parent = terrain
+        .page(Address {
+            level: 1,
+            x: 16384,
+            ..east
+        })
+        .unwrap();
+    for i in 0..65 {
+        assert_eq!(a.height_m[i], b.height_m[(64 - i) * 65 + 64]);
+        if i % 2 == 0 {
+            assert_eq!(a.height_m[i], parent.height_m[i / 2]);
+        }
+    }
+    // The other orientation is the -X/+Y edge flown on 9354/p6.
+    let west = terrain.page(Address { face: 1, ..east }).unwrap();
+    let polar = terrain
+        .page(Address {
+            x: 0,
+            z: 32768,
+            ..north
+        })
+        .unwrap();
+    for i in 0..65 {
+        assert_eq!(west.height_m[i], polar.height_m[i * 65]);
+    }
+    // Explicitly discard all survey state before a reversed query.
+    drop(terrain);
+    let terrain = generate();
+    for original in [polar, west, b, a] {
+        let repeated = terrain.page(original.address).unwrap();
+        assert_eq!(original.id, repeated.id);
+        assert_eq!(original.height_m, repeated.height_m);
+    }
+    let parent: Vec<_> = terrain.watersheds().unwrap().collect();
+    let forcing: Vec<_> = terrain.boundary().collect();
+    let mut changed = 0;
+    for site in parent.iter().step_by(257) {
+        let near = terrain.observe(site.center, 0.).unwrap();
+        let filtered = terrain.observe(site.center, 90.).unwrap();
+        assert_eq!(filtered.height_m as f32, site.height_m);
+        assert_eq!(near.height_m > 0., filtered.height_m > 0.);
+        if (near.height_m - filtered.height_m).abs() > 0.01 {
+            changed += 1;
+        }
+    }
+    assert!(changed > 0);
+    assert!(terrain.watersheds().unwrap().eq(parent));
+    assert!(terrain.boundary().eq(forcing));
+    eprintln!("65 vertices on each of two rotated seams, 33 shared parent samples, {changed} regional sites with resolved detail");
+}
